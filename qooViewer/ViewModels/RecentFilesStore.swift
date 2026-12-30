@@ -240,7 +240,9 @@ final class RecentFilesStore: ObservableObject {
                 // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
                 guard !entry.path.isEmpty else { return .failure(.missing) }
                 // 利用者が頼んだ操作なので、繋がっていない共有へも繋ぎに行く(コレクションの本と同じ。2026-12-27)。
-                // 札の「中止」では確かめも取り消す(StackNest への渡し直しの頼みを止める)。
+                // 札の「中止」では確かめも取り消す(StackNest への渡し直しの頼みを止める)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
+                // その間に StackNest から同じ本を開くと 1 回目は開かない。遅れて届いたものと見分けられず、開くと後から頼んだ本を置き換える
+                // (2026-12-30 の 2 回目のレビューの 3)。
                 let checking = Task {
                     await StoredBookLocator.status(
                         forBookID: entry.path, records: records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)

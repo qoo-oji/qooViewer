@@ -1180,21 +1180,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 2026-10-19 の実機: 最初の本の右に入れると、新しいタブが毎回そのすぐ右に割り込み、1・3・2 の順になった)。同じ本がもう開いていれば、
             // その窓を前へ出す(StackNest が新しい鍵で書き直していれば読み込み直す ―― reloadIfStackNestReferenceChanged)。
             let sessions = StackNestSessions.shared
-            if sessions.asks.isEmpty, sessions.privateTickets.isEmpty {
+            if unreadReferences.isEmpty, sessions.asks.isEmpty, sessions.privateTickets.isEmpty {
                 references.forEach(openHandedOver)
             } else {
                 // 渡し直しを頼んだ本がまだ届いていない間は、届いた参照ファイルを読んで、頼んだ本なら頼んだ側(履歴)へ渡す。違えばいつもどおり開く。
-                Task {
-                    for url in references {
-                        let reference = await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
-                        switch reference.map({ sessions.receives($0, at: url) }) {
-                        case .delivered: break
-                        case .opensPrivately:
-                            // シークレットウインドウで開く頼みが、待つのをやめた後に届いた。
-                            MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") {
-                                self.openInNewWindowOrTab?(BookOpenRequest(url), .newPrivateWindow, nil, false)
+                // 渡された順に開くため、読むのは 1 つずつ(読んでいる間に届いたものは列の後ろに積む)。
+                let isReading = !unreadReferences.isEmpty
+                unreadReferences += references
+                if !isReading {
+                    Task {
+                        while let url = unreadReferences.first {
+                            let reference = await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
+                            switch reference.map({ sessions.receives($0, at: url) }) {
+                            case .delivered: break
+                            case .opensPrivately:
+                                // シークレットウインドウで開く頼みが、待つのをやめた後に届いた。
+                                MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") {
+                                    self.openInNewWindowOrTab?(BookOpenRequest(url), .newPrivateWindow, nil, false)
+                                }
+                            case .opensAsUsual, nil: openHandedOver(url)
                             }
-                        case .opensAsUsual, nil: openHandedOver(url)
+                            unreadReferences.removeFirst()
                         }
                     }
                 }
@@ -1323,6 +1329,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// StackNest が続けて渡している参照ファイルのうち直前に届いた本と、その時刻(application(_:open:))。
     private var stackNestHandoffBurst: (previousURL: URL, lastAt: Date)?
+    /// 中身を読んでから開く参照ファイルの列(先頭が読んでいるもの。application(_:open:))。
+    private var unreadReferences: [URL] = []
 
     /// 知らせを出す先(主ウインドウ、無ければ手前のウインドウ)。
     private var noticeTarget: AppState? {

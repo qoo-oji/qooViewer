@@ -144,6 +144,8 @@ nonisolated final class StackNestSessions: @unchecked Sendable {
     /// 答えの出ていない開き直しの頼み(券 → 答えを待つ束と、頼んでいる Task)。
     @MainActor private(set) var asks: [StackNestReopenTicket: (waiters: ResultWaiters<ItemStatus>, task: Task<Void, Never>)] = [:]
     /// シークレットウインドウで開くと頼まれ、まだ届いていない券。待つのをやめた後に届いても、ノーマルの窓で開いて記録を残さないための控え。
+    /// 範囲外: 届かなかった券は残り、後日 StackNest からふつうに開いた最初の 1 回もシークレットで開く。遅れて届いたものと見分けられず、
+    /// 忘れるとノーマルの窓に記録が残りうるので、残さない側にする(2026-12-30 の 2 回目のレビューの 2)。
     @MainActor private(set) var privateTickets: Set<StackNestReopenTicket> = []
 
     init() {}
