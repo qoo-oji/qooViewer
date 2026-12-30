@@ -372,11 +372,17 @@ struct BookmarkEditorView: View {
 
     @Environment(\.openWindow) private var openWindow
 
-    /// 左ペイン(サイドバー)の幅。ウインドウを開いた時点で登録されている本の名前の長さに応じて
-    /// onAppearで一度だけ計算する(ExportColumnWidthEstimator.sidebarWidth参照)。既定値220は、名前が無い/短い場合の
-    /// フォールバック。
-    @State private var sidebarWidth: CGFloat = 220
-    @State private var hasComputedSidebarWidth = false
+    /// 左ペインの幅を決める、行の名前と、名前のほかに行が使う幅。形式のバッジは行ごとに違う。「読書中」のバッジは後から本を開いても
+    /// 名前が縮まないよう、どの行にも見込む。108 は、アイコン・件数・レイアウトの印・行の左右(実測 96)と、開いている本の太字のぶん。
+    /// 以前は合わせて 90 しか見込まず、短い名前まで省略された(2026-12-30 の実機)。
+    private var sidebarItems: [(text: String, extraChrome: CGFloat)] {
+        let locale = preferences.effectiveLocale
+        let badgeFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
+        let nowReading = locale.text("Now Reading").width(in: badgeFont) + 18
+        return mergedRows.map {
+            ($0.displayName, 108 + nowReading + FormatBadgeView.estimatedWidth(bookID: $0.bookID, locale: locale))
+        }
+    }
 
     /// applyInitialFocusが実際に呼ばれた回数(呼ばれるたびに1増える)。
     ///
@@ -766,7 +772,6 @@ struct BookmarkEditorView: View {
                 // 実装が残っている。pageListContentのコメント参照)。
                 // ウインドウのタイトルは表示言語で引いたStringを渡す(QooViewerAppのWindow群のコメント参照)。
                 .navigationTitle(preferences.effectiveLocale.text("Bookmarks & Layout"))
-                .navigationSplitViewColumnWidth(min: 220, ideal: sidebarWidth, max: 560)
                 .onAppear {
                     // ユーザー要望「左ペインでファイル名をダブルクリックしたら、その本を開く」を、SwiftUIの
                     // ジェスチャーを一切使わずに実現する。
@@ -795,13 +800,8 @@ struct BookmarkEditorView: View {
                             openBook(bookID: bookID)
                         }
                     }
-                    guard !hasComputedSidebarWidth else { return }
-                    hasComputedSidebarWidth = true
-                    // 登録されている名前が省略表示になりがちなので、開いた時点の名前の長さに合わせて広めに開く(要望)。中身は開いた後も
-                    // 増減するが、そのたびに勝手に変わると使いにくいので 1 回だけ。上限は右ペインを圧迫しすぎないため。余白は
-                    // アイコン・「Now Reading」バッジ・件数・行の左右のぶん。
-                    sidebarWidth = ExportColumnWidthEstimator.idealWidth(
-                        for: mergedRows.map(\.displayName), minWidth: 220, maxWidth: 560, extraChrome: 90)
+                    // 開いたときの絞り込みとスクロールは 1 回だけ。
+                    guard initialFocusGeneration == 0 else { return }
                     applyInitialFocus(launchCoordinator.pendingEditorInitialFocus)
                     // ウインドウを初めて開いたときも、既に選択されている行(今読んでいる本)まで
                     // スクロールしておく。Listの行がまだ実際に配置される前のタイミングでは
@@ -842,6 +842,8 @@ struct BookmarkEditorView: View {
                     }
                 }
                 }
+                // ScrollViewReader の外に付ける。中に付けると効かず、144pt まで縮んで本の名前が消えていた(2026-12-30)。
+                .sidebarWidth(fitting: sidebarItems)
             } detail: {
                 if isEditorWindowPresented, let bookID = selectedID {
                     BookmarkDetailPane(

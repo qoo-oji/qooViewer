@@ -123,7 +123,8 @@ struct PageInfoPanelView: View {
     /// グループ内で独立して揃う(Finderの実際の挙動と同じ)。
     @ViewBuilder
     private func row<Value: View>(label: LocalizedStringKey, @ViewBuilder value: () -> Value) -> some View {
-        GridRow {
+        // 値が何行にもなる「場所」でも、項目名は 1 行目に揃える。
+        GridRow(alignment: .firstTextBaseline) {
             // 文字だけに輪郭を掛ける(環境設定「外観」の「その他のパネル」の設定)。
             // 同じパネルにあるサムネイル(thumbnailView)は画像なので対象外
             // ―― 掛けると画像の縁に色が回ってしまう。

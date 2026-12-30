@@ -53,6 +53,22 @@
         }
       }
     },
+    "%lld collections selected" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld collections selected"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld個のコレクションを選択中"
+          }
+        }
+      }
+    },
     "%lld more waiting" : {
       "localizations" : {
         "en" : {
@@ -837,6 +853,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コレクションのカバーの作成"
+          }
+        }
+      }
+    },
+    "Manage Collections" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Collections"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの管理"
+          }
+        }
+      }
+    },
+    "Manage Collections…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage Collections…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コレクションの管理…"
           }
         }
       }
@@ -4037,6 +4085,22 @@
         }
       }
     },
+    "%lld of %lld collections shown" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld of %lld collections shown"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld個 / %2$lld個のコレクションを表示中"
+          }
+        }
+      }
+    },
     "%lld of %lld images shown" : {
       "localizations" : {
         "en" : {
@@ -5300,19 +5364,19 @@
         }
       }
     },
-    "Acts only when compilations join the main series" : {
+    "Acts only when compilations join the main series. Even with the number empty, the volume still shows what the name says" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acts only when compilations join the main series"
+            "value" : "Acts only when compilations join the main series. Even with the number empty, the volume still shows what the name says"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "置き場所が「本編に含める」のときだけ有効です"
+            "value" : "置き場所が「本編に含める」のときだけ有効です。空のままでも、巻数(表示)には名前のとおりの表記が入ります"
           }
         }
       }
@@ -7210,6 +7274,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "自動リネームは、読み込んだ対象フォルダの中身をもう一度確認するまで名前を変えません。"
+          }
+        }
+      }
+    },
+    "Sync" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同期"
           }
         }
       }
@@ -18180,19 +18260,19 @@
         }
       }
     },
-    "Leave the number empty (the volume still shows what the name says)" : {
+    "Leave the number empty" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leave the number empty (the volume still shows what the name says)"
+            "value" : "Leave the number empty"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "並べ替えの数を空のままにする(巻数の表示には名前のとおりの表記が入ります)"
+            "value" : "並べ替えの数を空のままにする"
           }
         }
       }
@@ -24020,6 +24100,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "qooViewer Library.json"
+          }
+        }
+      }
+    },
+    "qooViewer can’t read this folder now. Open “Collection Settings…” to check it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "qooViewer can’t read this folder now. Open “Collection Settings…” to check it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はこのフォルダを読めません。「コレクションの設定…」で確かめてください。"
           }
         }
       }

@@ -251,7 +251,7 @@ struct FileBrowserGoToFolderSheet: View {
 
     /// 入力をフォルダの URL にする。`/` か `~` で始まらなければ nil(相対パスは受け付けない)。
     nonisolated static func resolve(_ raw: String, home: URL = FileBrowserListing.realHomeDirectory()) -> URL? {
-        let trimmed = raw.trimmed
+        let trimmed = raw.typedPath
         if trimmed == "~" { return home }
         // 綴りの揃え(`.`・`..`・末尾の `/`・`/private`・データ側の頭)は窓口 A(`PlaceKey.spelling`。2026-12-13 まで `standardizedFileURL`)。
         if trimmed.hasPrefix("~/") {

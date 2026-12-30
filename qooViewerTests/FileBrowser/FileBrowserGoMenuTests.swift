@@ -10,7 +10,9 @@ struct FileBrowserGoMenuTests {
     @Test("「フォルダへ移動…」の入力: 絶対パスと ~ だけを受け付け、~ は実際のホームに読み替える")
     func resolvesPaths() {
         #expect(FileBrowserGoToFolderSheet.resolve("/Volumes/X", home: home)?.path == "/Volumes/X")
-        #expect(FileBrowserGoToFolderSheet.resolve("  /Volumes/X/  ", home: home)?.path == "/Volumes/X")
+        #expect(FileBrowserGoToFolderSheet.resolve("  /Volumes/X/\n", home: home)?.path == "/Volumes/X")
+        // 末尾の空白は名前の一部(macOS は空白で終わるフォルダ名を許す)。
+        #expect(FileBrowserGoToFolderSheet.resolve("/Volumes/X 100% ", home: home)?.path == "/Volumes/X 100% ")
         #expect(FileBrowserGoToFolderSheet.resolve("~", home: home)?.path == "/Users/nobody")
         #expect(FileBrowserGoToFolderSheet.resolve("~/Documents", home: home)?.path == "/Users/nobody/Documents")
         #expect(FileBrowserGoToFolderSheet.resolve("/Volumes/X/../Y", home: home)?.path == "/Volumes/Y")

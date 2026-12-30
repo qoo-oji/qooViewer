@@ -251,7 +251,7 @@ struct ContentView: View {
         // 行を引かない(2026-09-21 の監査 .claude/plans/feature-toggle-audit.md §4 ―― 以前はタイトルを評価するたびに引いて、結果は捨てていた)。
         let showsShelf = welcomeLibrary.mode == .shelf
         let library = showsShelf
-            ? WelcomeDropHandling.resolvedLibrary(state: welcomeLibrary, collectionStore: collectionStore) : nil
+            ? WelcomeDropHandling.resolvedLibrary(selectedID: welcomeLibrary.selectedLibraryID, collectionStore: collectionStore) : nil
         // 開いていたコレクションが別のウインドウで消されていれば、ライブラリの名前へ戻す(引けなければ nil)。
         let collection = showsShelf
             ? welcomeLibrary.openedCollectionID.flatMap { collectionStore.collection(withID: $0) } : nil
@@ -531,7 +531,7 @@ struct ContentView: View {
             isShown: isShown,
             mode: welcomeLibrary.mode,
             allowsEditing: !isPrivateWindow,
-            libraryID: WelcomeDropHandling.resolvedLibrary(state: welcomeLibrary, collectionStore: collectionStore)?.id,
+            libraryID: WelcomeDropHandling.resolvedLibrary(selectedID: welcomeLibrary.selectedLibraryID, collectionStore: collectionStore)?.id,
             openedCollectionID: opened?.id,
             // 選択は**表示中 ∩ 選択**を表示順で渡す(2026-10-04、監査 H-1。以前は生の選択を渡し、検索で隠れた棚・別のウインドウが
             // 別のライブラリへ移した棚まで「コレクションを削除…」「別のライブラリへ移動」の相手になった)。並びは表示順で固定

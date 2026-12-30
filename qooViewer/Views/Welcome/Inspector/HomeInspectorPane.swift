@@ -390,6 +390,7 @@ private struct HomeInspectorCollectionView: View {
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var layoutStore: LayoutStore
     @EnvironmentObject private var appearance: AppearanceSettings
+    @EnvironmentObject private var folderAccess: FolderAccessStore
     @Environment(\.locale) private var locale
 
     var body: some View {
@@ -418,7 +419,7 @@ private struct HomeInspectorCollectionView: View {
         if let folder = collection.autoFolderURL {
             // 同期しているコレクションでは「同期フォルダ」と出す(足すだけなら「自動登録フォルダ」)。
             rows.append(.init(label: collection.isSynced ? "Sync Folder" : "Auto-Add Folder", value: HomeInspectorFormat.abbreviated(folder.path),
-                              help: folder.path))
+                              help: folder.path, symbol: folderAccess.isPathCovered(folder) ? nil : "folder.badge.questionmark"))
         }
         rows.append(.init(label: "Created", value: HomeInspectorFormat.date(collection.createdAt, locale: locale)))
         rows.append(.init(label: "Modified", value: HomeInspectorFormat.date(collection.updatedAt, locale: locale)))

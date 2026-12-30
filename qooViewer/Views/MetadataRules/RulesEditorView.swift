@@ -739,7 +739,7 @@ private struct ParameterRow: View {
                     RuleListEditor(editing: editing, list: list)
                 } else {
                     InlineArrayEditor(items: parameter.current.arrayValue?.compactMap(\.stringValue) ?? [],
-                                      placeholder: parameter.kind == .patterns ? "Regular expression (ICU)".ui : "Word".ui) { set(.array($0.map(JSONValue.string))) }
+                                      placeholder: parameter.kind == .patterns ? "Regular expression (ICU)" : "Word") { set(.array($0.map(JSONValue.string))) }
                 }
             }
         }
@@ -945,23 +945,29 @@ private struct AddMarkerView: View {
     @State private var treat = "keep"
 
     var body: some View {
-        Form {
+        // 長い説明は Form の外に置く。項目名と値の 2 列の中に入れると、面の幅に収まらず項目名の先頭と説明の末尾が切れた(2026-12-30)。
+        VStack(alignment: .leading, spacing: 8) {
             // **名前は札で、語ではない。** ここへ除きたい語そのものを書いてしまうのを防ぐため、何を書く欄なのかと、
             // 語は次の画面で足すことを先に言う(2026-09-20、設計の見直し)。
             Text("Name the rule after what it is for. The words it acts on are added on the next screen, once it exists.")
                 .secondaryNote(.callout)
-            TextField("Name of the rule", text: $name, prompt: Text("For example: art books are not editions"))
-            Picker("What the words in it mean", selection: $treat) {
-                ForEach(RuleChanges.markerTreatments, id: \.self) { Text(key: RuleLabels.treatment($0).title).tag($0) }
+                .fixedSize(horizontal: false, vertical: true)
+            Form {
+                TextField("Name of the rule", text: $name, prompt: Text("For example: art books are not editions"))
+                Picker("What the words in it mean", selection: $treat) {
+                    ForEach(RuleChanges.markerTreatments, id: \.self) { Text(key: RuleLabels.treatment($0).title).tag($0) }
+                }
             }
             Text(key: RuleLabels.treatment(treat).help).secondaryNote()
+                .fixedSize(horizontal: false, vertical: true)
             Label("A new rule goes to the top of the list, where it is looked at before the others.", systemImage: "arrow.up")
                 .secondaryNote()
+                .fixedSize(horizontal: false, vertical: true)
             RuleNameConfirmation(name: name, existing: existing, duplicate: "A rule of that name already exists", confirm: "Add") {
                 add($0, treat)
             }
         }
-        .padding(14).frame(width: 380)
+        .padding(14).frame(width: 450)
     }
 }
 
@@ -1190,6 +1196,25 @@ private struct RuleListEditor: View {
     private var isPairs: Bool { list.kind == "pairs" || list.kind == "wordPairs" }
     private var isWordPairs: Bool { list.kind == "wordPairs" }
 
+    /// 足す語を打つ欄と「追加」。
+    @ViewBuilder private var entry: some View {
+        TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
+                    : list.kind == "characters" ? "One character".ui : "Word".ui, text: $newItem)
+            .frame(minWidth: 90, maxWidth: isWordPairs ? 140 : isPairs ? 90 : 240).onSubmit(add)
+        if isPairs {
+            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            TextField(isWordPairs ? "Number".ui : "Right character".ui, text: $newValue)
+                .frame(width: 90).onSubmit(add)
+        }
+        Button("Add", action: add).disabled(newItem.isEmpty || (isPairs && newValue.isEmpty)).fixedSize()
+    }
+
+    private var resetButton: some View {
+        Button("Reset this list") { editing.change { $0.resetList(list.id) } }
+            .disabled(!list.isModified)
+            .fixedSize()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ChipList(items: list.items) { item in
@@ -1199,19 +1224,17 @@ private struct RuleListEditor: View {
                     }
                 }
             }
-            HStack {
-                TextField(isWordPairs ? "Word".ui : isPairs ? "Left character".ui
-                            : list.kind == "characters" ? "One character".ui : "Word".ui, text: $newItem)
-                    .frame(maxWidth: isWordPairs ? 140 : isPairs ? 90 : 240).onSubmit(add)
-                if isPairs {
-                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    TextField(isWordPairs ? "Number".ui : "Right character".ui, text: $newValue)
-                        .frame(maxWidth: isWordPairs ? 90 : 90).onSubmit(add)
+            // 1 行に入らない幅では、戻すボタンを次の行へ移す(2026-12-30。押し縮められて題が途中で切れていた)。
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    entry
+                    Spacer()
+                    resetButton
                 }
-                Button("Add", action: add).disabled(newItem.isEmpty || (isPairs && newValue.isEmpty))
-                Spacer()
-                Button("Reset this list") { editing.change { $0.resetList(list.id) } }
-                    .disabled(!list.isModified)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack { entry }
+                    resetButton.frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
             if !list.removed.isEmpty {
                 Text("Bundled words you removed. Click one to put it back").secondaryNote()
@@ -1257,7 +1280,7 @@ private struct ChipList<Content: View>: View {
 /// その場に書いた値の並び(正規表現、足した規則の語)。
 struct InlineArrayEditor: View {
     var items: [String]
-    var placeholder: String
+    var placeholder: LocalizedStringKey
     var commit: ([String]) -> Void
     @State private var newItem = ""
 

@@ -27,6 +27,73 @@ extension View {
     func auxiliaryWindowPresence(_ action: @escaping (_ isPresented: Bool) -> Void) -> some View {
         modifier(AuxiliaryWindowPresence(action: action))
     }
+
+    /// 打ちかけの値を、ウインドウが閉じるときと、アプリの終了で窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に
+    /// 書く。どちらか片方だけでは、打ちかけが黙って捨てられる。
+    func commitsBeforeClosing(_ commit: @escaping () -> Void) -> some View {
+        auxiliaryWindowPresence { isPresented in
+            if !isPresented { commit() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commit() }
+    }
+
+    /// 機能のスイッチが OFF の間は出しておかない補助ウインドウ(自動リネームの設定・コレクションの管理。2026-12-30 に自動リネームから
+    /// 移した)。入り口はどれも OFF の間は消えるので、残るのは「OFF にした時点で開いていた」場合だけ。シーンには `.commandsRemoved()` を付ける。
+    ///
+    /// - Parameter dropSheet: 出しているシートを下ろす。
+    func closesWhileOff(
+        _ feature: KeyPath<AppPreferences, Bool>, windowID: String, dropSheet: @escaping () -> Void
+    ) -> some View {
+        modifier(ClosesWhileOff(feature: feature, windowID: windowID, dropSheet: dropSheet))
+    }
+}
+
+private struct ClosesWhileOff: ViewModifier {
+    let feature: KeyPath<AppPreferences, Bool>
+    let windowID: String
+    let dropSheet: () -> Void
+
+    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.dismissWindow) private var dismissWindow
+    /// 載っている NSWindow(シートが下り切ったかを見る)。body からは読まない。
+    @State private var hostWindow = WeakWindowBox()
+
+    func body(content: Content) -> some View {
+        content
+            // `initial` は、何かの拍子に OFF のまま開いたときのため。
+            .onChange(of: preferences[keyPath: feature], initial: true) { _, _ in
+                // **シートが付いている間の `dismissWindow` は何も起こさない**(2026-09-21 の実機: 実行ログのシートを出したまま OFF にしたら、ウインドウも
+                // シートも残った。`.sheet` の `onDismiss` から呼んでも、その時点ではまだ付いていて閉じなかった)。先にシートを下ろし、AppKit の側で
+                // 下り切る(`attachedSheet == nil`)のを待ってから閉じる。待つのは長くて 5 秒 ―― 下りなければ諦める(害は無い。機能は止まっている)。
+                guard !preferences[keyPath: feature] else { return }
+                dropSheet()
+                let box = hostWindow
+                // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
+                // (パネルの続きは何もしない)。シートの中から出したパネルはそのシートに重なっている(WindowSheet.placement)ので、上まで辿る。
+                var host = box.window
+                while let sheet = host?.attachedSheet {
+                    if sheet is NSSavePanel {
+                        host?.endSheet(sheet, returnCode: .cancel)
+                        break
+                    }
+                    host = sheet
+                }
+                Task { @MainActor in
+                    await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
+                    // 待っているあいだに ON へ戻されていたら閉じない。
+                    guard !preferences[keyPath: feature] else { return }
+                    dismissWindow(id: windowID)
+                }
+            }
+            // シーンの `.commandsRemoved()`(QooViewerApp.body ―― 「ウインドウ」メニューに常に並ぶ「開く」項目を落とす)は、
+            // **開いている間の、メニュー下端の「開いているウインドウの一覧」からもこのウインドウを外してしまう**(2026-09-21 の実機。シーンの
+            // 項目がその一覧の行を兼ねていた)。一覧に載るかどうかは NSWindow の側の指定なので、自分の載っているウインドウへ直に戻す。
+            // 載るのは開いている間だけで、閉じれば消える(実機で確認)ので、機能が OFF の間の入り口にはならない。
+            .background(WindowAccessor { window in
+                window?.isExcludedFromWindowsMenu = false
+                hostWindow.window = window
+            })
+    }
 }
 
 private struct AuxiliaryWindowPresence: ViewModifier {

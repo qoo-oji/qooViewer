@@ -382,6 +382,57 @@ struct RecentFilesAndAccessTests {
         #expect(store.isPathCovered(renamed.appendingPathComponent("book.cbz")))
     }
 
+    @Test("裏の解決を待つ間に許可が読み直されても、読み直した分が済むまで待つ", arguments: [false, true])
+    func waitingForResolutionsCoversAReload(onlyCovering: Bool) async throws {
+        let suite = PreferencesSuite(label: "access-reload")
+        let temporary = try TemporaryDirectory("access-reload")
+        let store = FolderAccessStore(defaults: suite.defaults)
+        var moves: [FileSystemChange] = []
+        for name in ["first", "second"] {
+            let folder = try temporary.directory(name)
+            #expect(await store.add(url: folder))
+            let renamed = temporary.file(name + "-renamed")
+            try FileManager.default.moveItem(at: folder, to: renamed)
+            moves.append(FileSystemChange(relocations: [.init(from: folder, to: renamed)]))
+        }
+        let book = temporary.file("first-renamed").appendingPathComponent("book.cbz")
+
+        store.handleFileSystemChange(moves[0])
+        var hasStarted = false
+        let waiting = Task {
+            hasStarted = true
+            // 解決の前の鍵は、記録した(名前を変える前の)パス。
+            if onlyCovering {
+                await store.waitForPendingResolutions(covering: temporary.file("first").appendingPathComponent("book.cbz"))
+            } else {
+                await store.waitForPendingResolutions()
+            }
+        }
+        while !hasStarted { await Task.yield() }  // 待ち: 最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        store.handleFileSystemChange(moves[1])
+        await waiting.value
+
+        #expect(store.isPathCovered(book))
+    }
+
+    @Test("許可を足すフォルダが応答しなくなったら、見切って足さずに戻る")
+    func addingAFolderThatStopsGivesUp() async throws {
+        let suite = PreferencesSuite(label: "access-stalled")
+        let temporary = try TemporaryDirectory("access-stalled")
+        let folder = try temporary.directory("stalled")
+        let store = FolderAccessStore(defaults: suite.defaults)
+        let stall = StallTesting(holding: folder)
+        defer { stall.release() }
+        var isAdded: Bool?
+        Task { isAdded = await FileSystem.$stalling.withValue(stall) { await store.add(url: folder) } }
+        #expect(await eventuallyHere {
+            stall.passStallLimitOfHeldReads()
+            return isAdded != nil
+        })
+        #expect(isAdded == false)
+        #expect(store.entries.isEmpty)
+    }
+
     @Test("許可したフォルダは保存され、開き直しても残る")
     func grantedFoldersArePersisted() async throws {
         let suite = PreferencesSuite(label: "access")

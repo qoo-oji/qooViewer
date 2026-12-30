@@ -46,7 +46,8 @@ struct SmartShelfEditorSheet: View {
                 .fixedSize()
                 Text("of the following conditions:")
             }
-            VStack(spacing: 6) {
+            // 列の幅は中身に合わせる。固定の幅の枠に入れると、枠より狭いメニューが中央に浮き、部品の間隔が不揃いになった(2026-12-30)。
+            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 6) {
                 ForEach($rules) { $rule in
                     SmartRuleRow(rule: $rule, canRemove: rules.count > 1) {
                         rules.removeAll { $0.id == rule.id }
@@ -86,27 +87,28 @@ private struct SmartRuleRow: View {
     let onRemove: () -> Void
 
     var body: some View {
-        HStack(spacing: 6) {
+        GridRow {
             Picker("", selection: fieldBinding) {
                 ForEach(SmartField.allCases, id: \.self) { field in
                     Text(LocalizedStringKey(field.titleKey)).tag(field)
                 }
             }
             .labelsHidden()
-            .frame(width: 170)
+            .fixedSize()
             Picker("", selection: $rule.op) {
                 ForEach(rule.field.valueType.operators, id: \.self) { op in
                     Text(LocalizedStringKey(op.titleKey)).tag(op)
                 }
             }
             .labelsHidden()
-            .frame(width: 150)
-            valueEditor
+            .fixedSize()
+            // 値の要らない演算子でも列を空けておく(中身が無いと、−が値の列へずれる)。
+            HStack(spacing: 0) { valueEditor }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            IconOnlyButton(systemImage: "minus.circle", help: "Remove This Condition", action: onRemove)
-                .buttonStyle(.borderless)
-                .opacity(canRemove ? 1 : 0)
-                .disabled(!canRemove)
+            if canRemove {
+                IconOnlyButton(systemImage: "minus.circle", help: "Remove This Condition", action: onRemove)
+                    .buttonStyle(.borderless)
+            }
         }
     }
 

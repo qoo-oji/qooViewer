@@ -46,9 +46,14 @@ struct BookOpeningCheckTests {
         let check = Task { await FileSystem.$stalling.withValue(stall) {
             await StoredBookLocator.check(materials, purpose: .background, after: { await never.wait() })
         } }
-        #expect(await eventuallyHere { never.isWaited })
-        stall.passStallLimit()
-        #expect(await check.value.map { BookOpenFailure($0) } == [.timedOut, .timedOut, .timedOut])
+        var answer: [ItemStatus]?
+        Task { answer = await check.value }
+        // 待ちに入っても、見切りの時計はまだ預けられていないことがある(仕事のほうが先に走る)ので、答えが出るまで進める。
+        #expect(await eventuallyHere {
+            stall.passStallLimit()
+            return answer != nil
+        })
+        #expect(answer?.map { BookOpenFailure($0) } == [.timedOut, .timedOut, .timedOut])
         never.open()
     }
 

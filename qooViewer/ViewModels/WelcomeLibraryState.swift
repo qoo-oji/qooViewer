@@ -495,6 +495,12 @@ final class WelcomeLibraryState: ObservableObject {
         /// 行がまだ無い状態を跨いで運ぶために持つ ―― 1冊目が入って`createCollection`が行を
         /// 作った直後に、このパネルがコレクションへ書き込む。実体のパスにしたもの(CollectionStore.AutoFolder)。
         var autoFolder: CollectionStore.AutoFolder?
+        /// パネルの一覧に並べる本(入った順)。作った時点で入った本(自動登録フォルダの本)から始まり、パネルで入れた本が続く。
+        ///
+        /// **モデルの参照ではなくidで覚えておく**(CollectionDetailView.missingBookと同じ理由)。
+        /// パネルを出している間に別のウインドウが同じ本をコレクションから外してsaveすると、
+        /// `CollectionItem`本体を持ったままでは、次の描き直しで消えた行の属性を読んで落ちる。
+        var addedItemIDs: [UUID] = []
     }
 
     /// 本を入れずに名前から作り始める(「＋」と「ホーム」メニューの「新規コレクション…」)。

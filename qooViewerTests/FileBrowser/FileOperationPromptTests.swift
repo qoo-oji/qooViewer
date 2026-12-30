@@ -71,6 +71,23 @@ struct FileOperationPromptTests {
         #expect(abs(row("すべてに適用").frame.height - plain.frame.height - 1) < 0.001)
     }
 
+    @Test("題が入らないボタンだけ広がり、ウインドウからはみ出さない", arguments: ["ja", "en"])
+    func longButtonTitlesFit(language: String) {
+        let locale = Locale(identifier: language)
+        let view = PromptRowView(prompt: FileOperationPrompt(
+            icon: NSWorkspace.shared.icon(for: .plainText), message: "x",
+            buttons: [locale.text("Skip Locked Items"), locale.text("Stop"), locale.text("Continue")],
+            checkboxTitle: nil, answerWhenOwnerCloses: 1, windowTitle: "x"
+        ), owner: nil) { _ in }
+        view.layOut(width: FileOperationPromptWindow.width)
+        let buttons = view.subviews.compactMap { $0 as? NSButton }
+        #expect(buttons.allSatisfy { $0.frame.width >= $0.intrinsicContentSize.width })
+        let icons = view.subviews.compactMap { $0 as? NSImageView }
+        #expect(!icons.isEmpty && icons.allSatisfy { !$0.frame.insetBy(dx: -2, dy: -2).intersects(buttons[0].frame) }, "アイコンに触れない")
+        #expect(buttons[0].frame.minX >= 0)
+        #expect(buttons[1...].map(\.frame.width) == [86, 86])
+    }
+
     @Test("持ち主のウインドウが閉じたら、閉じたときの答えで片付く(OK だけの報告は残る)")
     func rowsAnswerWhenTheirOwnerCloses() async {
         let center = FileOperationPromptCenter(showsWindow: false)

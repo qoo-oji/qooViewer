@@ -285,12 +285,18 @@ final class PromptRowView: NSView {
         )
         textView.frame = NSRect(x: Self.textX, y: Self.textY, width: Self.textWidth, height: textHeight)
         // 「すべてに適用」のある行は、ボタンが 1pt 下がる(Finder の実測: 窓の高さ 107pt と 106pt)。
-        let buttonsY = textHeight + Self.textToButtons + (checkbox == nil ? 0 : 1)
+        var buttonsY = textHeight + Self.textToButtons + (checkbox == nil ? 0 : 1)
+        // 題が入らないボタン(「ロックされた項目をスキップ」)だけは広げる(2026-12-30。以前は途中で切れていた)。並びが本文の左端を
+        // 越えるときは、アイコンに触れないようその下へ下げる。
+        let widths = buttons.map { max(Self.buttonSize.width, ceil($0.intrinsicContentSize.width) + 2) }
+        if widths.reduce(CGFloat(buttons.count - 1) * Self.buttonSpacing, +) > Self.textWidth {
+            buttonsY = max(buttonsY, Self.iconSize + Self.buttonSpacing)
+        }
         var x = Self.textX + Self.textWidth
-        for button in buttons.reversed() {
-            x -= Self.buttonSize.width
+        for (button, width) in zip(buttons, widths).reversed() {
+            x -= width
             // 枠は 88pt だが、Finder のボタンの地は左右 1pt ずつ内側(86pt)に描かれている。
-            button.frame = NSRect(x: x + 1, y: buttonsY, width: Self.buttonSize.width - 2, height: Self.buttonSize.height)
+            button.frame = NSRect(x: x + 1, y: buttonsY, width: width - 2, height: Self.buttonSize.height)
             x -= Self.buttonSpacing
         }
         if let checkbox {

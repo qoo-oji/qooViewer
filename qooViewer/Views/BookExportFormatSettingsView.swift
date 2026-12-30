@@ -37,6 +37,9 @@ struct BookExportFormatSettingsView: View {
     /// (RecentFilesStore等と違い、この記憶を見るのはこの画面と書き出しの実行時だけなので、
     /// 専用のObservableObjectを1つ増やすより軽い)。
     @State private var fixedFolderGeneration = 0
+    /// 選んだ保存先は、選んだ順に覚える(ブックマークを作る待ちが長引いた先の分が、後から選んだ分を上書きしないように。このページを
+    /// 開き直しても同じ列)。
+    private static let folderSaves = SerialWork()
 
     var body: some View {
         SettingsPaneContainer {
@@ -157,8 +160,10 @@ struct BookExportFormatSettingsView: View {
             startingAt: format.fixedFolder.folderPanelStartDirectory() ?? format.lastUsedFolder.folderPanelStartDirectory()
         )
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
-        await format.fixedFolder.remember(
-            folder, panelDirectory: panel.directoryURL, records: ItemRecords(records: Records.required(records)))
+        await Self.folderSaves.add {
+            await format.fixedFolder.remember(
+                folder, panelDirectory: panel.directoryURL, records: ItemRecords(records: Records.required(records)))
+        }.value
         fixedFolderGeneration &+= 1
         return true
     }

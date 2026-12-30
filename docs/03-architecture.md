@@ -8,7 +8,7 @@ QooViewerApp (@main)
  ├─ Scenes
  │   ├─ WindowGroup "main" / "book" / "private" / "normal" …… 本を表示するウインドウ(ContentView)
  │   ├─ Settings ……………………………………………… 環境設定(SettingsView)
- │   └─ Window × 14 ………………………………………… 補助ウインドウ(単一インスタンス)
+ │   └─ Window × 15 ………………………………………… 補助ウインドウ(単一インスタンス)
  └─ .commands ……………………………………………… メニューバー(FocusedValue 経由でウインドウと結ぶ)
 
 ContentView(ウインドウ/タブごと)
@@ -145,7 +145,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `WindowGroup(for: WindowContentRequest.self)` | `private` | 常にシークレットウインドウ |
 | `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ。`.automatic` |
 | `Settings` | ― | 環境設定 |
-| `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
+| `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` / `collectionManager` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 
 本のウインドウの提示値は `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)。2026-09-13 までは
 `BookOpenRequest` で、フォルダを新しいタブ/ウインドウのファイルブラウザで開けなかった(改善要望7 段階 3)。
@@ -200,7 +200,7 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 保存データの削除(`LibraryCleanupViewModel.setPresented` ―― 実在の判定も捨てて判定し直す)、保存データの読み込み
 (`LibraryImportWindow.body`)、コレクション表紙の書き出し・読み込み(`ShelfCoverExportViewModel` /
 `ShelfCoverImportViewModel.setPresented`)、履歴の削除(選択・検索・確認の相手)、保存データの書き出し(前回の結果。選んだ種類は残す。書き出しの途中で閉じた回の結果は、次に開いたときに見せる)
-―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、ブックマーク・レイアウトの編集(選択・検索・確認の相手。2026-12-28)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
+―― この 2 つは ViewModel を持たないので `.auxiliaryWindowPresence` の中で直に捨てる(2026-12-27) ――、ブックマーク・レイアウトの編集(選択・検索・確認の相手。2026-12-28)、コレクションの管理(検索・選択・出しているシートと設定の面・作っている途中の仕事。2026-12-30)、自分の取り消しの積み場所を持つ道具のウインドウ(`ownsDataUndoStack()` ―― 閉じたら
 `DataUndoStack.removeAll()`)。**新しい補助ウインドウも同じ形にします。** 開くたびに中身を作り直すわけではない(列幅など、
 残っていて困らないものはそのまま)ので、何を捨てるかは窓ごとに `setPresented` のコメントに書きます。
 
@@ -349,7 +349,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 |---|---|
 | `Models/Clamping.swift` | 範囲に収める(`ClosedRange.clamping`)・範囲の外なら nil の添字(`[safe:]`)・あふれない足し算(`addingClamped`) |
 | `Models/NameSorting.swift` | Finder と同じ名前順(`sortedByName`)・値が無いことのある 2 つの前後(`Optional.compare` / `precedes`) |
-| `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・名前の重複(`isSameName`) |
+| `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・打たれたパス(`typedPath`。末尾の空白は残す)・名前の重複(`isSameName`) |
 | `Models/UniquedSequence.swift` | 先のものを残して重複を除く(`uniqued(by:)`) |
 | `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`)・頼まれた順に 1 つずつ(`SerialWork`。前の仕事の `Task` を控えて待つ書き方をしない) |
 | `Services/ResultWaiters.swift`・`Services/ConcurrencySlots.swift` | 同じ結果を待つ人の束・同時に走らせる数の枠(待ちの取り消しは待ちごとの id で) |

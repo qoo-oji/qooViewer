@@ -77,6 +77,9 @@ final class FileBrowserNameClickRename {
     /// 待つ(ダブルクリックの間隔。テストはすぐ戻る待ちに差し替える)。
     var wait: @MainActor () async -> Void = { try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) }
 
+    /// マウスのボタンが押されたままか(テストは差し替える ―― 本物の状態は、テストの間に利用者が押していると変わる)。
+    var isMouseDown: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+
     var isPending: Bool { pending != nil }
 
     /// - Returns: 待って始める(または取りやめる)までの Task(テストが待つ)。
@@ -92,7 +95,7 @@ final class FileBrowserNameClickRename {
             await wait()
             guard let self, !Task.isCancelled else { return }
             self.stop()
-            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            guard !self.isMouseDown() else { return }
             begin()
         }
         pending = task

@@ -637,7 +637,7 @@ struct QooViewerApp: App {
                         collectionStore: collectionStore,
                         // メニューバーの文言は起動時の言語で揃える(AppLanguage.menuBarLocale。監査 M-7)。
                         locale: AppLanguage.menuBarLocale,
-                        openAutoRenameSettings: { [openWindow] in openWindow(id: AutoRenameSettingsWindow.windowID) }
+                        openToolWindow: { [openWindow] in openWindow(id: $0) }
                     )
                 }
             }
@@ -851,6 +851,16 @@ struct QooViewerApp: App {
             AutoRenameSettingsWindow()
         }
         .defaultSize(width: 1100, height: 820)
+        .windowToolbarStyle(.unified)
+        .commandsRemoved()
+
+        // 「コレクションの管理」ウインドウ(2026-12-30、利用者の要望)。開く場所はホームメニュー。コレクションの機能が OFF の間は
+        // 出さないので、自動リネームの設定と同じく「ウインドウ」メニューに並べない。
+        toolWindow(locale.text("Manage Collections"), id: CollectionManagerWindow.windowID) {
+            CollectionManagerWindow()
+                .ownsDataUndoStack()
+        }
+        .defaultSize(width: 1000, height: 600)
         .windowToolbarStyle(.unified)
         .commandsRemoved()
     }

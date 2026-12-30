@@ -76,6 +76,9 @@ final class CollectionStore: ObservableObject {
     var activationObserver: AnyCancellable?
     var volumeObservation: AnyCancellable?
     let existenceTurns = ReadTurns<Bool>()
+    /// 画面で選んだ自動登録フォルダと同期の書き込み。どの入り口(設定の面・「コレクションの管理」の「変更…」)からも、選んだ順にここへ並べる
+    /// ―― 画面ごとに列を持つと、応答の遅いフォルダが、別の入り口で後から選んだものを上書きする。
+    let folderChanges = SerialWork()
 
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は**実体の存在確認を走らせない**
     /// ―― 登録した全冊のブックマーク解決と stat で、契機(起動・アクティブ化・ボリュームの着脱)のたびに走る、このストアでいちばん
@@ -759,9 +762,9 @@ final class CollectionStore: ObservableObject {
     /// 「作ったのに何も起きない」ように見えるため(検討メモ §5)。名前が空・同じライブラリ内で
     /// 重複、または本が1冊も登録できなかった場合はnilを返し、行を残さない。
     ///
-    /// - Parameter allowsEmpty: 本が無くても作る。**フォルダと同期するコレクションを保存データから読み込むときだけ**
-    ///   (2026-12-05、4 回目のコードレビュー): 同期しているコレクションは、フォルダが空でも在る(中身はフォルダが決める)。
-    ///   画面から作るコレクションは今までどおり、空では作らない。
+    /// - Parameter allowsEmpty: 本が無くても作る。**フォルダと同期するコレクションだけ**(保存データの読み込み ―― 2026-12-05、
+    ///   4 回目のコードレビュー ―― と、名前のシートで同期を選んだとき): 同期しているコレクションは、フォルダが空でも在る
+    ///   (中身はフォルダが決める)。ほかのコレクションは、空では作らない。
     @discardableResult
     func createCollection(
         name: String, in library: LibraryRow, items: [PendingItem], allowsEmpty: Bool = false

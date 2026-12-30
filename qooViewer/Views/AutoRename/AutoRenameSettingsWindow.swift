@@ -16,15 +16,12 @@ struct AutoRenameSettingsWindow: View {
     @EnvironmentObject private var service: AutoRenameService
     @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.locale) private var locale
-    @Environment(\.dismissWindow) private var dismissWindow
 
     @State private var selection: UUID?
     @State private var sheet: SheetKind?
     /// 「フォルダを追加…」で最後に足した対象(揃えたパス)と、パネルを閉じた時点で見ていた場所。規則の編集欄は規則ごとに
     /// 作り直す(`.id(selection)`)ので、ウインドウの側で持つ(AutoRenameRuleEditor.panelStartDirectory)。
     @State private var lastAddedTarget: PanelPlace?
-    /// このウインドウ自身の NSWindow(シートが下り切ったかを見る。`AutoRenameSettingsWindow.body`)。body からは読まない。
-    @State private var hostWindow = WeakWindowBox()
 
     enum SheetKind: Identifiable {
         /// 開いた時点の確認待ちの対象を**値で**持つ(2026-10-04 の監査 TW-11)。以前はシートの中身を作るたびに
@@ -82,38 +79,8 @@ struct AutoRenameSettingsWindow: View {
             if selection == nil { selection = store.rules.first?.id }
         }
         .onChange(of: service.requestedRuleID) { _, _ in consumeRequestedRule() }
-        // 環境設定「ファイルブラウザを有効にする」が OFF の間は、このウインドウを出しておかない(2026-09-21 の監査の F1)。実行役は止まっていて
-        // (AppStores.init)、ここで規則を変えても何も起きず、対象の状態も分からない。入り口はどれも OFF の間は消えるので、
-        // 残るのは「OFF にした時点で開いていた」場合だけ。`initial` は、何かの拍子に OFF のまま開いたときのため。
-        .onChange(of: preferences.fileBrowserFeatureEnabled, initial: true) { _, _ in
-            // ファイルブラウザ機能が OFF なら、このウインドウを閉じる。
-            //
-            // **シートが付いている間の `dismissWindow` は何も起こさない**(2026-09-21 の実機: 実行ログのシートを出したまま OFF にしたら、ウインドウも
-            // シートも残った。`.sheet` の `onDismiss` から呼んでも、その時点ではまだ付いていて閉じなかった)。先にシートを下ろし、AppKit の側で
-            // 下り切る(`attachedSheet == nil`)のを待ってから閉じる。待つのは長くて 5 秒 ―― 下りなければ諦める(害は無い。実行役は止まっている)。
-            guard !preferences.fileBrowserFeatureEnabled else { return }
-            sheet = nil
-            let box = hostWindow
-            // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
-            // (パネルの続きは何もしない)。
-            if let window = box.window, let panel = window.attachedSheet as? NSSavePanel {
-                window.endSheet(panel, returnCode: .cancel)
-            }
-            Task { @MainActor in
-                await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
-                // 待っているあいだに ON へ戻されていたら閉じない。
-                guard !preferences.fileBrowserFeatureEnabled else { return }
-                dismissWindow(id: Self.windowID)
-            }
-        }
-        // シーンの `.commandsRemoved()`(QooViewerApp.body ―― 「ウインドウ」メニューに常に並ぶ「開く」項目を落とす)は、
-        // **開いている間の、メニュー下端の「開いているウインドウの一覧」からもこのウインドウを外してしまう**(2026-09-21 の実機。シーンの
-        // 項目がその一覧の行を兼ねていた)。一覧に載るかどうかは NSWindow の側の指定なので、自分の載っているウインドウへ直に戻す。
-        // 載るのは開いている間だけで、閉じれば消える(実機で確認)ので、ファイルブラウザ機能が OFF の間の入り口にはならない。
-        .background(WindowAccessor { window in
-            window?.isExcludedFromWindowsMenu = false
-            hostWindow.window = window
-        })
+        // 実行役は止まっていて(AppStores.init)、ここで規則を変えても何も起きず、対象の状態も分からない(2026-09-21 の監査の F1)。
+        .closesWhileOff(\.fileBrowserFeatureEnabled, windowID: Self.windowID) { sheet = nil }
         .onChange(of: store.rules.map(\.id)) { _, ids in
             if let selected = selection, !ids.contains(selected) { selection = ids.first }
         }

@@ -10,10 +10,12 @@ import SwiftUI
 /// 2冊目以降は`add(_:to:)`。1冊も入れずに閉じれば何も残らない ―― つまり空のまま閉じる操作が
 /// そのまま取り消しになる。
 ///
-/// ■ 一覧に出るのは**この面で入れたぶんだけ**
+/// ■ 一覧に出るのは**作った時点で入った本と、この面で入れたぶんだけ**
 /// 以前は入れ先のコレクションの中身を丸ごと並べていたが、既に入っている本が並んでいると、
 /// いま落とした本がどれなのか読めない(ユーザー指摘 2026-09-09: 「すでに追加済みのファイルは
 /// 表示しないでほしい。まぎらわしい」)。この面を開いてから入った本だけを、入った順に積む。
+/// 「＋」で自動登録フォルダを選んで作った直後は、そのフォルダの本がもう入っているので、それも並べる
+/// (2026-12-30、利用者の要望: 空の一覧が出ると、何も登録されていないように見える)。
 /// 棚全体の冊数は見出しのコレクション名の隣に出ているので、そちらで分かる。
 ///
 /// 既に入っている本を落としたときは、`CollectionStore.add(_:to:)`がパス/iノードで弾くため
@@ -59,16 +61,9 @@ struct AddBooksPanel: View {
         collectionStore.library(withID: target.libraryID)
     }
 
-    /// この面で入れた本(入った順)。
-    ///
-    /// **モデルの参照ではなくidで覚えておく**(CollectionDetailView.missingBookと同じ理由)。
-    /// この面を出している間に別のウインドウが同じ本をコレクションから外してsaveすると、
-    /// `CollectionItem`本体を持ったままでは、次の描き直しで消えた行の属性を読んで落ちる。
-    @State private var addedItemIDs: [UUID] = []
-
-    /// 一覧に並べる本 = この面で入れたぶんだけ(型コメント参照)。外された本は黙って落ちる。
+    /// 一覧に並べる本(型コメント参照)。外された本は黙って落ちる。
     private var items: [CollectionItemRow] {
-        addedItemIDs.compactMap { collectionStore.item(withID: $0) }
+        target.addedItemIDs.compactMap { collectionStore.item(withID: $0) }
     }
 
     /// 見出しに出す冊数。こちらは**棚全体**の冊数(一覧と違い、入れ先が今どれだけ持っているか)。
@@ -257,11 +252,29 @@ struct AddBooksPanel: View {
                 return
             }
             // 入った順に積む。既に入っていた本はストアが弾いて返さないので、ここには来ない。
-            addedItemIDs.append(contentsOf: result.addedItemIDs)
+            if isPanelTarget { target.addedItemIDs.append(contentsOf: result.addedItemIDs) }
             if result.requestedCount == 0 {
                 parts = [result.message(locale: locale)]  // 足せないコレクション(同期している・消えた)
             } else if result.addedTitles.count < result.requestedCount {
                 parts = [ignored, result.message(locale: locale)]  // 全部入ったなら言わない(このパネルの一覧に並ぶ)
+            }
+        }
+    }
+}
+
+extension View {
+    /// 「本を追加」パネルのシート(ホームと「コレクションの管理」ウインドウ)。
+    func addBooksSheet(_ addingBooks: Binding<WelcomeLibraryState.AddBooksTarget?>) -> some View {
+        sheet(isPresented: addingBooks.isPresent) {
+            if let target = addingBooks.wrappedValue {
+                AddBooksPanel(
+                    target: Binding(
+                        get: { addingBooks.wrappedValue ?? target },
+                        // 閉じた後に書き戻さない ―― 追加の途中(フォルダの振り分けを待っている間)に
+                        // 閉じると、終わった時点の書き戻しでパネルがもう一度開いていた。
+                        set: { if addingBooks.wrappedValue != nil { addingBooks.wrappedValue = $0 } }
+                    )
+                )
             }
         }
     }

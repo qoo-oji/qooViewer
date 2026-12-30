@@ -156,7 +156,7 @@ struct ExportResultSheet: View {
             }
         }
         .padding(24)
-        .frame(minWidth: 420, minHeight: viewModel.failures.isEmpty ? 160 : 320)
+        .frame(minWidth: 420, minHeight: viewModel.failures.isEmpty ? nil : 320)
     }
 }
 

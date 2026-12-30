@@ -76,7 +76,9 @@ struct HistoryCleanupWindow: View {
             SelectAllToggle(isOn: $selectedPaths[containsEvery: shownEntries.map(\.id)])
                 .disabled(shownEntries.isEmpty)
 
-            DeleteSelectedButton(selected: selectedPaths, pendingDeletion: $pendingDeletion)
+            DeleteSelectedButton(isDisabled: selectedPaths.isEmpty) {
+                pendingDeletion = PendingListDeletion(name: nil, ids: Array(selectedPaths))
+            }
         }
         .autoSizesColumns(rowCount: recentFiles.entries.count, isDone: $didAutoSizeColumns) {
             pathColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: recentFiles.entries.map(\.locationText))
@@ -135,8 +137,8 @@ struct HistoryCleanupWindow: View {
             }
             .listColumn("path", min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
 
-            listControlColumn(width: ListRowDeleteButton.columnWidth(locale)) { entry in
-                ListRowDeleteButton {
+            listControlColumn(width: ListRowButton.columnWidth("Delete", locale: locale)) { entry in
+                ListRowButton(title: "Delete", role: .destructive) {
                     pendingDeletion = PendingListDeletion(name: entry.displayName, ids: [entry.id])
                 }
             }

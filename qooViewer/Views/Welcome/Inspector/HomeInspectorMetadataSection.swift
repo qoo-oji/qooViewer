@@ -247,13 +247,7 @@ struct HomeInspectorMetadataSection: View {
             commit()
             updateKeptBook(isFocused: false)
         }
-        .auxiliaryWindowPresence { isPresented in
-            if !isPresented { commit() }
-        }
-        // 終了の時は、窓口が保存を待つ前に書く(`Records.willFinishWritesNotification` のコメント)。
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in
-            commit()
-        }
+        .commitsBeforeClosing { commit() }
         // 本の保存データが付け替えられたら、書く相手を新しい bookID へ移す(movedBookID のコメント)。アプリの中の変更の知らせ
         // (`FileSystemChangeCenter`)では移さない ―― ストアの付け替えより先に届くので、その間の書き込みが新しいパスへ行き、
         // 古い行を取り残した(2026-10-04 のレビューの R4-1)。

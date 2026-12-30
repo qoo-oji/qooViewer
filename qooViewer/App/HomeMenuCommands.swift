@@ -110,8 +110,9 @@ struct HomeMenuItems: View {
     /// 既定のライブラリの名前・コレクションのサブメニューの文言を組み立てる言語。**メニューバーの言語**(`AppLanguage.menuBarLocale`
     /// = 起動時の言語)を渡す ―― 表示言語を渡すと、実行中に切り替えたときにこれらだけ新しい言語になって混ざる(監査 M-7)。
     let locale: Locale
-    /// 「自動リネームの設定…」(2026-09-15)。ウインドウを開く口は App が持つ(値の OpenWindowAction)。
-    let openAutoRenameSettings: @MainActor () -> Void
+    /// 「自動リネームの設定…」(2026-09-15)「コレクションの管理…」(2026-12-30)のウインドウを id で開く。口は App が持つ
+    /// (値の OpenWindowAction)。
+    let openToolWindow: @MainActor (String) -> Void
 
     /// モードの切り替え(左ペインの最上部のボタンと同じ)。切り替える相手が居る機能だけ(出せるモードが 2 つ以上のとき)。
     private var showsModeToggles: Bool {
@@ -143,7 +144,7 @@ struct HomeMenuItems: View {
         if isFileBrowserFeatureEnabled {
             // ほかの項目と同じく、本を読んでいるウインドウでは淡色(型コメント「項目の数を状態で変えない」)。規則は保存を伴うので、
             // シークレットウインドウでも淡色(右クリックの「自動リネーム」と同じ。決定事項 Q8)。
-            Button("Auto Rename Settings…") { openAutoRenameSettings() }
+            Button("Auto Rename Settings…") { openToolWindow(AutoRenameSettingsWindow.windowID) }
                 .disabled(!home.isShown || !home.allowsEditing)
         }
     }
@@ -243,6 +244,9 @@ struct HomeMenuItems: View {
             .disabled(!home.canShowLibrarySettings)
         Button("Collection Settings…") { [weak appState] in Self.request(.showSettings, appState) }
             .disabled(!home.canShowCollectionSettings)
+        // 淡色の条件は「自動リネームの設定…」と同じ(保存を伴う)。
+        Button("Manage Collections…") { openToolWindow(CollectionManagerWindow.windowID) }
+            .disabled(!home.isShown || !home.allowsEditing)
     }
 
     private static func createCollection(_ appState: AppState?, libraryID: UUID? = nil) {

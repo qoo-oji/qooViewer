@@ -43,6 +43,8 @@ struct HomeInspectorInfoRow {
     /// 値が切れて見えるときに全体を見せるツールチップ。nil なら値そのもの(2026-10-12 ―― 以前は nil なら出さず、
     /// コレクション名・ライブラリ名が省略されると全体を見る手段が無かった)。場所は短く書いた値ではなくフルパスを渡す。
     var help: String?
+    /// 値の前に出す記号(読めないフォルダの印)。
+    var symbol: String?
 }
 
 /// 「情報」の節(Finder のプレビューの「情報」と同じ、見出しの右に値を並べる形)。
@@ -61,7 +63,7 @@ struct HomeInspectorInfoSection: View {
                                 .foregroundStyle(.secondary)
                                 .gridColumnAlignment(.trailing)
                                 .fixedSize()
-                            Text(verbatim: row.value)
+                            (row.symbol.map { Text("\(Image(systemName: $0)) \(row.value)") } ?? Text(verbatim: row.value))
                                 .lineLimit(3)
                                 .truncationMode(.middle)
                                 .textSelection(.enabled)

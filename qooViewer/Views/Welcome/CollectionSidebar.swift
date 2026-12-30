@@ -38,8 +38,6 @@ struct CollectionSidebar: View {
     @Environment(\.locale) private var locale
     /// 選択中のグループのボタンに重ねる歯車の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
     @Environment(\.appearsActive) private var appearsActive
-    /// 削除を取り消せるようにする積み場所(DataUndoStack。行の右クリックの「削除…」)。
-    @Environment(\.dataUndoStack) private var dataUndo
     @ObservedObject var state: WelcomeLibraryState
     /// いま見ているグループ(未選択・消えたときは先頭へ読み替えた後の値)。
     let library: LibraryRow
@@ -59,7 +57,7 @@ struct CollectionSidebar: View {
     /// マウスが乗っているグループの行(歯車はその行にだけ出す)。
     @State private var hoveredGroupID: UUID?
     /// 削除の確認を出しているコレクション(行の右クリックの「削除…」)。
-    @State private var deletingCollectionID: UUID?
+    @State private var deletingCollectionIDs: [UUID] = []
     /// 名前を変えるコレクション(行の右クリック)。
     @State private var renamingCollectionID: UUID?
     /// 右クリックの相手の枠。
@@ -139,20 +137,10 @@ struct CollectionSidebar: View {
             }
         }
         .collectionRenameSheet(renamingID: $renamingCollectionID, in: library, collectionStore: collectionStore)
-        // 行の右クリックの「削除…」の確認(文言は中央の札の「削除…」と同じ。CollectionGridView)。
-        .confirmationAlert(
-            Text("Delete the collection “\(deletingCollection?.name ?? "")”?"),
-            isPresented: Binding(get: { deletingCollection != nil }, set: { if !$0 { deletingCollectionID = nil } }),
-            message: Text("Book files aren’t deleted.")
-        ) {
-            // 確認を出している間に別のウインドウが消している・移していることがあるので、引き直す。
-            guard let target = deletingCollection else { return }
+        // 行の右クリックの「削除…」の確認。
+        .collectionDeletionAlert($deletingCollectionIDs, in: library) { targets in
             // 中を開いているコレクションなら、先に一覧へ戻す(消した行を中央の画面が描き直しで読まないように)。
-            if state.openedCollectionID == target.id { state.openedCollectionID = nil }
-            DataUndoStack.deleteCollections([target], in: collectionStore, recordingOn: dataUndo)
-        }
-        .onChange(of: deletingCollectionID != nil && deletingCollection == nil) { _, isStale in
-            if isStale { deletingCollectionID = nil }
+            if targets.contains(where: { $0.id == state.openedCollectionID }) { state.openedCollectionID = nil }
         }
         // メニューバーの「ホーム」▸「コレクショングループの設定…」(コレクションの一覧を出している間だけ有効な項目。中に居る間の
         // 「コレクションの設定…」は CollectionDetailView が受ける)。見ているグループの歯車を押したのと同じ。
@@ -245,9 +233,10 @@ struct CollectionSidebar: View {
                         // 淡色(シークレットウインドウ)。
                         .contextMenu {
                             CollectionMenuItems(
-                                collection: collection, targets: [collection], library: library, state: state, allowsEditing: allowsEditing,
+                                collection: collection, targets: [collection], library: library, allowsEditing: allowsEditing,
+                                addingBooks: $state.addingBooks, onMoved: { state.collectionsMovedAway($0) },
                                 open: { open(collection) }, rename: { renamingCollectionID = collection.id },
-                                delete: { deletingCollectionID = collection.id })
+                                delete: { deletingCollectionIDs = [collection.id] })
                         }
                     }
                 }
@@ -556,14 +545,6 @@ struct CollectionSidebar: View {
         .buttonStyle(.plain)
         // グループのボタンと左右の端を揃える(2026-12-05、利用者の指摘。幅・角の丸み・中の文字の位置も同じ)。
         .padding(.horizontal, Self.groupPadding)
-    }
-
-    /// 削除の確認の相手。このグループにあるものだけ(確認の間に別のウインドウが消した・移したら nil ―― 確認を下ろす)。
-    private var deletingCollection: CollectionRow? {
-        guard let collection = deletingCollectionID.flatMap({ collectionStore.collection(withID: $0) }),
-              collection.libraryID == library.id
-        else { return nil }
-        return collection
     }
 
     /// 一覧をキーの行き先にする。**状態の印も同じ場で立てる**(2 回目のコードレビュー): 印は `isListFocused` の変化を受けて

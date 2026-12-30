@@ -239,11 +239,38 @@ struct ToolSurfaceTests {
         }
     }
 
+    @Test("シリーズと巻数の抽出: 開いたときの大きさで、ボタンと選択メニューの題が切れない(題の長い日本語で)", arguments: [
+        (page: "タイトルの語の見分け方", role: NSAccessibility.Role.button), ("総集編・番外編をどこに入れるか", .popUpButton),
+    ])
+    func ruleControlsAreNotCut(page: String, role: NSAccessibility.Role) async throws {
+        let window = try WindowHarness(label: "tools", size: NSSize(width: 1080, height: 760))
+        defer { window.close() }
+        window.show(SeriesRulesView(settings: window.stores.metadataRulesStore), locale: "ja")
+        try await window.waitForTexts("詳しい設定")
+        let sidebar = try #require(window.views(NSOutlineView.self).first)
+        for row in (0..<sidebar.numberOfRows).reversed() { sidebar.expandItem(sidebar.item(atRow: row)) }
+        try await window.waitForTexts("タイトルの語の見分け方")
+        let row = try #require((0..<sidebar.numberOfRows).first { row in
+            sidebar.view(atColumn: 0, row: row, makeIfNecessary: true).map { window.texts(in: $0).contains(page) } == true
+        })
+        sidebar.selectRowIndexes([row], byExtendingSelection: false)
+        // 絵だけのボタン(題は読み上げの名前)は除く。ツールバーの分は幅で見分けられない(macOS 26 では 48pt ある)ので、場所で除く。
+        let content = window.window.convertToScreen(window.window.contentLayoutRect)
+        func controls(_ screen: [WindowHarness.Element]) -> [WindowHarness.Element] {
+            screen.filter { $0.role == role.rawValue && $0.text.count > 8 && $0.frame.width > 45 && $0.frame.intersects(content) }
+        }
+        let screen = try await window.waitForScreen("\(page) の中身が出ない") { window.window.subtitle == page && !controls($0).isEmpty }
+        for control in controls(screen) {
+            // 題のまわりの余白は OS で違う(macOS 15 のボタンは 6pt ほど)ので、題そのものが入るかだけを見る。
+            #expect(control.frame.width >= control.text.width(in: .systemFont(ofSize: NSFont.systemFontSize)), "\(control.text) \(control.frame.width)")
+        }
+    }
+
     // MARK: - 道具のウインドウ
 
     enum Tool: String, CaseIterable {
         case bookmarkEditor, metadataEditor, fileNameRules, seriesRules, exportEPUB, exportPDF, exportCBZ
-        case savedDataExport, savedDataImport, coverExport, coverImport, cleanup, historyCleanup, autoRename
+        case savedDataExport, savedDataImport, coverExport, coverImport, cleanup, historyCleanup, autoRename, collections
 
         @MainActor @ViewBuilder
         func content(_ stores: AppStores) -> some View {
@@ -262,6 +289,7 @@ struct ToolSurfaceTests {
             case .cleanup: LibraryCleanupWindow()
             case .historyCleanup: HistoryCleanupWindow().ownsDataUndoStack()
             case .autoRename: AutoRenameSettingsWindow()
+            case .collections: CollectionManagerWindow()
             }
         }
 
@@ -284,6 +312,7 @@ struct ToolSurfaceTests {
             case .cleanup: ["Sample Book", "Found", "1 of 1 books shown"]
             case .historyCleanup: ["No History Entries", "0 of 0 books shown"]
             case .autoRename: ["Untitled Rule", "Applied from top to bottom", "Rename By", "Target Folders", "1 of 1 rules on"]
+            case .collections: ["Collection Group", "None (no auto-add)", "1 of 1 collections shown"]
             }
         }
 
@@ -305,6 +334,7 @@ struct ToolSurfaceTests {
             case .cleanup: (["Select All", "Delete", "Filter Books"], ["Delete Selected…"])
             case .historyCleanup: ([], ["Select All", "Delete Selected…"])
             case .autoRename: (["Add Rule", "Delete Rule", "Replace Text", "Add Text", "Add Folder…", "Activity Log"], [])
+            case .collections: (["Select All", "New Collection…", "Change…"], ["Sync Shelf A", "Delete Selected…"])
             }
         }
     }
@@ -369,7 +399,8 @@ struct ToolSurfaceTests {
             case .addBooks: (["Add Books…", "Done"], [])
             case .smartCollection: (["Add Condition", "Cancel"], ["Save"])
             case .missingBooks: (["Gone Book, /x/Gone Book, Shelf A", "Cancel", "Remove"], [])
-            case .newCollection, .newGroup: (["Cancel"], ["Create"])
+            case .newCollection: (["Cancel", "Choose…"], ["Create", "Sync with This Folder"])
+            case .newGroup: (["Cancel"], ["Create"])
             case .renameCollection, .renameGroup: (["Cancel"], ["Rename"])
             case .autoRenameConfirmation: (["Not Now"], [])
             case .autoRenameMoves: (["Cancel"], [])
@@ -393,7 +424,7 @@ struct ToolSurfaceTests {
             MissingBooksCleanupSheet(
                 sweep: .init(books: [.init(id: UUID(), title: "Gone Book", path: "/x/Gone Book", collectionName: "Shelf A")]),
                 onRemove: { _, _ in }, onCancel: {})
-        case .newCollection: nameSheet(.newCollection)
+        case .newCollection: nameSheet(.newCollection, autoFolder: .init())
         case .renameCollection: nameSheet(.renameCollection)
         case .newGroup: nameSheet(.newLibrary)
         case .renameGroup: nameSheet(.renameLibrary)
@@ -408,8 +439,8 @@ struct ToolSurfaceTests {
     }
 
     /// 名前がもう使われているとき。
-    private func nameSheet(_ kind: CollectionNameSheet.Kind) -> some View {
-        CollectionNameSheet(kind: kind, initialName: "Shelf A", isDuplicate: { $0 == "Shelf A" }, onCommit: { _, _ in })
+    private func nameSheet(_ kind: CollectionNameSheet.Kind, autoFolder: CollectionNameSheet.AutoFolderField? = nil) -> some View {
+        CollectionNameSheet(kind: kind, initialName: "Shelf A", isDuplicate: { $0 == "Shelf A" }, autoFolder: autoFolder, onCommit: { _, _ in })
     }
 
     @Test("シートと吹き出し: 中身の文字と、押せる・押せないボタン", arguments: Panel.allCases)
@@ -426,6 +457,378 @@ struct ToolSurfaceTests {
             panel.texts.allSatisfy(screen.texts.contains)
                 && enabled.allSatisfy { screen.button($0)?.isEnabled == true } && dimmed.allSatisfy { screen.button($0)?.isEnabled == false }
         }
+    }
+
+    @Test("左の一覧は、開いたときの名前の長さに合わせた幅になり、名前が省略されない(下限より狭くならない)", arguments: [Tool.bookmarkEditor, .collections], [false, true])
+    func sidebarWidth(tool: Tool, hasLongName: Bool) async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        if hasLongName {
+            let name = Self.longName
+            let book = try FixtureFolder.make(at: window.app.temporary.file("books/\(name)"), pages: [.init("1.png", number: 1)])
+            window.stores.bookmarkStore.addBookmark(bookID: book.path, pageIndex: 0, name: "Mark B")
+            _ = window.stores.collectionStore.createLibrary(name: name)
+        }
+        window.show(tool.content(window.stores))
+        try await window.waitForScreen("一覧が出ない") { !$0.isEmpty && !window.views(NSSplitView.self).isEmpty }
+        let width = try #require(window.views(NSSplitView.self).first?.arrangedSubviews.first).frame.width
+        #expect(hasLongName ? width > 300 : width >= 220, "\(width)")
+        let name = hasLongName ? Self.longName : tool == .collections ? "Collection Group" : "Sample Book"
+        let shown = try #require(window.screen().first { $0.text == name && $0.role == NSAccessibility.Role.staticText.rawValue })
+        // 省略された名前も、読み上げの文字は全部ある。出ている幅で確かめる(1 は端数)。
+        #expect(
+            shown.frame.width >= name.width(in: .systemFont(ofSize: NSFont.systemFontSize)) - 1,
+            "名前 \(shown.frame.width) 左の一覧 \(width) ウインドウ \(window.window.frame.width)")
+    }
+
+    /// 下限の幅(220pt)では入らず、狭い画面(CI の macOS 15 は 1024pt)でも右ペインの下限を残して入る長さ。
+    private static let longName = "A Fairly Long Sample Name Here"
+
+    @Test("シートと吹き出しの大きさ: 長いパスで広がらず、出ていない警告の場所を空けない")
+    func sheetsTakeNoMoreRoomThanTheirContents() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let long = URL(filePath: "/Volumes/Sample Disk/" + String(repeating: "Long Folder Name/", count: 10))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(long), for: collection)
+        // 中身がいちばん自然に収まる大きさ(ウインドウの大きさには依らない)。
+        func ideal() throws -> NSSize { try #require(window.window.contentView).intrinsicContentSize }
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        // パスは出たときに欄へ入る。入る前に測ると、広がる誤りを見逃す。
+        try await window.waitForScreen("パスが欄に入らない") { $0.texts.contains { $0.contains("Long Folder Name") } }
+        window.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(try ideal().width == 340)
+
+        // 名前は出たときに入り、そこで警告が付く。
+        window.show(CollectionNameSheet(kind: .renameCollection, initialName: "Shelf A", isDuplicate: { _ in false }, onCommit: { _, _ in }))
+        try await window.waitForScreen("名前が入らない") { $0.button("Rename")?.isEnabled == true }
+        let plain = try ideal().height
+        window.show(nameSheet(.renameCollection))
+        #expect(await eventuallyHere { ((try? ideal().height) ?? 0) > plain })
+    }
+
+    @Test("自動登録フォルダの欄: 名前が「%」や空白で終わるフォルダも、在るフォルダとして扱う")
+    func autoFolderNameEndingWithSymbols() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let folder = window.app.temporary.file("Shelf 100% ")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(folder), for: collection)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        // 在ると分かったときだけ「アクセスを許可」が押せる(見つからなければ「見つかりません」になる)。
+        try await window.waitForScreen("フォルダが見つからない扱い") { $0.button("Grant Access")?.isEnabled == true }
+    }
+
+    @Test("コレクションの管理: 読めない自動登録フォルダには印が出て、許可すると消える")
+    func unreadableFolderIsMarkedInTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let folder = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(folder, for: collection)
+        window.show(CollectionManagerWindow())
+        let mark = "qooViewer can’t read this folder now. Open “Collection Settings…” to check it."
+        try await window.waitForTexts(folder.url.path, mark)
+        #expect(await window.stores.folderAccess.add(url: folder.url))
+        try await window.waitForScreen("許可しても印が消えない") { $0.texts.contains(folder.url.path) && !$0.texts.contains(mark) }
+    }
+
+    @Test("コレクションの管理: 一覧のスイッチで、同期が入る。行を選ぶチェックボックスは変わらない")
+    func syncFromTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        window.show(CollectionManagerWindow())
+        try #require(await eventuallyHere { window.views(NSSwitch.self).first?.isEnabled == true })
+        try #require(window.views(NSSwitch.self).first).performClick(nil)
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.isSynced == true })
+        try await window.waitForScreen("同期を入れたら、行も選ばれた") { $0.button("Delete Selected…")?.isEnabled == false }
+    }
+
+    @Test("コレクションの管理: 名前を一覧の欄で打ち直せる(焦点を外す・Return)。Esc と、空・使われている名前は元へ戻る")
+    func renameInTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let item = try #require(CollectionStore.makePendingItem(for: book))
+        store.createCollection(name: "Shelf B", in: group, items: [item])
+        window.show(CollectionManagerWindow())
+        func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        func type(_ text: String, into target: NSTextField) {
+            // 焦点は、外されたら入れ直す。macOS 26 では、ウインドウを出した直後などに SwiftUI の側の更新が遅れて届き、入れた焦点が
+            // ウインドウへ戻された(2026-12-31、CI の記録)。
+            if target.currentEditor() == nil { window.window.makeFirstResponder(target) }
+            guard let editor = target.currentEditor() as? NSTextView else { return }
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+        }
+        func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
+            try #require(await eventuallyHere { field(name).map { $0.currentEditor() == nil } == true }, "\(name) → \(text)")
+            let target = try #require(field(name))
+            // 焦点を入れるのと打つのは、別の回にする(同じ回に済ませる人はいない。焦点が SwiftUI へ伝わる前に Return まで進んでしまう)。
+            try #require(await eventuallyHere {
+                if target.currentEditor() == nil {
+                    window.window.makeFirstResponder(target)
+                    return false
+                }
+                type(text, into: target)
+                return target.stringValue == text
+            }, "\(name) → \(text)")
+            leave(try #require(target.currentEditor() as? NSTextView))
+        }
+        // 焦点を外して書くには、入れた焦点が SwiftUI へ伝わっていること。外からは見えないので、書かれるまで、打つのと外すのを交互にする。
+        try #require(await eventuallyHere { field("Shelf A") != nil })
+        let first = try #require(field("Shelf A"))
+        #expect(await eventuallyHere {
+            if store.collection(withID: collection.id)?.name == "Shelf D" { return true }
+            if first.currentEditor() == nil { type("Shelf D", into: first) } else { window.window.makeFirstResponder(nil) }
+            return false
+        })
+        // 一覧の何も無い所を押しても、焦点が外れて書かれる。
+        let table = try #require(window.views(NSTableView.self).first { first.isDescendant(of: $0) })
+        try await type("Shelf F", over: "Shelf D") { _ in }
+        let blank = table.convert(NSPoint(x: table.bounds.midX, y: table.rect(ofRow: 1).maxY + 60), to: nil)
+        NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: blank, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf F" })
+        try await type("Shelf D", over: "Shelf F") { $0.insertNewline(nil) }
+        try await type("Shelf C", over: "Shelf D") { $0.insertNewline(nil) }
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf C" })
+        try await type("Shelf E", over: "Shelf C") { $0.doCommand(by: #selector(NSResponder.cancelOperation(_:))) }
+        #expect(await eventuallyHere { field("Shelf C") != nil })
+        #expect(store.collection(withID: collection.id)?.name == "Shelf C")
+        for refused in ["Shelf B", " "] {
+            try await type(refused, over: "Shelf C") { $0.insertNewline(nil) }
+            #expect(await eventuallyHere { field("Shelf C") != nil })
+            #expect(store.collection(withID: collection.id)?.name == "Shelf C")
+        }
+    }
+
+    @Test("コレクションの管理: 右クリックの項目と相手(チェックした行の上ならチェックした全部、それ以外はその行だけ)")
+    func contextMenuOfTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        _ = store.createLibrary(name: "Second Group")
+        let item = try #require(CollectionStore.makePendingItem(for: book))
+        for name in ["Shelf B", "Shelf C"] { store.createCollection(name: name, in: try #require(store.libraries.first), items: [item]) }
+        window.show(CollectionManagerWindow())
+        func nameField(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        /// その行の右クリックのメニュー。
+        func menu(on name: String) throws -> NSMenu {
+            let field = try #require(nameField(name))
+            let table = try #require(sequence(first: field as NSView, next: \.superview).first { $0 is NSTableView })
+            let event = try #require(NSEvent.mouseEvent(
+                with: .rightMouseDown, location: field.convert(NSPoint(x: 10, y: field.bounds.midY), to: nil), modifierFlags: [], timestamp: 0,
+                windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            return try #require(table.menu(for: event))
+        }
+        try #require(await eventuallyHere { nameField("Shelf C") != nil })
+        #expect(try menu(on: "Shelf A").items.filter { !$0.isSeparatorItem }.map(\.title)
+            == ["Add Books…", "Move to Collection Group", "Collection Settings…", "Delete…"])
+        // 「本を追加…」は相手が 1 つのときだけ押せる。
+        func isForOne(_ name: String) throws -> Bool { try #require(menu(on: name).item(withTitle: "Add Books…")).isEnabled }
+        #expect(try isForOne("Shelf A"))
+        for name in ["Shelf A", "Shelf B"] { try await window.press(name) }
+        #expect(await eventuallyHere { (try? isForOne("Shelf A")) == false })
+        try await window.waitForTexts("2 collections selected")
+        #expect(try isForOne("Shelf C"))
+    }
+
+    @Test("自動登録フォルダと同期は、設定の面からも一覧の「変更…」からも、同じ列で選んだ順に書く")
+    func folderChangesFromEveryEntryShareOneQueue() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        // 先に選んだフォルダが、まだ確かめ終わっていない。
+        let earlier = Gate()
+        store.folderChanges.add { await earlier.wait() }
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.press("Sync with This Folder")
+        window.show(CollectionManagerWindow())
+        #expect(await eventuallyHere { store.folderChanges.tasks.count == 2 })
+        try await SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([second])])) {
+            try await window.press("Change…")
+        }
+        #expect(await eventuallyHere { store.folderChanges.tasks.count == 3 })
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == first.url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == false)
+        earlier.open()
+        await store.folderChanges.settle()
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+    }
+
+    @Test("コレクションの管理: 「変更…」で選んだ後の書き込みは、フォルダだけを替え、同期はそのまま")
+    func changeTheFolderFromTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        await CollectionSettingsPopover.write(
+            folder: second, syncs: nil, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        let changed = try #require(store.collection(withID: collection.id))
+        #expect(changed.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
+        #expect(changed.isSynced)
+    }
+
+    @Test("コレクションの管理: 「変更…」で選んだフォルダを確かめている間に切り替えた同期を、書き込みが戻さない")
+    func changingTheFolderKeepsTheSyncChangedMeanwhile() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        var hasStarted = false
+        let writing = Task {
+            hasStarted = true
+            await CollectionSettingsPopover.write(
+                folder: second, syncs: nil, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        }
+        // 待ち: 書き込みが、実体のパスを確かめる最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
+        while !hasStarted { await Task.yield() }
+        try #require(store.collection(withID: collection.id)?.autoFolderPath != second.path)
+        store.setAutoFolderSyncs(false, for: collection)
+        await writing.value
+        let changed = try #require(store.collection(withID: collection.id))
+        #expect(changed.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
+        #expect(!changed.isSynced)
+    }
+
+    @Test("コレクションの設定: 同期だけの書き込みは、その間に変わったフォルダを古い方へ戻さない")
+    func writingOnlyTheSyncKeepsTheFolderChangedMeanwhile() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        let folder = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let second = await CollectionStore.AutoFolder.canonical(folder)
+        var hasStarted = false
+        let writing = Task {
+            hasStarted = true
+            await CollectionSettingsPopover.write(
+                folder: first.url, syncs: true, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        }
+        // 待ち: 書き込みが始まった直後を捉える(eventuallyHere の間隔では、途中の待ちがあっても終わってしまう)
+        while !hasStarted { await Task.yield() }
+        store.setAutoFolder(second, for: collection)
+        await writing.value
+        let changed = try #require(store.collection(withID: collection.id))
+        #expect(changed.autoFolderPath == second.url.path)
+        #expect(changed.isSynced)
+    }
+
+    @Test("コレクションの設定: 開いている間に外で変わったフォルダと同期を、閉じるときの古い下書きで戻さない")
+    func closingTheSettingsKeepsWhatChangedOutside() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.waitForScreen("設定が出ない") { $0.button("Sync with This Folder")?.isEnabled == true }
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let moved = await CollectionStore.AutoFolder.canonical(second)
+        store.setAutoFolder(moved, for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        window.show(Text("Closed"))
+        try await window.waitForTexts("Closed")
+        try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みがフォルダと同期を戻す)を見る
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == moved.url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+    }
+
+    @Test("同期を選んで作るコレクションは、フォルダが空でもでき、同期が入っている。選ばなければ、空では作らない")
+    func createSyncedCollection() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let folder = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        func create(_ name: String, syncs: Bool) -> CollectionRow? {
+            CollectionBookAdding.create(
+                name: name, in: group, items: [], autoFolder: folder, syncs: syncs,
+                collectionStore: store, coverExtractor: window.stores.collectionCoverExtractor)?.collection
+        }
+        let created = try #require(create("Synced", syncs: true))
+        #expect(store.collection(withID: created.id)?.isSynced == true)
+        #expect(create("Not Synced", syncs: false) == nil)
+    }
+
+    @Test("名前のシートからの作成: フォルダの本が入り、「本を追加」パネルへ渡る。同期ならパネルは出さず、残りの本もすぐ入る", arguments: [false, true])
+    func createFromTheNameSheet(syncs: Bool) async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let stores = window.stores
+        let store = stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let folder = window.app.temporary.file("archives")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let books = ["First.cbz", "Second.cbz"].map(folder.appendingPathComponent)
+        for (index, book) in books.enumerated() {
+            var builder = ZipFixtureBuilder()
+            builder.add("001.png", PageImageFactory.png(number: UInt8(index + 1)))
+            try builder.write(to: book)
+        }
+        #expect(await stores.folderAccess.add(url: folder))
+        let target = await CollectionBookAdding.create(
+            // 同期の回は、1 冊だけ落として作る(残りはフォルダの走査が入れる)。
+            .init(defaultName: "", books: syncs ? [books[0]] : [], fromShelf: false, fromDrop: false), name: "Shelf B",
+            autoFolder: .init(folder: folder, syncs: syncs), in: group, preferences: stores.preferences, folderAccess: stores.folderAccess,
+            collectionStore: store, coverExtractor: stores.collectionCoverExtractor, autoFolderScanner: stores.collectionAutoFolderScanner,
+            isCancelled: { false }, notify: { _ in })
+        let created = try #require(store.collections(in: group).first { $0.name == "Shelf B" })
+        #expect(created.isSynced == syncs)
+        #expect(target?.addedItemIDs.count == (syncs ? nil : 2))
+        #expect(await eventuallyHere { store.items(in: created).count == 2 })
+    }
+
+    @Test("「本を追加」パネル: 作った時点で入った本は、はじめから一覧に並ぶ")
+    func addBooksPanelListsTheBooksOfTheNewCollection() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        window.show(AddBooksPanel(target: .constant(.init(
+            collectionID: collection.id, name: collection.name, libraryID: group.id, addedItemIDs: store.items(in: collection).map(\.id)))))
+        let screen = try await window.waitForTexts("Sample Book")
+        #expect(!screen.texts.contains("Drag books here, or use “Add Books…”."))
     }
 
     // MARK: - 書き出し・色・行き先

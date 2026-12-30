@@ -26,6 +26,8 @@ struct OwnedWindowModel<Model: AnyObject, Content: View>: View {
 
 /// 検索欄を持つ一覧ウインドウの枠。操作するものはツールバー、一覧はその下へスクロールして潜り、件数は下部のステータスバー。
 struct ListWindow<Content: View, Status: View, Tools: View>: View {
+    /// 左にペインを持つウインドウの右側に置くときは、その分を引いて渡す。
+    var minWidth: CGFloat = 900
     @Binding var searchText: String
     @ViewBuilder let content: Content
     @ViewBuilder let status: Status
@@ -42,16 +44,17 @@ struct ListWindow<Content: View, Status: View, Tools: View>: View {
                 .searchable(text: $searchText, placement: .toolbar, prompt: Text("Search"))
                 .hardTopScrollEdgeEffect()
         }
-        .frame(minWidth: 900, minHeight: 480)
+        .frame(minWidth: minWidth, minHeight: 480)
     }
 }
 
 /// 検索(と絞り込み)に合う行が無いとき。
 struct ListWindowNoMatches: View {
+    var title: LocalizedStringKey = "No Matching Books"
     var description: LocalizedStringKey = "No book matches the current search text."
 
     var body: some View {
-        ContentUnavailableView("No Matching Books", systemImage: "magnifyingglass", description: Text(description))
+        ContentUnavailableView(title, systemImage: "magnifyingglass", description: Text(description))
     }
 }
 
@@ -91,11 +94,13 @@ struct ListWindowStatusSeparator: View {
 /// そのため、選択があれば必ず出す。
 struct ListWindowSelectedCount: View {
     let count: Int
+    /// 本でないものを数えるときの文(既定は「◯冊を選択中」)。
+    var text: LocalizedStringKey?
 
     var body: some View {
         if count > 0 {
             ListWindowStatusSeparator()
-            Text("\(count) selected")
+            Text(text ?? "\(count) selected")
                 .monospacedDigit()
         }
     }
@@ -127,16 +132,14 @@ struct ResultLabel: View {
 
 /// ツールバーの「選択した項目を削除…」。
 struct DeleteSelectedButton: View {
-    let selected: Set<String>
-    @Binding var pendingDeletion: PendingListDeletion?
+    let isDisabled: Bool
+    let action: () -> Void
 
     var body: some View {
-        Button("Delete Selected…", systemImage: "trash", role: .destructive) {
-            pendingDeletion = PendingListDeletion(name: nil, ids: Array(selected))
-        }
+        Button("Delete Selected…", systemImage: "trash", role: .destructive, action: action)
         .labelStyle(.titleAndIcon)
         .toolTip("Delete Selected…")
-        .disabled(selected.isEmpty)
+        .disabled(isDisabled)
     }
 }
 
@@ -245,20 +248,23 @@ struct ListSelectionCell: View {
     }
 }
 
-/// 行の右端の削除ボタン。
-struct ListRowDeleteButton: View {
+/// 一覧の行の中のボタン(「削除」「変更…」)。
+struct ListRowButton: View {
+    @Environment(\.locale) private var locale
+    let title: String.LocalizationValue
+    var role: ButtonRole?
     let action: () -> Void
 
     var body: some View {
-        Button("Delete", role: .destructive, action: action)
+        Button(locale.text(title), role: role, action: action)
             .buttonStyle(.bordered)
             .controlSize(.small)
     }
 
     /// 列の幅。文言から実寸を見積もる(ユーザー指摘: 決め打ちだと中身に対して無駄に広い)。
-    static func columnWidth(_ locale: Locale) -> CGFloat {
+    static func columnWidth(_ title: String.LocalizationValue, locale: Locale) -> CGFloat {
         MetadataButtonWidthEstimator.equalWidth(
-            for: [locale.text("Delete")],
+            for: [locale.text(title)],
             minWidth: 40,
             font: .systemFont(ofSize: NSFont.smallSystemFontSize),
             chrome: MetadataButtonWidthEstimator.smallChrome
@@ -275,7 +281,31 @@ struct PendingListDeletion: Identifiable {
     let id = UUID()
 }
 
+/// `sidebarWidth(fitting:)`。
+private struct SidebarWidth: ViewModifier {
+    let items: () -> [(text: String, extraChrome: CGFloat)]
+    /// 開いたときに決めた幅(中身は開いた後も増減するが、測るのは 1 回だけ)。
+    @State private var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        let ideal = width ?? ExportColumnWidthEstimator.idealWidth(for: items(), minWidth: 220, maxWidth: 560)
+        content
+            .onAppear { width = ideal }
+            .navigationSplitViewColumnWidth(min: 220, ideal: ideal, max: 560)
+    }
+}
+
 extension View {
+    /// 左ペインの幅を、開いた時点の名前の長さに合わせる(「ブックマーク・レイアウトの編集」「コレクションの管理」)。名前が省略表示に
+    /// なりがちなので広めに開く(要望)。上限は右ペインを圧迫しすぎないため。
+    /// `extraChrome` は、名前のほかに行が使う幅(アイコン・バッジ・件数・行の左右)。
+    ///
+    /// **`NavigationSplitView` の左の中身のいちばん外に付ける**(`ScrollViewReader` の中では効かない)。ideal は最初に組み立てたときの
+    /// 値だけが効くので、`onAppear` を待たずに渡す(2026-12-30 の実測)。
+    func sidebarWidth(fitting items: @escaping @autoclosure () -> [(text: String, extraChrome: CGFloat)]) -> some View {
+        modifier(SidebarWidth(items: items))
+    }
+
     /// 一覧の列幅を、行が出そろったとき(`rowCount` が 0 でなくなったとき)に1回だけ `measure` で決める。
     ///
     /// 以降はユーザーのドラッグを優先し、行の増減のたびに勝手に変えない。表示直後と行が入ったときの両方で見るのは、一覧が
