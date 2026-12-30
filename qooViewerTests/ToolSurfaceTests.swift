@@ -552,7 +552,7 @@ struct ToolSurfaceTests {
         try #require(await eventuallyHere { window.views(NSSwitch.self).first?.isEnabled == true })
         try #require(window.views(NSSwitch.self).first).performClick(nil)
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.isSynced == true })
-        #expect(window.screen().button("Delete Selected…")?.isEnabled == false)
+        try await window.waitForScreen("同期を入れたら、行も選ばれた") { $0.button("Delete Selected…")?.isEnabled == false }
     }
 
     @Test("コレクションの管理: 名前を一覧の欄で打ち直せる(焦点を外す・Return)。Esc と、空・使われている名前は元へ戻る")
