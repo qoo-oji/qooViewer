@@ -123,18 +123,14 @@ struct CollectionNameSheet: View {
                     .frame(height: 22)
                     .onChange(of: name) { _, _ in didEdit = true }
 
-                // 高さを予約しておく(メッセージの有無でシートの高さが跳ねないようにするため)。
-                Group {
-                    // 名前の重複は開いた時点から出す(2026-09-27)。棚のフォルダ名が既にあるコレクションと同じだと、以前は
-                    // 何も書かれないまま「作成」だけが押せなかった。空欄のほうは、まだ何も打っていないだけなので出さない。
-                    if didEdit || !trimmedName.isEmpty, let validationMessage {
-                        Text(validationMessage)
-                            .foregroundStyle(.red)
-                    } else {
-                        Text(verbatim: " ")
-                    }
+                // 名前の重複は開いた時点から出す(2026-09-27)。棚のフォルダ名が既にあるコレクションと同じだと、以前は
+                // 何も書かれないまま「作成」だけが押せなかった。空欄のほうは、まだ何も打っていないだけなので出さない。
+                // 高さは予約しない ―― 予約した1行が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。
+                if didEdit || !trimmedName.isEmpty, let validationMessage {
+                    Text(validationMessage)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
-                .font(.caption)
             }
 
             if autoFolder != nil {

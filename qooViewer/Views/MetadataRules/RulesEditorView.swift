@@ -945,23 +945,29 @@ private struct AddMarkerView: View {
     @State private var treat = "keep"
 
     var body: some View {
-        Form {
+        // 長い説明は Form の外に置く。項目名と値の 2 列の中に入れると、面の幅に収まらず項目名の先頭と説明の末尾が切れた(2026-12-30)。
+        VStack(alignment: .leading, spacing: 8) {
             // **名前は札で、語ではない。** ここへ除きたい語そのものを書いてしまうのを防ぐため、何を書く欄なのかと、
             // 語は次の画面で足すことを先に言う(2026-09-20、設計の見直し)。
             Text("Name the rule after what it is for. The words it acts on are added on the next screen, once it exists.")
                 .secondaryNote(.callout)
-            TextField("Name of the rule", text: $name, prompt: Text("For example: art books are not editions"))
-            Picker("What the words in it mean", selection: $treat) {
-                ForEach(RuleChanges.markerTreatments, id: \.self) { Text(key: RuleLabels.treatment($0).title).tag($0) }
+                .fixedSize(horizontal: false, vertical: true)
+            Form {
+                TextField("Name of the rule", text: $name, prompt: Text("For example: art books are not editions"))
+                Picker("What the words in it mean", selection: $treat) {
+                    ForEach(RuleChanges.markerTreatments, id: \.self) { Text(key: RuleLabels.treatment($0).title).tag($0) }
+                }
             }
             Text(key: RuleLabels.treatment(treat).help).secondaryNote()
+                .fixedSize(horizontal: false, vertical: true)
             Label("A new rule goes to the top of the list, where it is looked at before the others.", systemImage: "arrow.up")
                 .secondaryNote()
+                .fixedSize(horizontal: false, vertical: true)
             RuleNameConfirmation(name: name, existing: existing, duplicate: "A rule of that name already exists", confirm: "Add") {
                 add($0, treat)
             }
         }
-        .padding(14).frame(width: 380)
+        .padding(14).frame(width: 450)
     }
 }
 

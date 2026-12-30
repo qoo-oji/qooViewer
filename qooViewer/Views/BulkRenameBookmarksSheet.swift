@@ -228,7 +228,8 @@ struct BulkRenameBookmarksSheet: View {
             Divider()
             bottomBar
         }
-        .frame(minWidth: 420, minHeight: 480)
+        // 高さの下限は、ブックマークが 1 件のときの中身の高さ。480 だと、2 件以下のときプレビューの下が余白に見えた(2026-12-30)。
+        .frame(minWidth: 420, minHeight: 416)
         .onAppear {
             guard !hasInitializedDefaults else { return }
             hasInitializedDefaults = true

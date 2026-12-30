@@ -213,6 +213,7 @@ struct CollectionAutoFolderRow: View {
         )
         .textFieldStyle(.plain)
         .lineLimit(1)
+        .truncationMode(.middle)
         .autocorrectionDisabled()
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 6)

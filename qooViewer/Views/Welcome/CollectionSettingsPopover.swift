@@ -76,9 +76,8 @@ struct CollectionSettingsPopover: View {
         .onSubmit { commitDraft() }
         .onDisappear { commitDraft() }
         .padding(12)
-        // パスを出す欄があるので、ライブラリの設定より広めの下限を与える(それでも長いパスは
-        // 中略されるが、末尾のフォルダ名は必ず見えるようにしてある)。
-        .frame(minWidth: 340, alignment: .leading)
+        // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
+        .frame(width: 340, alignment: .leading)
     }
 
     /// 下書きをDBへ書く。変わっていなければ何もしない。

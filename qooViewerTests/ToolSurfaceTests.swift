@@ -432,6 +432,31 @@ struct ToolSurfaceTests {
         }
     }
 
+    @Test("シートと吹き出しの大きさ: 長いパスで広がらず、出ていない警告の場所を空けない")
+    func sheetsTakeNoMoreRoomThanTheirContents() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let long = URL(filePath: "/Volumes/Sample Disk/" + String(repeating: "Long Folder Name/", count: 10))
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(long), for: collection)
+        // 中身がいちばん自然に収まる大きさ(ウインドウの大きさには依らない)。
+        func ideal() throws -> NSSize { try #require(window.window.contentView).intrinsicContentSize }
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        // パスは出たときに欄へ入る。入る前に測ると、広がる誤りを見逃す。
+        try await window.waitForScreen("パスが欄に入らない") { $0.texts.contains { $0.contains("Long Folder Name") } }
+        window.window.contentView?.layoutSubtreeIfNeeded()
+        #expect(try ideal().width == 340)
+
+        // 名前は出たときに入り、そこで警告が付く。
+        window.show(CollectionNameSheet(kind: .renameCollection, initialName: "Shelf A", isDuplicate: { _ in false }, onCommit: { _, _ in }))
+        try await window.waitForScreen("名前が入らない") { $0.button("Rename")?.isEnabled == true }
+        let plain = try ideal().height
+        window.show(nameSheet(.renameCollection))
+        #expect(await eventuallyHere { ((try? ideal().height) ?? 0) > plain })
+    }
+
     @Test("自動登録フォルダの欄: 名前が「%」や空白で終わるフォルダも、在るフォルダとして扱う")
     func autoFolderNameEndingWithSymbols() async throws {
         let (window, _) = try makeWindow()
