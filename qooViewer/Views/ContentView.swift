@@ -219,9 +219,10 @@ struct ContentView: View {
         let base = appState.currentBook.map {
             // displayNameは、複数枚の画像をまとめた本にだけ枚数を添える
             // (それ以外はtitleそのまま)。MangaBook.displayName(locale:)参照。
-            FormatBadgeView.plainTextTitle(
-                baseName: $0.displayName(locale: preferences.effectiveLocale), bookID: $0.id
-            )
+            let name = $0.displayName(locale: preferences.effectiveLocale)
+            // 渡された本の印は下の bookWindowTitle が付ける(記録の鍵を持たない本にも付くので、鍵では決めない)。
+            return $0.handedOverBy == nil
+                ? FormatBadgeView.plainTextTitle(baseName: name, bookID: $0.id, locale: preferences.effectiveLocale) : name
         } ?? welcomeTitle
         return Self.bookWindowTitle(
             base: base, book: appState.currentBook, isPrivateWindow: isPrivateWindow, preferences: preferences)

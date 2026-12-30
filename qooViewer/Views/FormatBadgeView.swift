@@ -67,7 +67,10 @@ struct FormatBadgeView: View {
     /// ファイル名の見た目に近い「baseName.拡張子」(拡張子は小文字)の形に変更する。
     /// 「Folder」は元々拡張子が無く区別の必要が無いためbaseNameをそのまま返す
     /// (メニュー項目・ウインドウのタイトルなど、文字だけでタイトルを表示する箇所で使う)。
-    static func plainTextTitle(baseName: String, bookID: String) -> String {
+    /// ファイルを指さない鍵の本(StackNest から渡された本)は、バッジと同じく渡したアプリの名前を、ウインドウのタイトルと同じ
+    /// 「(StackNest) 題名」の形で付ける(2026-12-30)。
+    static func plainTextTitle(baseName: String, bookID: String, locale: Locale) -> String {
+        guard PlaceKey.pointsToFile(bookID) else { return locale.text("(%@) %@", StackNestText.senderName, baseName) }
         let pathExtension = BookFileName.bookExtension(forBookID: bookID)
         guard !pathExtension.isEmpty else { return baseName }
         return "\(baseName).\(pathExtension.lowercased())"

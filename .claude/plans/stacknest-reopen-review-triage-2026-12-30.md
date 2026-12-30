@@ -58,3 +58,14 @@
 | `waitToOpen` の確かめが、取り消されて困る副作用を持つ(1) | `waitToOpen` の呼び出し全部 | 0 件(読むだけか、作った値を呼び出し側へ返すだけ。許可の解決は待つだけで、解決の仕事は止まらない) | 無し |
 | 鍵でなく見せる文を渡す・名前の直書き(3・4) | `BookPathCell`・`FormatBadgeView` の呼び出し、`"StackNest"` の文字列 | 0 件 | 無し |
 | テストの同じ写し | `Gate` | 2 件(`PendingBookOpensTests`・`BookOpeningCheckTests`) | `Support/Gate.swift` へまとめた |
+
+## 3 回目のブランチ全体のレビュー(2026-12-30)
+
+| # | 指摘 | 仕様の行 | ユーザーデータ | 現実に起きるか | 既存の仕組み | 何回目 | 実装か仕様か | 影響範囲 | 判定 |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 「最近使った項目を開く」だけ、StackNest の本に印が付かない | CHANGELOG「どの一覧でも」 | 触れない | 起きる | `FormatBadgeView.plainTextTitle` | 1 | 実装 | 文字だけの題を作る 3 か所 | 直す: `plainTextTitle` が「(StackNest) 題名」を返す |
+| 2 | 「次の本へ」が効かなくなる不具合の修正が CHANGELOG に無い・余分な空行 | CHANGELOG の書き方 | 触れない | - | - | 1 | 文書 | CHANGELOG | 直す |
+
+| 誤りの形 | 数えた所 | 見つかった残り | 処置 |
+|---|---|---|---|
+| 形式の印を付ける所が、ファイルを指さない鍵の本を扱わない(1) | `plainTextTitle`・`bookExtension(forBookID:)` の呼び出し全部 | 0 件(同じフォルダのファイルはファイルの本だけ、タイトルは `bookWindowTitle` が付ける、書き出しの絞り込みはファイルの本だけ) | 無し |

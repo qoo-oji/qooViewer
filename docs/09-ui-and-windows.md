@@ -520,7 +520,7 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
 4. 列幅は開いた時点の内容を実測して決め(`ExportColumnWidthEstimator` /
    `MetadataButtonWidthEstimator`)、上限を設ける。以後はユーザーのドラッグを優先し勝手に変えない
    (`TableColumnCustomization`)。
-5. 形式バッジ(`FormatBadgeView`)は名前の横(サイドパネルの履歴にも出す。StackNest の本は形式の代わりに「StackNest」。2026-12-30)。同名の cbz/epub を区別するため。幅は文字と同じ所で決め(`SettingsAndBadgeWidthTests` が見る)、
+5. 形式バッジ(`FormatBadgeView`)は名前の横(サイドパネルの履歴にも出す。StackNest の本は形式の代わりに「StackNest」、文字だけのメニューでは「(StackNest) 題名」。2026-12-30)。同名の cbz/epub を区別するため。幅は文字と同じ所で決め(`SettingsAndBadgeWidthTests` が見る)、
    狭い一覧でも縮めない(`fixedSize`。名前の方を省く)。
 6. インジケータのアイコンは常に同じ幅のスロットに描き、非表示は `opacity`(`Group` の中の
    `EmptyView` は幅を持たず列がずれる)。
