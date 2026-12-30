@@ -28,6 +28,15 @@ extension View {
         modifier(AuxiliaryWindowPresence(action: action))
     }
 
+    /// 打ちかけの値を、ウインドウが閉じるときと、アプリの終了で窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に
+    /// 書く。どちらか片方だけでは、打ちかけが黙って捨てられる。
+    func commitsBeforeClosing(_ commit: @escaping () -> Void) -> some View {
+        auxiliaryWindowPresence { isPresented in
+            if !isPresented { commit() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commit() }
+    }
+
     /// 機能のスイッチが OFF の間は出しておかない補助ウインドウ(自動リネームの設定・コレクションの管理。2026-12-30 に自動リネームから
     /// 移した)。入り口はどれも OFF の間は消えるので、残るのは「OFF にした時点で開いていた」場合だけ。シーンには `.commandsRemoved()` を付ける。
     ///

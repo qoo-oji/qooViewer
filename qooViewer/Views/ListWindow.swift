@@ -279,7 +279,30 @@ struct PendingListDeletion: Identifiable {
     let id = UUID()
 }
 
+/// `sidebarWidth(fitting:)`。
+private struct SidebarWidth: ViewModifier {
+    let names: () -> [String]
+    /// 開いたときに決めた幅(中身は開いた後も増減するが、測るのは 1 回だけ)。
+    @State private var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        let ideal = width ?? ExportColumnWidthEstimator.idealWidth(for: names(), minWidth: 220, maxWidth: 560, extraChrome: 90)
+        content
+            .onAppear { width = ideal }
+            .navigationSplitViewColumnWidth(min: 220, ideal: ideal, max: 560)
+    }
+}
+
 extension View {
+    /// 左ペインの幅を、開いた時点の名前の長さに合わせる(「ブックマーク・レイアウトの編集」「コレクションの管理」)。名前が省略表示に
+    /// なりがちなので広めに開く(要望)。上限は右ペインを圧迫しすぎないため。余白はアイコン・バッジ・件数・行の左右のぶん。
+    ///
+    /// **`NavigationSplitView` の左の中身のいちばん外に付ける**(`ScrollViewReader` の中では効かない)。ideal は最初に組み立てたときの
+    /// 値だけが効くので、`onAppear` を待たずに渡す(2026-12-30 の実測)。
+    func sidebarWidth(fitting names: @escaping @autoclosure () -> [String]) -> some View {
+        modifier(SidebarWidth(names: names))
+    }
+
     /// 一覧の列幅を、行が出そろったとき(`rowCount` が 0 でなくなったとき)に1回だけ `measure` で決める。
     ///
     /// 以降はユーザーのドラッグを優先し、行の増減のたびに勝手に変えない。表示直後と行が入ったときの両方で見るのは、一覧が

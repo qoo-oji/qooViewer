@@ -60,12 +60,7 @@ struct CollectionManagerWindow: View {
             }
             .listStyle(.sidebar)
             .hardTopScrollEdgeEffect()
-            // ideal は最初に組み立てたときの値だけが効く(後から変えても幅は変わらない)。
-            .navigationSplitViewColumnWidth(
-                min: 220,
-                ideal: ExportColumnWidthEstimator.idealWidth(
-                    for: collectionStore.libraries.map { $0.displayName(language: locale) }, minWidth: 220, maxWidth: 560, extraChrome: 90),
-                max: 560)
+            .sidebarWidth(fitting: collectionStore.libraries.map { $0.displayName(language: locale) })
         } detail: {
             ListWindow(minWidth: 680, searchText: $searchText) {
                 if collections.isEmpty {
@@ -267,11 +262,7 @@ private struct CollectionNameField: View {
                 if !focused { commit() }
             }
             .onChange(of: collection.name) { _, name in text = name }
-            .auxiliaryWindowPresence { isPresented in
-                if !isPresented { commit() }
-            }
-            // 終了の時は、窓口が保存を待つ前に書く(`Records.willFinishWritesNotification` のコメント)。
-            .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commit() }
+            .commitsBeforeClosing { commit() }
     }
 
     private func commit() {
