@@ -239,8 +239,10 @@ struct ToolSurfaceTests {
         }
     }
 
-    @Test("シリーズと巻数の抽出: 開いたときの大きさで、語の一覧を戻すボタンの題が切れない(題の長い日本語で)")
-    func resetListButtonIsNotCut() async throws {
+    @Test("シリーズと巻数の抽出: 開いたときの大きさで、ボタンと選択メニューの題が切れない(題の長い日本語で)", arguments: [
+        (page: "タイトルの語の見分け方", role: NSAccessibility.Role.button), ("総集編・番外編をどこに入れるか", .popUpButton),
+    ])
+    func ruleControlsAreNotCut(page: String, role: NSAccessibility.Role) async throws {
         let window = try WindowHarness(label: "tools", size: NSSize(width: 1080, height: 760))
         defer { window.close() }
         window.show(SeriesRulesView(settings: window.stores.metadataRulesStore), locale: "ja")
@@ -249,13 +251,17 @@ struct ToolSurfaceTests {
         for row in (0..<sidebar.numberOfRows).reversed() { sidebar.expandItem(sidebar.item(atRow: row)) }
         try await window.waitForTexts("タイトルの語の見分け方")
         let row = try #require((0..<sidebar.numberOfRows).first { row in
-            sidebar.view(atColumn: 0, row: row, makeIfNecessary: true).map { window.texts(in: $0).contains("タイトルの語の見分け方") } == true
+            sidebar.view(atColumn: 0, row: row, makeIfNecessary: true).map { window.texts(in: $0).contains(page) } == true
         })
         sidebar.selectRowIndexes([row], byExtendingSelection: false)
-        let title = "この一覧を初期設定に戻す"
-        let screen = try await window.waitForScreen("ボタンが出ない") { $0.button(title) != nil }
-        let width = try #require(screen.button(title)).frame.width
-        #expect(width >= title.width(in: .systemFont(ofSize: NSFont.systemFontSize)) + 16, "\(width)")
+        // 絵だけのボタン(題は読み上げの名前)は除く。
+        func controls(_ screen: [WindowHarness.Element]) -> [WindowHarness.Element] {
+            screen.filter { $0.role == role.rawValue && $0.text.count > 8 && $0.frame.width > 45 }
+        }
+        let screen = try await window.waitForScreen("\(page) の中身が出ない") { window.window.subtitle == page && !controls($0).isEmpty }
+        for control in controls(screen) {
+            #expect(control.frame.width >= control.text.width(in: .systemFont(ofSize: NSFont.systemFontSize)) + 16, "\(control.text) \(control.frame.width)")
+        }
     }
 
     // MARK: - 道具のウインドウ
