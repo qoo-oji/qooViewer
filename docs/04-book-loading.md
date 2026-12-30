@@ -213,6 +213,7 @@
 | `isTransient` | 画像群の本。DB へ書かない |
 | `leavesNoRecord` | 記録を残さない本か(画像群の本・一時コピー・シークレットフォルダの本・同一性の鍵の無い StackNest の本) |
 | `stackNestReference` | StackNest から渡された本の参照(ふつうの本は nil) |
+| `entersHistory` | 履歴に載せる本か(ファイルの本と、開き直しの券が付いた StackNest の本。2026-12-30。[10](10-sandbox-and-security.md#stacknest-の本と通信)) |
 | `isIdentifiedBySourceURL` | 「同じ本を開いているウインドウ」の判定に使えるか(画像群の本は不可) |
 
 ## 書庫の読み取り(ArchiveReading)
