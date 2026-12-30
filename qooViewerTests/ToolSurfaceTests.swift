@@ -570,9 +570,13 @@ struct ToolSurfaceTests {
             // 欄のエディタが外れるのは、焦点が抜けたことが SwiftUI に伝わるのとは別の時なので、両方を待つ。
             try #require(await eventuallyHere { field(name).map { !isEditing($0) && $0.currentEditor() == nil } == true })
             let target = try #require(field(name))
-            #expect(window.window.makeFirstResponder(target))
+            // 焦点は、外されたら入れ直す。macOS 26 では、ウインドウを出した直後などに SwiftUI の側の更新が遅れて届き、入れた焦点が
+            // ウインドウへ戻された(2026-12-31、CI の記録。アプリはこの時点で焦点に触らない)。条件が揃った後は、離れるまで待たずに続ける。
             try #require(
-                await eventuallyHere { isEditing(target) && target.currentEditor() != nil },
+                await eventuallyHere {
+                    if target.currentEditor() == nil { window.window.makeFirstResponder(target) }
+                    return isEditing(target) && target.currentEditor() != nil
+                },
                 "\(name) → \(text) 伝わった: \(isEditing(target)) エディタ: \(target.currentEditor() != nil) 同じ欄: \(field(name) === target) 受け手: \(String(describing: window.window.firstResponder))")
             let editor = try #require(target.currentEditor() as? NSTextView)
             editor.selectAll(nil)
