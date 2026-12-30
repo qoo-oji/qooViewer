@@ -91,11 +91,6 @@ struct CollectionAutoFolderRow: View {
             adviceNote
         }
         .onAppear { pathText = folder?.path ?? "" }
-        // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
-        // 同期が入る)。
-        .onChange(of: folder == nil) { _, isEmpty in
-            if isEmpty { syncs = false }
-        }
         // フォルダの有無をメインアクターの外で確かめる(folderExistsのコメント参照)。
         // パスが変わるたびにやり直し、前の確認は取り消される。
         //
@@ -122,7 +117,12 @@ struct CollectionAutoFolderRow: View {
         // 文字列が違えば揃える」と書くと、`URL(fileURLWithPath:)`が末尾の`/`を落とすせいで、
         // 「/Users/」まで打った瞬間に打った`/`が消える。欄の文字列を同じ経路に通した結果と
         // 比べれば、自分の入力が返ってきただけのときは何もしない。
+        //
+        // フォルダを外したら、同期の下書きも外す(押せない間も ON のまま残ると、別のフォルダを選び直したときに、選んでいない
+        // 同期が入る)。`.onChange(of: folder == nil)` を別に足さないこと ―― 演算子の入った引数がこの連なりに増えると、macOS 15 の
+        // CI(Xcode 26.3)が時間内に型を決められない(2026-12-31)。
         .onChange(of: folder?.path ?? "") { _, newValue in
+            if newValue.isEmpty { syncs = false }
             guard newValue != derivedPath(from: pathText) else { return }
             pathText = newValue
         }
@@ -156,7 +156,7 @@ struct CollectionAutoFolderRow: View {
     /// 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている最中は
     /// 出ない(有無は入力が止まってから確かめる)ので、1文字ごとに高さが跳ねることはない。
     ///
-    /// `body` の中に続けて書くと、macOS 15 の CI(Xcode 26.3)が時間内に型を決められない(2026-12-31)。
+    /// `body` から分けてあるのも、同じ型の決まりを軽くするため。
     @ViewBuilder
     private var adviceNote: some View {
         if let advice {

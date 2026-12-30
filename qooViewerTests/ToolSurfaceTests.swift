@@ -571,7 +571,9 @@ struct ToolSurfaceTests {
             try #require(await eventuallyHere { field(name).map { !isEditing($0) && $0.currentEditor() == nil } == true })
             let target = try #require(field(name))
             #expect(window.window.makeFirstResponder(target))
-            try #require(await eventuallyHere { isEditing(target) && target.currentEditor() != nil }, "\(name) → \(text)")
+            try #require(
+                await eventuallyHere { isEditing(target) && target.currentEditor() != nil },
+                "\(name) → \(text) 伝わった: \(isEditing(target)) エディタ: \(target.currentEditor() != nil) 同じ欄: \(field(name) === target) 受け手: \(String(describing: window.window.firstResponder))")
             let editor = try #require(target.currentEditor() as? NSTextView)
             editor.selectAll(nil)
             editor.insertText(text, replacementRange: editor.selectedRange())
@@ -642,7 +644,9 @@ struct ToolSurfaceTests {
         // 押し下げを受けた一覧は、離すまで自分でイベントを読むので、離すほうを先に積んでおく。
         NSApp.postEvent(try event(.leftMouseUp), atStart: false)
         window.window.sendEvent(try event(.leftMouseDown))
-        #expect(await eventuallyHere { table.selectedRowIndexes.count == 1 })
+        #expect(
+            await eventuallyHere { table.selectedRowIndexes.count == 1 },
+            "選択: \(table.selectedRowIndexes.count) 同じ欄: \(field("Shelf A") === first) 欄が受ける: \(fieldTakesClicks()) 出ている: \(table.window != nil)")
         #expect(first.currentEditor() == nil)
     }
 
