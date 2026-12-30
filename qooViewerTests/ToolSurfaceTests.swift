@@ -559,8 +559,8 @@ struct ToolSurfaceTests {
         #expect(!changed.isSynced)
     }
 
-    @Test("コレクションの設定: 開いている間に一覧で変えた同期を、閉じるときの古い下書きで戻さない")
-    func closingTheSettingsKeepsTheSyncOfTheList() async throws {
+    @Test("コレクションの設定: 開いている間に外で変わったフォルダと同期を、閉じるときの古い下書きで戻さない")
+    func closingTheSettingsKeepsWhatChangedOutside() async throws {
         let (window, book) = try makeWindow()
         defer { window.close() }
         let store = window.stores.collectionStore
@@ -569,10 +569,15 @@ struct ToolSurfaceTests {
         store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
         window.show(CollectionSettingsPopover(collectionID: collection.id))
         try await window.waitForScreen("設定が出ない") { $0.button("Sync with This Folder")?.isEnabled == true }
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let moved = await CollectionStore.AutoFolder.canonical(second)
+        store.setAutoFolder(moved, for: collection)
         store.setAutoFolderSyncs(true, for: collection)
         window.show(Text("Closed"))
         try await window.waitForTexts("Closed")
-        try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みが同期を戻す)を見る
+        try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みがフォルダと同期を戻す)を見る
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == moved.url.path)
         #expect(store.collection(withID: collection.id)?.isSynced == true)
     }
 

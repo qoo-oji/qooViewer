@@ -41,7 +41,8 @@ struct CollectionSettingsPopover: View {
     /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
     @State private var draftSyncs = false
     /// 下書きの元の値。この面で変えていなければ書かない ―― 「コレクションの管理」の一覧では、面を出したまま行のチェックボックスで
-    /// 同期を変えられるので、閉じるときの古い下書きがそれを戻していた。
+    /// 同期を変えられ、フォルダは名前を変える・移すと記録が付いていくので、閉じるときの古い下書きがそれを戻していた。
+    @State private var loadedFolder: URL?
     @State private var loadedSyncs = false
     /// 前の書き込み(Return と閉じたときの 2 回が続きうる)。次の書き込みはこれを待ってから決める ―― 書く順を確定した順に揃える
     /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
@@ -67,6 +68,7 @@ struct CollectionSettingsPopover: View {
         }
         .onAppear {
             draftFolder = collection?.autoFolderURL
+            loadedFolder = draftFolder
             draftSyncs = collection?.autoFolderSyncs ?? false
             loadedSyncs = draftSyncs
         }
@@ -92,12 +94,17 @@ struct CollectionSettingsPopover: View {
     private func commitDraft() {
         let chosenSyncs = draftSyncs == loadedSyncs ? nil : draftSyncs
         loadedSyncs = draftSyncs
+        let choseFolder = draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
+        loadedFolder = draftFolder
         let id = collectionID
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
         // 変わったかどうかは、前の書き込みが済んでから比べる(commits)。
-        commits.add { await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner) }
+        commits.add {
+            let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
+            await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
+        }
     }
 
     /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
