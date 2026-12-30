@@ -33,6 +33,8 @@ struct CollectionManagerWindow: View {
     @State private var creating: Task<Void, Never>?
     /// 作った後の「本を追加」パネル。
     @State private var addingBooks: WelcomeLibraryState.AddBooksTarget?
+    /// 「変更…」で選んだフォルダの書き込み。選んだ順に書く(応答の遅いフォルダが、後から選んだものを上書きしないように)。
+    @State private var folderChanges = SerialWork()
     @State private var toast = ToastState()
     @State private var columnCustomization = TableColumnCustomization<CollectionRow>()
     @State private var sidebarWidth: CGFloat = 220
@@ -119,8 +121,12 @@ struct CollectionManagerWindow: View {
                     })
             }
         }
-        // 選択は、いま出ているものだけ(グループを替えた・絞り込んだ・消えたものを、見えないまま消さない)。
-        .onChange(of: shown.map(\.id)) { _, ids in selectedIDs.formIntersection(ids) }
+        // 選択と削除の確認の相手は、いま出ているものだけ(グループを替えた・絞り込んだ・消えたものを、見えないまま消さない)。確認は一覧に
+        // 付いているので、一覧が空になると自分では相手を捨てられず、移した先のグループを選んだときに勝手に出る。
+        .onChange(of: shown.map(\.id)) { _, ids in
+            selectedIDs.formIntersection(ids)
+            deletingIDs.removeAll { !ids.contains($0) }
+        }
         // 左のペインの幅も一緒に測るので、選んでいるグループが空でも開いた時点で決める。
         .autoSizesColumns(rowCount: collectionStore.libraries.count, isDone: $didAutoSizeColumns) {
             let all = collectionStore.libraries.flatMap { collectionStore.collections(in: $0) }
@@ -173,11 +179,11 @@ struct CollectionManagerWindow: View {
                     }
                     Spacer(minLength: 0)
                     ListRowButton(title: "Change…") {
-                        CollectionAutoFolderRow.choose(from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess) { folder, _ in
-                            Task {
-                                await CollectionSettingsPopover.write(
-                                    folder: folder, syncs: nil, to: collection.id, in: collectionStore, scanner: autoFolderScanner)
-                            }
+                        CollectionAutoFolderRow.choose(
+                            from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess, in: folderChanges
+                        ) { folder, _ in
+                            await CollectionSettingsPopover.write(
+                                folder: folder, syncs: nil, to: collection.id, in: collectionStore, scanner: autoFolderScanner)
                         }
                     }
                         .fixedSize()

@@ -177,9 +177,10 @@ struct CollectionAutoFolderRow: View {
     /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
     /// よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、いまのフォルダが直前にパネルで選んだままなら
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
+    /// - Parameter queue: 選んだ順に渡したいなら、呼ぶ側の列(許可を預ける待ちから並べる)。
     static func choose(
         from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, folderAccess: FolderAccessStore,
-        onChoose: @escaping (URL, PanelPlace) -> Void
+        in queue: SerialWork? = nil, onChoose: @escaping (URL, PanelPlace) async -> Void
     ) {
         let panel = ChoosingPanel.open(
             .folders,
@@ -192,9 +193,9 @@ struct CollectionAutoFolderRow: View {
             // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
             // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
             let place = PanelPlace(chosen: chosen, seen: panel.directoryURL)
-            Task {
+            (queue ?? SerialWork()).add {
                 await folderAccess.add(url: chosen)
-                onChoose(chosen, place)
+                await onChoose(chosen, place)
             }
         }
     }

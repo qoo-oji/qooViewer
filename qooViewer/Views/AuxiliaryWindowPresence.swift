@@ -60,9 +60,14 @@ private struct ClosesWhileOff: ViewModifier {
                 dropSheet()
                 let box = hostWindow
                 // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
-                // (パネルの続きは何もしない)。
-                if let window = box.window, let panel = window.attachedSheet as? NSSavePanel {
-                    window.endSheet(panel, returnCode: .cancel)
+                // (パネルの続きは何もしない)。シートの中から出したパネルはそのシートに重なっている(WindowSheet.placement)ので、上まで辿る。
+                var host = box.window
+                while let sheet = host?.attachedSheet {
+                    if sheet is NSSavePanel {
+                        host?.endSheet(sheet, returnCode: .cancel)
+                        break
+                    }
+                    host = sheet
                 }
                 Task { @MainActor in
                     await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
