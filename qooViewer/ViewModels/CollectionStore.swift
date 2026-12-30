@@ -76,6 +76,9 @@ final class CollectionStore: ObservableObject {
     var activationObserver: AnyCancellable?
     var volumeObservation: AnyCancellable?
     let existenceTurns = ReadTurns<Bool>()
+    /// 画面で選んだ自動登録フォルダと同期の書き込み。どの入り口(設定の面・「コレクションの管理」の「変更…」)からも、選んだ順にここへ並べる
+    /// ―― 画面ごとに列を持つと、応答の遅いフォルダが、別の入り口で後から選んだものを上書きする。
+    let folderChanges = SerialWork()
 
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は**実体の存在確認を走らせない**
     /// ―― 登録した全冊のブックマーク解決と stat で、契機(起動・アクティブ化・ボリュームの着脱)のたびに走る、このストアでいちばん

@@ -44,9 +44,6 @@ struct CollectionSettingsPopover: View {
     /// 同期を変えられ、フォルダは名前を変える・移すと記録が付いていくので、閉じるときの古い下書きがそれを戻していた。
     @State private var loadedFolder: URL?
     @State private var loadedSyncs = false
-    /// 前の書き込み(Return と閉じたときの 2 回が続きうる)。次の書き込みはこれを待ってから決める ―― 書く順を確定した順に揃える
-    /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
-    @State private var commits = SerialWork()
     /// いまのコレクション(消されていればnil)。
     private var collection: CollectionRow? {
         collectionStore.collection(withID: collectionID)
@@ -100,8 +97,9 @@ struct CollectionSettingsPopover: View {
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
-        // 変わったかどうかは、前の書き込みが済んでから比べる(commits)。
-        commits.add {
+        // 書く順を確定した順に揃える(Return と閉じたときの 2 回が続きうる。2026-12-06 のコードレビュー ―― 以前はそれぞれが別々に実体の
+        // パスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。変わったかどうかも、前の書き込みが済んでから比べる。
+        store.folderChanges.add {
             let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
             await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
         }

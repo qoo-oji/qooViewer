@@ -520,6 +520,72 @@ struct ToolSurfaceTests {
             == ["Add Books…", "Move to Collection Group", "Collection Settings…", "Delete…"])
     }
 
+    @Test("コレクションの管理: まとめて選んでいる行の名前は、クリックを一覧が受ける(⌘クリックで、編集を始めずに選択から外れる)")
+    func commandClickOnANameChangesTheSelection() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let item = try #require(CollectionStore.makePendingItem(for: book))
+        store.createCollection(name: "Shelf B", in: group, items: [item])
+        window.show(CollectionManagerWindow())
+        func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        try #require(await eventuallyHere { field("Shelf A") != nil && field("Shelf B") != nil })
+        let first = try #require(field("Shelf A"))
+        let table = try #require(sequence(first: first as NSView, next: \.superview).first { $0 is NSTableView } as? NSTableView)
+        let frame = try #require(window.window.contentView?.superview)
+        /// 名前の所のクリックを欄が受けるか。
+        func fieldTakesClicks() -> Bool {
+            frame.hitTest(frame.convert(NSPoint(x: 10, y: first.bounds.midY), from: first))?.isDescendant(of: first) == true
+        }
+        // 1 行だけなら欄が受ける(選んでいることが行に伝わったのを、これで見る)。
+        table.selectRowIndexes([0], byExtendingSelection: false)
+        try #require(await eventuallyHere { fieldTakesClicks() })
+        table.selectAll(nil)
+        #expect(await eventuallyHere { !fieldTakesClicks() })
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: first.convert(NSPoint(x: 10, y: first.bounds.midY), to: nil), modifierFlags: .command,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window.windowNumber, context: nil, eventNumber: 1,
+                clickCount: 1, pressure: 1))
+        }
+        // 押し下げを受けた一覧は、離すまで自分でイベントを読むので、離すほうを先に積んでおく。
+        NSApp.postEvent(try event(.leftMouseUp), atStart: false)
+        window.window.sendEvent(try event(.leftMouseDown))
+        #expect(await eventuallyHere { table.selectedRowIndexes.count == 1 })
+        #expect(first.currentEditor() == nil)
+    }
+
+    @Test("自動登録フォルダと同期は、設定の面からも一覧の「変更…」からも、同じ列で選んだ順に書く")
+    func folderChangesFromEveryEntryShareOneQueue() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let first = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(first, for: collection)
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        // 先に選んだフォルダが、まだ確かめ終わっていない。
+        let earlier = Gate()
+        store.folderChanges.add { await earlier.wait() }
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.press("Sync with This Folder")
+        window.show(CollectionManagerWindow())
+        #expect(await eventuallyHere { store.folderChanges.tasks.count == 2 })
+        try await SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([second])])) {
+            try await window.press("Change…")
+        }
+        #expect(await eventuallyHere { store.folderChanges.tasks.count == 3 })
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == first.url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == false)
+        earlier.open()
+        await store.folderChanges.settle()
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+    }
+
     @Test("コレクションの管理: 「変更…」で選んだ後の書き込みは、フォルダだけを替え、同期はそのまま")
     func changeTheFolderFromTheCollectionManager() async throws {
         let (window, book) = try makeWindow()

@@ -187,7 +187,8 @@ final class FolderAccessStore: ObservableObject {
     /// アクセス可能なため)。逆に、新しく許可するフォルダの配下にあたる既存の許可は、
     /// 冗長になるため取り除く(一覧を整理された状態に保つため)。
     ///
-    /// ブックマークの作成と解決はメインの外で(要求 Q41、計画の表 2 の 2)。呼ぶ所は戻るのを待ってから次へ進む。
+    /// ブックマークの作成と解決はメインの外で(要求 Q41、計画の表 2 の 2)。呼ぶ所は戻るのを待ってから次へ進むので、応答しなくなった
+    /// フォルダは見切って false(選んだ順に並べる列が、後から選んだフォルダまで止めないように)。
     @discardableResult
     func add(url: URL) async -> Bool {
         if isPathCovered(url) {
@@ -199,10 +200,10 @@ final class FolderAccessStore: ObservableObject {
         // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
         // `isPathCovered` が新しい答えを返すことを当てにしている)。
         // 一覧の名前(Entry.displayName は名前を問い合わせる)も同じ糸の上で。
-        let made = await FileSystem.run { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
+        let made = await FileSystem.read(at: url) { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
             guard let data = try? access.bookmark(for: url, use: .reopenLater) else { return nil }
             return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url, access: access))
-        }
+        } ?? nil
         guard let (newData, resolvedEntry) = made else { return false }
         // 待つ間にほかの追加が覆った(上と同じ答え)。
         if isPathCovered(url) { return true }

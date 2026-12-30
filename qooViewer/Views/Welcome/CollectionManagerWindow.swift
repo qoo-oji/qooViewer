@@ -33,8 +33,6 @@ struct CollectionManagerWindow: View {
     @State private var creating: Task<Void, Never>?
     /// 作った後の「本を追加」パネル。
     @State private var addingBooks: WelcomeLibraryState.AddBooksTarget?
-    /// 「変更…」で選んだフォルダの書き込み。選んだ順に書く(応答の遅いフォルダが、後から選んだものを上書きしないように)。
-    @State private var folderChanges = SerialWork()
     @State private var toast = ToastState()
     @State private var columnCustomization = TableColumnCustomization<CollectionRow>()
     @State private var sidebarWidth: CGFloat = 220
@@ -168,7 +166,7 @@ struct CollectionManagerWindow: View {
     private func table(_ collections: [CollectionRow], in group: LibraryRow) -> some View {
         Table(collections, selection: $selectedIDs, columnCustomization: $columnCustomization) {
             TableColumn("Collection") { collection in
-                CollectionNameField(collection: collection, isSelected: selectedIDs.contains(collection.id)) { toast.show($0) }
+                CollectionNameField(collection: collection, isOnlySelection: selectedIDs == [collection.id]) { toast.show($0) }
             }
                 .listColumn("name", min: 120, ideal: nameColumnWidth)
             TableColumn("Auto-Add Folder") { collection in
@@ -181,7 +179,7 @@ struct CollectionManagerWindow: View {
                     Spacer(minLength: 0)
                     ListRowButton(title: "Change…") {
                         CollectionAutoFolderRow.choose(
-                            from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess, in: folderChanges
+                            from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess, in: collectionStore.folderChanges
                         ) { folder, _ in
                             await CollectionSettingsPopover.write(
                                 folder: folder, syncs: nil, to: collection.id, in: collectionStore, scanner: autoFolderScanner)
@@ -223,7 +221,7 @@ struct CollectionManagerWindow: View {
 /// 空の名前と、同じグループで使われている名前は書かずに元へ戻す(後者は知らせる)。
 private struct CollectionNameField: View {
     let collection: CollectionRow
-    let isSelected: Bool
+    let isOnlySelection: Bool
     let notify: (String) -> Void
 
     @EnvironmentObject private var collectionStore: CollectionStore
@@ -231,9 +229,9 @@ private struct CollectionNameField: View {
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    init(collection: CollectionRow, isSelected: Bool, notify: @escaping (String) -> Void) {
+    init(collection: CollectionRow, isOnlySelection: Bool, notify: @escaping (String) -> Void) {
         self.collection = collection
-        self.isSelected = isSelected
+        self.isOnlySelection = isOnlySelection
         self.notify = notify
         _text = State(initialValue: collection.name)
     }
@@ -243,7 +241,8 @@ private struct CollectionNameField: View {
             .textFieldStyle(.plain)
             .lineLimit(1)
             // 選んでいない行の名前のクリックは行を選ぶ(Finder と同じ。受けると、名前を押しただけで編集に入り、行を選べない)。
-            .allowsHitTesting(isSelected || isFocused)
+            // ほかの行も選んでいる間も受けない(⌘・⇧ のクリックが、選択を変えずに編集を始めた)。
+            .allowsHitTesting(isOnlySelection || isFocused)
             .toolTip(text)
             .accessibilityLabel(Text("Collection"))
             .focused($isFocused)

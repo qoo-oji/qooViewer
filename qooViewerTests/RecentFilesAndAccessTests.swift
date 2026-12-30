@@ -415,6 +415,24 @@ struct RecentFilesAndAccessTests {
         #expect(store.isPathCovered(book))
     }
 
+    @Test("許可を足すフォルダが応答しなくなったら、見切って足さずに戻る")
+    func addingAFolderThatStopsGivesUp() async throws {
+        let suite = PreferencesSuite(label: "access-stalled")
+        let temporary = try TemporaryDirectory("access-stalled")
+        let folder = try temporary.directory("stalled")
+        let store = FolderAccessStore(defaults: suite.defaults)
+        let stall = StallTesting(holding: folder)
+        defer { stall.release() }
+        var isAdded: Bool?
+        Task { isAdded = await FileSystem.$stalling.withValue(stall) { await store.add(url: folder) } }
+        #expect(await eventuallyHere {
+            stall.passStallLimitOfHeldReads()
+            return isAdded != nil
+        })
+        #expect(isAdded == false)
+        #expect(store.entries.isEmpty)
+    }
+
     @Test("許可したフォルダは保存され、開き直しても残る")
     func grantedFoldersArePersisted() async throws {
         let suite = PreferencesSuite(label: "access")
