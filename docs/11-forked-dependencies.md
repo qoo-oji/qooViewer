@@ -8,7 +8,7 @@ qooViewer は6つの Swift パッケージに依存します(下の表の 5 つ�
 | ZIPFoundation | `weichsel/ZIPFoundation` | バージョン 0.9.21 | zip / cbz / EPUB(zip コンテナ)の読み取り、CBZ / EPUB・コレクション表紙の書き出し、ファイルブラウザの圧縮。使うのは書庫の共通部品 `Services/Archives/` の中だけ(`ZipWriter`・`ZipCompressor`・読み手。2026-12-18、`check-api-bans.py` の Q42) |
 | SevenZip.swift | **`qoo-oji/SevenZip.swift`** ブランチ `streaming-extract` | revision `a829617` | 7z / cb7 の読み取り |
 | Unrar.swift | **`qoo-oji/Unrar.swift`** ブランチ `memory-archive` | revision `c3fb525` | rar / cbr の読み取り |
-| Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.11.0(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
+| Sparkle | `sparkle-project/Sparkle` | **正確な版** 2.11.1(`exactVersion`) | 自動アップデート(2026-10-10。→ [下](#sparkle2026-10-10)) |
 | StackNestViewerKit | `shelfsmith/StackNestViewerKit`(フォークではない) | **正確な版** 0.4.0(`exactVersion`) | StackNest の本の参照ファイル(`.stacknestbook`)の読み取り・通信・読書位置の書き戻し(下の「StackNestViewerKit」) |
 
 フォークの作業ツリーは、開発機ではリポジトリの隣(`../SevenZip.swift`、`../Unrar.swift`)にあり、
@@ -341,6 +341,10 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
   - `LICENSE` は変わっていない。最小の macOS は 12.0 のまま。
   - Release(`generic/platform=macOS`)で組んだ .app は `check-release-app.sh` を通った(2026-12-21)。更新の対象の探し方が変わった(#2953・#2966)ので、
     **古い版からの更新を実際に通す確認は、この版を載せた最初のリリースで行う**(リリース前は通せない)。
+- 2.11.1(2026-12-30 に更新)は、差分更新(delta)の適用と署名の復号のメモリの安全の修正(#2984・#2987、GHSA-gp69-q8j4-86h7)。
+  リリースノートによれば、配布元のサーバーと秘密鍵の両方が漏れていなければ普通は悪用できない。このアプリは差分更新を配らない
+  (`make-appcast.sh` の `--maximum-deltas 0`)。2.11.0...2.11.1 の差分で、Info.plist のキーと `LICENSE` は変わっていない。
+  Release で組んだ .app は `check-release-app.sh` を通った(2026-12-30)。
 
 上げる手順: project.pbxproj の `XCRemoteSwiftPackageReference "Sparkle"` の `version` を書き換え → `xcodebuild -resolvePackageDependencies -packageAuthorizationProvider netrc`
 (書庫を github.com から取るときに SwiftPM がキーチェーンの `github.com` を読みに行き、git の資格情報の項目だと許可のダイアログが出る。公開ファイルなので認証は要らない。2026-11-01)
