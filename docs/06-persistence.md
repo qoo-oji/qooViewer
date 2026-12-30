@@ -600,9 +600,9 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 
 **ブックマークの解決と作成はメインの外で**(2026-10-11 の規約監査): `lastFolder(records:)` は `FileSystem.read(at:)` で解き
 (応答しなければ nil ―― 呼び出し側はパネルへ落とす。以前は 5 秒で諦め、眠っていた NAS だと決めてある保存先があるのにパネルが出た。
-待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileSystem` の上でブックマークを作る。
-続けて選び直したときに遅い方が後から上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)
-(どちらも async。パネルの前回位置の `remember(_:panelDirectory:)` はパスを書くだけ)。パネルの
+待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileSystem` の上でブックマークを作る
+(どちらも async。パネルの前回位置の `remember(_:panelDirectory:)` はパスを書くだけ)。続けて選び直したときに遅い方が後から
+上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)。パネルの
 開始位置は解かずに記録したパスから作る(`panelStartFolder()`)。書き出しウインドウの「書き出す」ボタンの題は記憶があるかだけを見る
 (`hasRememberedFolder`。以前は描くたびにメインで解いていた)。
 
