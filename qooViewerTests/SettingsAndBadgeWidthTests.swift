@@ -30,4 +30,13 @@ struct SettingsAndBadgeWidthTests {
             #expect(drawn > 10 && drawn <= estimated, "\(bookID): \(drawn) / \(estimated)")
         }
     }
+
+    @Test("題名を見せる行のバッジは、題名でなく記録の鍵で決まる")
+    func pathCellBadgeFollowsTheKey() {
+        let locale = Locale(identifier: "en")
+        let handedOver = width(BookPathCell(bookID: "stacknest:b", text: "/b/a.cbz"), locale)
+        let file = width(BookPathCell(bookID: "/b/a.cbz"), locale)
+        let badges = width(FormatBadgeView(bookID: "stacknest:b"), locale) - width(FormatBadgeView(bookID: "/b/a.cbz"), locale)
+        #expect(badges > 0 && abs(handedOver - file - badges) <= 1)
+    }
 }

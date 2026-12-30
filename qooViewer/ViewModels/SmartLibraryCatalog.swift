@@ -77,7 +77,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private var persistingCount = 0
     private var subscriptions: Set<AnyCancellable> = []
     private var pending: Task<Void, Never>?
-    private var building: Task<Void, Never>?
+    private let rebuilds = SerialWork()
     /// 最後にフォルダを探した結果(探す場所ごと)。探す場所が同じなら使い回す。
     ///
     /// 捨てる(探し直しを頼む)ときは `invalidateScan()` を通す。**探し終えた結果は、その集め直しが後の集め直しに取り消されても
@@ -167,8 +167,7 @@ final class SmartLibraryCatalog: ObservableObject {
         subscriptions.removeAll()
         pending?.cancel()
         pending = nil
-        building?.cancel()
-        building = nil
+        rebuilds.cancelAll()
         invalidateScan()
         lastSavedCache = nil
         books = []
@@ -266,7 +265,7 @@ final class SmartLibraryCatalog: ObservableObject {
         pending?.cancel()
         pending = nil
         // 始まる前に取り消した集め直しは「最中」を下ろす人がいない。
-        if building == nil { isLoading = false }
+        if rebuilds.isEmpty { isLoading = false }
     }
 
     /// 「読み直す」(フォルダの中も探し直す)。
@@ -342,12 +341,10 @@ final class SmartLibraryCatalog: ObservableObject {
     private func rebuild() {
         generation += 1
         let generation = generation
-        let previous = building
-        previous?.cancel()
+        rebuilds.tasks.last?.cancel()
         isLoading = true
         let roots = scanRoots()
-        building = Task { [weak self] in
-            await previous?.value
+        rebuilds.add { [weak self] in
             // 前の集め直しが探し終えていれば、その結果を使う(前の集め直しを待ってから読む。scanned のコメント)。
             guard !Task.isCancelled, let epoch = self?.scanEpoch else { return }
             let cachedScan = self?.scanned.flatMap { $0.roots == roots ? $0.result : nil }
@@ -488,7 +485,6 @@ final class SmartLibraryCatalog: ObservableObject {
                     }
                 }
             }
-            self.building = nil
         }
     }
 

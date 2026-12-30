@@ -50,7 +50,7 @@ extension AppState {
             // CLAUDE.md「A wait the user can feel shows something」)。
             guard let self else { return }
             let reference = await BookOpening.waitToOpen(in: self.opening, intent: noted) {
-                await FileSystem.run { _ in try? StackNestBookReference.loadThroughFileSystem(url) }
+                await FileSystem.read(at: url) { _ in try? StackNestBookReference.loadThroughFileSystem(url) } ?? nil
             }
             // 読んでいる間に、このウインドウで別の本が頼まれた・開いた・別の本へ替わった・閉じられたら何もしない(同じ本かは
             // openAppState(forBookAt:) と同じく場所の鍵で)。

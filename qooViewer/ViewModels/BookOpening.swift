@@ -819,7 +819,7 @@ final class BookOpening: ObservableObject {
         noteOpenRequest(fulfilling: nil)
         // 開く前の確かめの札も下ろし、新しいタブ・ウインドウへ開く確かめの結果も捨てさせる(2026-10-06 の応答性の点検 R2)。
         openWaitsCancelledThrough = openWaitCounter
-        cancellableChecks.forEach { $0.cancel() }
+        openWaitChecks.values.forEach { $0() }
         activeOpenWaits = []
         // 本を表示している窓なら、スコープ・並び・着地の指定も表示中の本のぶんへ戻す(2026-10-05 の監査 A2-1。以前は読み込みをやめる
         // だけで、表示中の本のスコープは新しい本を読み始めたときに閉じたままになった)。
@@ -1185,8 +1185,8 @@ final class BookOpening: ObservableObject {
     /// 札の「中止」で打ち切った印の番号(これ以下の印の結果は捨てる)。置き換える入口は開く意図(`isStillWanted`)で照合するので、
     /// これを見るのは新しいタブ・ウインドウへ開く入口(この窓の本と競わない)だけ。
     private var openWaitsCancelledThrough: UInt64 = 0
-    /// 札の「中止」で、結果を捨てるだけでなく取り消す確かめ(履歴の本)。
-    var cancellableChecks: Set<Task<ItemStatus, Never>> = []
+    /// 走っている確かめを取り消す口(`waitToOpen`)。札の「中止」が、結果を捨てるだけでなく確かめも止める。
+    private var openWaitChecks: [Wait: () -> Void] = [:]
 
     var isWaitingToOpen: Bool { !activeOpenWaits.isEmpty }
     /// 札に出す待ちの種類(開く入口が 1 つでもあれば「開いています」)。待っていなければ nil。
@@ -1226,9 +1226,10 @@ final class BookOpening: ObservableObject {
     /// - Parameter intent: この窓の本を置き換える入口なら、**待ち始めるとき**(Task を作る前)に取った開く意図。nil は新しいタブ・ウインドウへ
     ///   開く・Finder に表示するなど、この窓の本と競わない頼み ―― 続けて頼まれても互いに捨てず、頼んだ窓を閉じても捨てない
     ///   (以前は入口ごとに照合が違い、待つ間にこの窓で本を開くと新しいタブの頼みまで消えるものがあった)。
-    static func waitToOpen<T>(
+    /// - Parameter check: 開く前の確かめ。札の「中止」と、呼び出し側の Task の取り消しで取り消される(どちらも答えは捨てる)。
+    static func waitToOpen<T: Sendable>(
         in opening: @autoclosure () -> BookOpening?, _ purpose: Wait.Purpose = .opening, intent: Intent? = nil,
-        isEnabled: () -> Bool = { true }, _ check: () async -> T
+        isEnabled: () -> Bool = { true }, _ check: @escaping @MainActor () async -> T
     ) async -> T? {
         /// 置き換える入口が、まだこの窓で開いてよいか(窓が閉じていたら開く先が無い)。
         func isWanted() -> Bool {
@@ -1239,7 +1240,10 @@ final class BookOpening: ObservableObject {
         guard isWanted() else { return nil }
         let wait = opening()?.beginOpenWait(purpose, intent: intent)
         defer { if let wait { opening()?.endOpenWait(wait) } }
-        let result = await check()
+        let checking = Task { await check() }
+        if let wait { opening()?.openWaitChecks[wait] = { checking.cancel() } }
+        let result = await withTaskCancellationHandler { await checking.value } onCancel: { checking.cancel() }
+        if let wait { opening()?.openWaitChecks[wait] = nil }
         if let wait, opening()?.isOpenWaitCancelled(wait) == true { return nil }
         return isEnabled() && isWanted() ? result : nil
     }

@@ -140,16 +140,16 @@ final class RecentFilesStore: ObservableObject {
     ///
     /// 履歴への書き込み(読み込み・保存・一覧の作り直し)はメインで行う(ほかの変更 ―― 削除・再検証の反映 ―― と同じ場所で
     /// 順に行うため。量は保持件数ぶんの小さな JSON)。**頼まれた順に書く**: 続けて 2 冊開いたとき、後の本が先頭に来るように、
-    /// 前の記録の終わりを待ってから書く(`pendingRecord`)。戻り値はテストが終わりを待つためのもの。
+    /// 前の記録の終わりを待ってから書く(`pendingRecords`)。戻り値はテストが終わりを待つためのもの。
     /// - Parameter recording: `.discarded`(シークレットウインドウ・記録を残さない本・シークレットフォルダの本)なら何もしない。
     @discardableResult
     func recordInBackground(book: MangaBook, recording: Recording) -> Task<Void, Never> {
         guard recording == .kept else { return Task {} }
         let url = book.sourceURL
-        let previous = pendingRecord
-        let task = Task { @MainActor [weak self] in
+        // 問い合わせは前の記録を待たずに始める。
+        let preparing = Task {
             // ファイルでない本は、ファイルへ問い合わせることが無い(手がかりは題名と券)。
-            let prepared = !PlaceKey.pointsToFile(book.id) ? (anchors: book.recordAnchors, isDirectory: false) : await FileSystem.read(at: url, urgency: .soon) { access -> (anchors: BookRowAnchors, isDirectory: Bool)? in
+            !PlaceKey.pointsToFile(book.id) ? (anchors: book.recordAnchors, isDirectory: false) : await FileSystem.read(at: url, urgency: .soon) { access -> (anchors: BookRowAnchors, isDirectory: Bool)? in
                 // 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
                 // **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。応答しないときも同じ。
                 let prepareRecord: (anchors: BookRowAnchors, isDirectory: Bool)?
@@ -164,7 +164,9 @@ final class RecentFilesStore: ObservableObject {
                 }
                 return prepareRecord
             } ?? nil
-            await previous?.value
+        }
+        return pendingRecords.add { [weak self] in
+            let prepared = await preparing.value
             // 作れなかった本の、前からの行は残す(一時的に触れないだけのことがある。消えた本の行は一覧の確かめが消す ―― 2026-12-29)。
             if let self, let prepared {
                 // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(窓口が札 `.history` で登録する)。同じ本の行は
@@ -177,12 +179,10 @@ final class RecentFilesStore: ObservableObject {
                 publish(stored())
             }
         }
-        pendingRecord = task
-        return task
     }
 
-    /// 最後に頼まれた `recordInBackground` の仕事(次の記録はこれの後に書く)。
-    private(set) var pendingRecord: Task<Void, Never>?
+    /// 頼まれた `recordInBackground` の列。
+    let pendingRecords = SerialWork()
 
     /// 履歴の項目を実際に開くためのURLを解決する。**ここでだけ**セキュリティスコープ付き
     /// ブックマークの解決(重いディスクI/O)を行う。一覧の表示からは絶対に呼ばないこと。
@@ -240,16 +240,11 @@ final class RecentFilesStore: ObservableObject {
                 // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
                 guard !entry.path.isEmpty else { return .failure(.missing) }
                 // 利用者が頼んだ操作なので、繋がっていない共有へも繋ぎに行く(コレクションの本と同じ。2026-12-27)。
-                // 札の「中止」では確かめも取り消す(StackNest への渡し直しの頼みを止める)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
+                // 札の「中止」では確かめも止まる(StackNest への渡し直しの頼みも。`waitToOpen`)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
                 // その間に StackNest から同じ本を開くと 1 回目は開かない。遅れて届いたものと見分けられず、開くと後から頼んだ本を置き換える
                 // (2026-12-30 の 2 回目のレビューの 3)。
-                let checking = Task {
-                    await StoredBookLocator.status(
-                        forBookID: entry.path, records: records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)
-                }
-                appState?.opening.cancellableChecks.insert(checking)
-                let status = await checking.value
-                appState?.opening.cancellableChecks.remove(checking)
+                let status = await StoredBookLocator.status(
+                    forBookID: entry.path, records: self.records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)
                 if let url = status.usableURL { return .success(url) }
                 // 使えないブックマークの本も、ボリュームが繋がっていなければそう言う。
                 if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {

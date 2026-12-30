@@ -177,7 +177,7 @@ struct MangaBook: Identifiable, Hashable {
     var pageNamesShowFormat: Bool { stackNestReference == nil }
 
     /// 本を渡したアプリの名前(タイトルの印・知らせの文・「情報を見る」の場所)。ファイルの本は nil。
-    nonisolated var handedOverBy: String? { stackNestReference == nil ? nil : "StackNest" }
+    nonisolated var handedOverBy: String? { stackNestReference == nil ? nil : StackNestText.senderName }
 
     /// 渡したアプリが指定した開く位置(参照ファイルの startPage)のページの鍵(`PageRef.sortKey`。形式の文書「What we ask of viewers」)。ファイルの本は nil。
     /// 番号は渡したアプリのページ番号で、**読み込んだままの本**(除外・並べ替えの前。並びは渡したアプリの順 ―― BookLoader)の位置で

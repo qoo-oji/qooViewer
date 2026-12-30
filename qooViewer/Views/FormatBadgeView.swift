@@ -32,7 +32,7 @@ struct FormatBadgeView: View {
     /// 載るようになり、同じ題名のファイルの本と見分けられなかった。以前は何も出さなかった)。
     /// 書庫・PDF・EPUB・画像の拡張子だけ(フォルダの名前の「.3」を形式と取り違えない。BookFileName)。拡張子の無い本はフォルダ。
     private static func label(bookID: String, locale: Locale) -> String {
-        guard PlaceKey.pointsToFile(bookID) else { return "StackNest" }
+        guard PlaceKey.pointsToFile(bookID) else { return StackNestText.senderName }
         let pathExtension = BookFileName.bookExtension(forBookID: bookID)
         return pathExtension.isEmpty ? locale.text("Folder") : pathExtension.uppercased()
     }

@@ -42,7 +42,7 @@ struct CollectionSettingsPopover: View {
     @State private var draftSyncs = false
     /// 前の書き込み(Return と閉じたときの 2 回が続きうる)。次の書き込みはこれを待ってから決める ―― 書く順を確定した順に揃える
     /// (2026-12-06 のコードレビュー。以前はそれぞれが別々に実体のパスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。
-    @State private var commitTask: Task<Void, Never>?
+    @State private var commits = SerialWork()
     /// いまのコレクション(消されていればnil)。
     private var collection: CollectionRow? {
         collectionStore.collection(withID: collectionID)
@@ -107,14 +107,12 @@ struct CollectionSettingsPopover: View {
         let syncs = draftSyncs && draftFolder != nil
         // フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
         // 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。変わったかどうかは、前の書き込みが
-        // 済んでから比べる(commitTask)。
+        // 済んでから比べる(commits)。
         let id = collectionID
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
-        let previous = commitTask
-        commitTask = Task {
-            await previous?.value
+        commits.add {
             guard let current = store.collection(withID: id),
                   folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:)) || syncs != current.autoFolderSyncs
             else { return }

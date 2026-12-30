@@ -131,7 +131,7 @@ struct HistoryCleanupWindow: View {
             TableColumn("Path") { entry in
                 // フォルダとファイルの区別。entry.isDirectoryはキャッシュ済みの値で、
                 // 参照してもファイルアクセスは発生しない(RecentFilesStore.Entry参照)。
-                BookPathCell(bookID: entry.locationText, systemImage: entry.isDirectory ? "folder" : "doc")
+                BookPathCell(bookID: entry.path, text: entry.locationText, systemImage: entry.isDirectory ? "folder" : "doc")
             }
             .listColumn("path", min: ExportColumnWidthEstimator.pathColumnMin, ideal: pathColumnWidth)
 

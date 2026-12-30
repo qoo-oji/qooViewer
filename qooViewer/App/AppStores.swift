@@ -328,10 +328,10 @@ final class AppStores: ObservableObject {
         )
         // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。
         recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.forCurrentProcess] in
-            guard work?.hasRunningWork == true || bookRecordRelocator.tail != nil else { return nil }
+            guard work?.hasRunningWork == true || !bookRecordRelocator.pending.isEmpty else { return nil }
             return Task {
                 await work?.waitUntilIdle()
-                await bookRecordRelocator.tail?.value
+                await bookRecordRelocator.pending.settle()
             }
         }
         // テストの中で走る実物のアプリでは繋がない(テストの操作で、開発機の本物の保存データとよく使う項目を書き換えない。
