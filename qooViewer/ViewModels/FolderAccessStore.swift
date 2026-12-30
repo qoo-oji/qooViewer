@@ -458,15 +458,17 @@ final class FolderAccessStore: ObservableObject {
     /// だけのフォルダを「許可が無い」としてパネルを出さないために使う(AppState.ensureAccess)。
     func waitForPendingResolutions(covering url: URL) async {
         // 空の鍵 = 記録したパスを読めないブックマーク(どこを覆うか分からないので待つ。`reloadInBackground`)。
-        let tasks = pendingResolutions.filter { key, _ in
+        while let task = pendingResolutions.first(where: { key, _ in
             key.isEmpty || isAncestor(URL(fileURLWithPath: key, isDirectory: true), of: url)
-        }.map(\.value)
-        for task in tasks { await task.value }
+        })?.value { await task.value }
     }
 
     /// 裏の解決がすべて済むまで待つ(起動時の掃除など、許可の一覧を材料にする裏の仕事の前に。AppStores)。
     /// 上と同じく、応答しない共有があると長く戻らないので、期限で包むこと。
+    ///
+    /// どちらも、**待つ間に読み直された分(`reloadInBackground` が解決を始め直す。ボリュームの着脱の知らせ・フォルダの移動)も待つ**。以前は
+    /// 呼んだ時点の解決だけを待ち、起動直後に知らせが重なると、許可したフォルダがまだ「許可の外」に見えるうちに戻った(2026-12-30)。
     func waitForPendingResolutions() async {
-        for task in Array(pendingResolutions.values) { await task.value }
+        while let task = pendingResolutions.first?.value { await task.value }
     }
 }

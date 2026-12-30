@@ -48,6 +48,8 @@ struct CollectionAutoFolderRow: View {
     @State private var folderExists: Bool?
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`choose`)。
     @State private var lastChoice: PanelPlace?
+    /// 選んだ・落としたフォルダは、その順に欄へ入れる(許可を預ける待ちが長引いた先の分が、後から選んだ分を上書きしないように)。
+    @State private var choices = SerialWork()
 
     /// この行が出す注意書き。上から順に見て、最初に当てはまったものだけを1行出す。
     private enum Advice {
@@ -72,7 +74,7 @@ struct CollectionAutoFolderRow: View {
             HStack(spacing: 8) {
                 pathField
                 Button("Choose…") {
-                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale, folderAccess: folderAccess) {
+                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale, folderAccess: folderAccess, in: choices) {
                         folder = $0
                         lastChoice = $1
                     }
@@ -159,7 +161,7 @@ struct CollectionAutoFolderRow: View {
             // 「どのフォルダを見張るか」であって、本ではない)。
             //
             // フォルダかどうかは `FileSystem` の上で確かめる(Finder から共有の上のフォルダを落とされても、メインを止めない。2026-10-11 の規約監査)。
-            Task<Void, Never> { @MainActor in
+            choices.add {
                 let areFolders: [Bool?] = await FileSystem.each(urls, at: \.path) { url, access in
                     access.kind(of: url, followingLinks: true) == .folder
                 }
@@ -177,10 +179,10 @@ struct CollectionAutoFolderRow: View {
     /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
     /// よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、いまのフォルダが直前にパネルで選んだままなら
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
-    /// - Parameter queue: 選んだ順に渡したいなら、呼ぶ側の列(許可を預ける待ちから並べる)。
+    /// - Parameter queue: 選んだ順に渡すための、呼ぶ側の列(許可を預ける待ちから並べる)。
     static func choose(
         from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, folderAccess: FolderAccessStore,
-        in queue: SerialWork? = nil, onChoose: @escaping (URL, PanelPlace) async -> Void
+        in queue: SerialWork, onChoose: @escaping (URL, PanelPlace) async -> Void
     ) {
         let panel = ChoosingPanel.open(
             .folders,
@@ -193,7 +195,7 @@ struct CollectionAutoFolderRow: View {
             // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
             // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
             let place = PanelPlace(chosen: chosen, seen: panel.directoryURL)
-            (queue ?? SerialWork()).add {
+            queue.add {
                 await folderAccess.add(url: chosen)
                 await onChoose(chosen, place)
             }

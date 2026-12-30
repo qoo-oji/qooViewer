@@ -471,14 +471,21 @@ struct ToolSurfaceTests {
         store.createCollection(name: "Shelf B", in: group, items: [item])
         window.show(CollectionManagerWindow())
         func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
+        // 焦点の出入りが SwiftUI(`@FocusState`)へ伝わったか。欄は、選んでいない行では焦点がある間だけクリックを受ける。
+        func isEditing(_ field: NSTextField) -> Bool {
+            guard let frame = window.window.contentView?.superview else { return false }
+            return frame.hitTest(frame.convert(NSPoint(x: 10, y: field.bounds.midY), from: field))?.isDescendant(of: field) == true
+        }
         func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
-            try #require(await eventuallyHere { field(name) != nil })
+            // 前の回の焦点が抜けるのも待つ。抜ける前に始めると、遅れて届いた「外す」が今度の編集を終わらせ、打った文字が残る。
+            try #require(await eventuallyHere { field(name).map { !isEditing($0) } == true })
             let target = try #require(field(name))
             #expect(window.window.makeFirstResponder(target))
+            try #require(await eventuallyHere { isEditing(target) })
             let editor = try #require(target.currentEditor() as? NSTextView)
             editor.selectAll(nil)
             editor.insertText(text, replacementRange: editor.selectedRange())
-            try await Task.sleep(for: .milliseconds(500)) // 待ち: 焦点が入ったことが SwiftUI(`@FocusState`)へ伝わるまで
+            #expect(target.stringValue == text)
             leave(editor)
         }
         try await type("Shelf D", over: "Shelf A") { _ in window.window.makeFirstResponder(nil) }

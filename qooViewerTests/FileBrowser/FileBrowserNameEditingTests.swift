@@ -73,6 +73,7 @@ struct FileBrowserNameEditingTests {
         // 待ち時間は使わない(テスト全体を流すとメインアクタが混んで、固定の待ちでは足りなかった)。すぐ戻る待ちにして、
         // 取りやめは待ちが戻る前に行う(Task はメインアクタで走るので、この関数が await するまで待ちに入らない)。
         reservation.wait = {}
+        reservation.isMouseDown = { false }
         var fired = 0
         let first = reservation.schedule { fired += 1 }
         #expect(reservation.isPending)
@@ -92,6 +93,12 @@ struct FileBrowserNameEditingTests {
         await replaced.value
         await latest.value
         #expect(fired == 2)
+
+        // 待ち終わった時点でボタンが押されたまま(ドラッグの最中)なら始めない。
+        reservation.isMouseDown = { true }
+        await reservation.schedule { fired += 1 }.value
+        #expect(fired == 2, "ボタンを押している間に編集が始まった")
+        #expect(!reservation.isPending)
     }
 
     // MARK: リスト
