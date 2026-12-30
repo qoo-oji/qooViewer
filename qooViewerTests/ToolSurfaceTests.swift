@@ -261,7 +261,8 @@ struct ToolSurfaceTests {
         }
         let screen = try await window.waitForScreen("\(page) の中身が出ない") { window.window.subtitle == page && !controls($0).isEmpty }
         for control in controls(screen) {
-            #expect(control.frame.width >= control.text.width(in: .systemFont(ofSize: NSFont.systemFontSize)) + 16, "\(control.text) \(control.frame.width)")
+            // 題のまわりの余白は OS で違う(macOS 15 のボタンは 6pt ほど)ので、題そのものが入るかだけを見る。
+            #expect(control.frame.width >= control.text.width(in: .systemFont(ofSize: NSFont.systemFontSize)), "\(control.text) \(control.frame.width)")
         }
     }
 
@@ -475,7 +476,9 @@ struct ToolSurfaceTests {
         let name = hasLongName ? Self.longName : tool == .collections ? "Collection Group" : "Sample Book"
         let shown = try #require(window.screen().first { $0.text == name && $0.role == NSAccessibility.Role.staticText.rawValue })
         // 省略された名前も、読み上げの文字は全部ある。出ている幅で確かめる(1 は端数)。
-        #expect(shown.frame.width >= name.width(in: .systemFont(ofSize: NSFont.systemFontSize)) - 1, "\(shown.frame.width)")
+        #expect(
+            shown.frame.width >= name.width(in: .systemFont(ofSize: NSFont.systemFontSize)) - 1,
+            "名前 \(shown.frame.width) 左の一覧 \(width) ウインドウ \(window.window.frame.width)")
     }
 
     private static let longName = "A Fairly Long Sample Name That Needs More Room"
@@ -638,7 +641,9 @@ struct ToolSurfaceTests {
         table.selectRowIndexes([0], byExtendingSelection: false)
         try #require(await eventuallyHere { fieldTakesClicks() })
         table.selectAll(nil)
-        #expect(await eventuallyHere { !fieldTakesClicks() })
+        try #require(
+            await eventuallyHere { !fieldTakesClicks() && table.selectedRowIndexes.count == 2 },
+            "選択: \(Array(table.selectedRowIndexes)) 欄が受ける: \(fieldTakesClicks())")
         func event(_ type: NSEvent.EventType) throws -> NSEvent {
             try #require(NSEvent.mouseEvent(
                 with: type, location: first.convert(NSPoint(x: 10, y: first.bounds.midY), to: nil), modifierFlags: .command,
@@ -648,9 +653,10 @@ struct ToolSurfaceTests {
         // 押し下げを受けた一覧は、離すまで自分でイベントを読むので、離すほうを先に積んでおく。
         NSApp.postEvent(try event(.leftMouseUp), atStart: false)
         window.window.sendEvent(try event(.leftMouseDown))
+        let selectedAtOnce = Array(table.selectedRowIndexes)
         #expect(
             await eventuallyHere { table.selectedRowIndexes.count == 1 },
-            "選択: \(table.selectedRowIndexes.count) 同じ欄: \(field("Shelf A") === first) 欄が受ける: \(fieldTakesClicks()) 出ている: \(table.window != nil)")
+            "選択: 直後 \(selectedAtOnce) いま \(Array(table.selectedRowIndexes)) 同じ欄: \(field("Shelf A") === first) 欄が受ける: \(fieldTakesClicks()) 出ている: \(table.window != nil)")
         #expect(first.currentEditor() == nil)
     }
 
