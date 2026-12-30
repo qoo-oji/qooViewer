@@ -35,7 +35,6 @@ struct CollectionManagerWindow: View {
     @State private var addingBooks: WelcomeLibraryState.AddBooksTarget?
     @State private var toast = ToastState()
     @State private var columnCustomization = TableColumnCustomization<CollectionRow>()
-    @State private var sidebarWidth: CGFloat = 220
     @State private var nameColumnWidth: CGFloat = 160
     @State private var folderColumnWidth = ExportColumnWidthEstimator.pathColumnMin
     @State private var didAutoSizeColumns = false
@@ -61,7 +60,12 @@ struct CollectionManagerWindow: View {
             }
             .listStyle(.sidebar)
             .hardTopScrollEdgeEffect()
-            .navigationSplitViewColumnWidth(min: 220, ideal: sidebarWidth, max: 560)
+            // ideal は最初に組み立てたときの値だけが効く(後から変えても幅は変わらない)。
+            .navigationSplitViewColumnWidth(
+                min: 220,
+                ideal: ExportColumnWidthEstimator.idealWidth(
+                    for: collectionStore.libraries.map { $0.displayName(language: locale) }, minWidth: 220, maxWidth: 560, extraChrome: 90),
+                max: 560)
         } detail: {
             ListWindow(minWidth: 680, searchText: $searchText) {
                 if collections.isEmpty {
@@ -126,11 +130,9 @@ struct CollectionManagerWindow: View {
             deletingIDs.removeAll { !ids.contains($0) }
             if let editing = editingCollectionID, !ids.contains(editing) { editingCollectionID = nil }
         }
-        // 左のペインの幅も一緒に測るので、選んでいるグループが空でも開いた時点で決める。
+        // 選んでいるグループが空でも、開いた時点で決める(測るのはすべてのグループのコレクション)。
         .autoSizesColumns(rowCount: collectionStore.libraries.count, isDone: $didAutoSizeColumns) {
             let all = collectionStore.libraries.flatMap { collectionStore.collections(in: $0) }
-            sidebarWidth = ExportColumnWidthEstimator.idealWidth(
-                for: collectionStore.libraries.map { $0.displayName(language: locale) }, minWidth: 220, maxWidth: 560, extraChrome: 90)
             nameColumnWidth = ExportColumnWidthEstimator.idealWidth(for: all.map(\.name), minWidth: 160, maxWidth: 320)
             folderColumnWidth = ExportColumnWidthEstimator.pathColumnWidth(for: all.compactMap(\.autoFolderPath))
                 + ListRowButton.columnWidth("Change…", locale: locale)

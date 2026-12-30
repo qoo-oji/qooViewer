@@ -739,7 +739,7 @@ private struct ParameterRow: View {
                     RuleListEditor(editing: editing, list: list)
                 } else {
                     InlineArrayEditor(items: parameter.current.arrayValue?.compactMap(\.stringValue) ?? [],
-                                      placeholder: parameter.kind == .patterns ? "Regular expression (ICU)".ui : "Word".ui) { set(.array($0.map(JSONValue.string))) }
+                                      placeholder: parameter.kind == .patterns ? "Regular expression (ICU)" : "Word") { set(.array($0.map(JSONValue.string))) }
                 }
             }
         }
@@ -1263,7 +1263,7 @@ private struct ChipList<Content: View>: View {
 /// その場に書いた値の並び(正規表現、足した規則の語)。
 struct InlineArrayEditor: View {
     var items: [String]
-    var placeholder: String
+    var placeholder: LocalizedStringKey
     var commit: ([String]) -> Void
     @State private var newItem = ""
 
