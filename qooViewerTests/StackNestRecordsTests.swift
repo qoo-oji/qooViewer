@@ -122,7 +122,7 @@ struct StackNestRecordsTests {
         #expect(broken.pages.map(\.sortKey) == (0..<4).map(StackNestPageNaming.entryName(forPage:)))
     }
 
-    @Test("編集ウインドウ: 一覧の名前は記録の名前、形式のバッジは出さず、開こうとすると「渡したアプリから開いてください」")
+    @Test("編集ウインドウ: 一覧の名前は記録の名前、開こうとすると「渡したアプリから開いてください」")
     func editorListsIdentifiedBookByName() async throws {
         let library = try InMemoryLibrary(label: "stacknest-editor")
         defer { library.close() }
@@ -131,8 +131,8 @@ struct StackNestRecordsTests {
             forBookID: Self.key, anchors: BookRowAnchors(name: "Handed Title"), recording: .kept)
         #expect(library.bookmarks.groups.map(\.displayName) == ["Handed Title"])
         let status = await StoredBookLocator.status(forBookID: Self.key, records: library.bookmarks.itemRecords, purpose: .userOpen)
-        #expect(status == .opensFromItsApp)
-        #expect(BookOpenFailure(status) == .opensFromItsApp)
+        #expect(status == .opensFromItsApp(reason: nil))
+        #expect(BookOpenFailure(status) == .opensFromItsApp(reason: nil))
         #expect(BookOpenFailure(status)?.removesEntry == false)
         library.bookmarks.deleteAllBookmarks(forBookID: Self.key)
         #expect(library.bookmarks.groups.isEmpty)
@@ -149,7 +149,7 @@ struct StackNestRecordsTests {
         )
         await editor.load()
         #expect(editor.loadState == .failed)
-        #expect(editor.handedOverMessage == BookOpenFailure.opensFromItsApp.message(
+        #expect(editor.handedOverMessage == BookOpenFailure.opensFromItsApp(reason: nil).message(
             name: "Handed Title", locale: harness.preferences.effectiveLocale))
         editor.releaseResources()
 
@@ -221,6 +221,28 @@ struct StackNestRecordsTests {
             bookmarkStore: library.bookmarks, layoutStore: library.layouts, records: library.records) == [file])
     }
 
+    @Test("ページを指定して開くと、記録の鍵を持つ渡された本でも、StackNest の読書位置ではなくそのページから開く。別の本へは効かない")
+    func initialPageAppliesToAnIdentifiedBook() async throws {
+        let fixture = try StackNestTestBook(pageCount: 6, startPage: 1)
+        defer { fixture.close() }
+        fixture.server.setBookIdentity(Self.identity)
+        let suite = PreferencesSuite(label: "stacknest-landing")
+        let preferences = suite.makePreferences()
+        let state = AppState(isPrivateWindow: false, usesPageListCache: false)
+        state.preferences = preferences
+        let pageKey = StackNestPageNaming.entryName(forPage: 4)
+        state.opening.open(request: BookOpenRequest(fixture.referenceURL, initialPagePath: pageKey))
+        await state.opening.openTask?.value
+        let opened = try #require(state.currentBook)
+        #expect(opened.id == Self.key)
+        let landing = try #require(state.opening.pendingInitialPage)
+        #expect(landing.pageKey == pageKey)
+        #expect(landing.isMeant(for: opened))
+        let other = MangaBook(id: Self.key, title: "別の本", sourceURL: URL(filePath: "/架空の棚/別の本.stacknestbook"), pages: [])
+        #expect(!landing.isMeant(for: other))
+        withExtendedLifetime(preferences) {}
+    }
+
     @Test("開き直すための記録(履歴・直前の本・コレクション)とメタデータの登録・本の書き出しは、記録を残す本でも動かない。自動レイアウトは記録の鍵で書き、本全体の下調べはしない")
     func reopenTracesStayOffAndAutoLayoutRuns() async throws {
         let fixture = try StackNestTestBook(pageCount: 20, startPage: 0)
@@ -277,7 +299,7 @@ struct StackNestRecordsTests {
     @Test("ファイルを指さない鍵の記録には、ファイルに触れずに「渡したアプリから開く」と答える")
     func judgeAnswersOpensFromItsAppForNonFileKeys() {
         let status = ItemStatus.judge(.init(recordedPath: Self.key), volumes: .current())
-        #expect(status == .opensFromItsApp)
+        #expect(status == .opensFromItsApp(reason: nil))
         #expect(status.usableURL == nil)
         #expect(status.trackedURL == nil)
     }

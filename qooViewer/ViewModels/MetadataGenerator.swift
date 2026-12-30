@@ -80,7 +80,7 @@ final class MetadataGenerator {
     private var absent: Set<String> = []
     /// 本が移った・消えた回数。待っている間に変わったら、控えた一覧は古いパスを持つので、書かずに次の回で読み直す(2026-12-28)。
     private var relocations: UInt64 = 0
-    private var tail: Task<Void, Never>?
+    private let rounds = SerialWork()
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
     var scheduled: Task<Void, Never>?
@@ -227,10 +227,7 @@ final class MetadataGenerator {
 
     /// 並んでいる回がすべて終わるまで待つ。
     func settle() async {
-        while let current = tail {
-            await current.value
-            if tail == current { break }
-        }
+        await rounds.settle()
     }
 
     /// 索引を変えずに、入力を替えたら提案がどう変わるかを見る(メタデータの編集ウインドウの確かめ・鍵を外すとき)。
@@ -247,9 +244,7 @@ final class MetadataGenerator {
     private func enqueue() {
         guard !isQueued else { return }
         isQueued = true
-        let previous = tail
-        tail = Task { [weak self] in
-            await previous?.value
+        rounds.add { [weak self] in
             guard let self else { return }
             self.isQueued = false
             let relocations = relocations

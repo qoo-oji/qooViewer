@@ -7,26 +7,6 @@ import Testing
 /// 待ちは手で開ける門で書く。時間では待たない。
 @MainActor
 struct BookOpeningCheckTests {
-    /// 開けるまで待たせる門。
-    @MainActor
-    private final class Gate {
-        private var isOpen = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
-
-        var isWaited: Bool { !waiters.isEmpty }
-
-        func wait() async {
-            if isOpen { return }
-            await withCheckedContinuation { waiters.append($0) }
-        }
-
-        func open() {
-            isOpen = true
-            waiters.forEach { $0.resume() }
-            waiters.removeAll()
-        }
-    }
-
     // MARK: - 確かめ
 
     @Test("材料は、記録したパス・ブックマーク・ボリュームの UUID を項目の記録から持つ(並びは渡した順)")
@@ -103,7 +83,7 @@ struct BookOpeningCheckTests {
 
     // MARK: - 待つ流れ
 
-    @Test("確かめの間は窓の札が立ち、中止・機能の OFF で答えを捨てる")
+    @Test("確かめの間は窓の札が立ち、中止・機能の OFF で答えを捨てる。中止は確かめも取り消す")
     func aWaitShowsTheCardAndCanBeCancelled() async {
         let window = AppState(usesPageListCache: false)
         let opening = window.opening
@@ -117,12 +97,19 @@ struct BookOpeningCheckTests {
         #expect(await eventuallyHere { !opening.isWaitingToOpen })
 
         let cancelled = Gate()
-        let second = Task { await BookOpening.waitToOpen(in: opening) { await cancelled.wait(); return 2 } }
+        var sawCancellation: [Bool] = []
+        func check() async -> Int { await cancelled.wait(); sawCancellation.append(Task.isCancelled); return 2 }
+        let second = Task { await BookOpening.waitToOpen(in: opening) { await check() } }
         _ = await eventuallyHere { opening.isWaitingToOpen }
         opening.cancelOpen()
         #expect(!opening.isWaitingToOpen)
+        // 呼び出し側の取り消しも確かめに伝わる(窓が無くても)。
+        let third = Task { await BookOpening.waitToOpen(in: nil) { await check() } }
+        third.cancel()
         cancelled.open()
         #expect(await second.value == nil)
+        _ = await third.value
+        #expect(sawCancellation == [true, true], "確かめが取り消されていない")
 
         #expect(await BookOpening.waitToOpen(in: opening, isEnabled: { false }) { 3 } == nil)
         // 本のウインドウが 1 つも無くても確かめは行う(札は無い)。

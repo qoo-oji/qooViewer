@@ -114,7 +114,7 @@ struct StalledPlacesTests {
         let places = try Places("stalled-relocation-place", holding: volume.url)
         await places.run {
             for (from, to) in zip(old, new) { relocator.apply(FileSystemChange(relocations: [.init(from: from, to: to)])) }
-            await relocator.tail?.value
+            await relocator.pending.settle()
         }
         #expect(places.stall.askedCount > 0)
         #expect(Set(library.records.all(ReadingStateRow.self).map(\.row.bookID)) == Set(new.map(\.path)))

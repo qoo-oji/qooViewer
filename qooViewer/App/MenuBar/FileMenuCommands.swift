@@ -124,7 +124,8 @@ struct FileMenuCommands: MenuBarCommands {
                             // 拡張子バッジのプレーンテキスト版を末尾に付けて区別できるようにする。
                             Button(
                                 FormatBadgeView.plainTextTitle(
-                                    baseName: BookFileName.displayName(forBookID: url.path), bookID: url.path
+                                    baseName: BookFileName.displayName(forBookID: url.path), bookID: url.path,
+                                    locale: AppLanguage.menuBarLocale
                                 )
                             ) {
                                 focusedAppState?.opening.open(url: url)
@@ -262,7 +263,9 @@ struct FileMenuCommands: MenuBarCommands {
                         // 止めていた原因。RecentFilesStoreの型コメント参照)。解決は
                         // 実際に選ばれた瞬間だけ行う。
                         Button(
-                            FormatBadgeView.plainTextTitle(baseName: entry.displayName, bookID: entry.path)
+                            FormatBadgeView.plainTextTitle(
+                                baseName: entry.displayName, bookID: entry.path, locale: AppLanguage.menuBarLocale
+                            )
                         ) {
                             // 開けなければ、開く先になるはずだった窓に理由を知らせる(窓が無ければアラート。2026-10-04 の
                             // 監査 SP-7 = M-4。以前は黙って何もしなかった)。

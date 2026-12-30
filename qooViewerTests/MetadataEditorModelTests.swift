@@ -127,7 +127,7 @@ struct MetadataEditorModelTests {
         await model.open()
         center.report(FileSystemChange(created: [temporary.file("[架空工房] 月の庭 1.zip")]))
         center.flush()
-        let running = model.runningExistenceChecks
+        let running = model.existenceChecks.tasks
         #expect(running.count == 2)
         model.close()
         for task in running { await task.value }

@@ -219,9 +219,10 @@ struct ContentView: View {
         let base = appState.currentBook.map {
             // displayNameは、複数枚の画像をまとめた本にだけ枚数を添える
             // (それ以外はtitleそのまま)。MangaBook.displayName(locale:)参照。
-            FormatBadgeView.plainTextTitle(
-                baseName: $0.displayName(locale: preferences.effectiveLocale), bookID: $0.id
-            )
+            let name = $0.displayName(locale: preferences.effectiveLocale)
+            // 渡された本の印は下の bookWindowTitle が付ける(記録の鍵を持たない本にも付くので、鍵では決めない)。
+            return $0.handedOverBy == nil
+                ? FormatBadgeView.plainTextTitle(baseName: name, bookID: $0.id, locale: preferences.effectiveLocale) : name
         } ?? welcomeTitle
         return Self.bookWindowTitle(
             base: base, book: appState.currentBook, isPrivateWindow: isPrivateWindow, preferences: preferences)
@@ -1415,7 +1416,7 @@ struct ContentView: View {
                     // 実際に消費したかどうかに関わらず、ViewerViewのonAppearが
                     // appState.opening.clearPendingInitialPage()で必ず後始末する。
                     initialPageKey: appState.opening.pendingInitialPage
-                        .flatMap { $0.bookID == book.id ? $0.pageKey : nil },
+                        .flatMap { $0.isMeant(for: book) ? $0.pageKey : nil },
                     // 「次の本の最初のページへ」「前の本の最後のページへ」で来た場合の
                     // 着地先(BookOpening.pendingInitialEdge参照)。こちらは本のIDで
                     // 絞り込めない代わりに、読み込みを始めるたびにAppState側が

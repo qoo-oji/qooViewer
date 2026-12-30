@@ -9,9 +9,15 @@ import StackNestViewerKit
 nonisolated enum StackNestText {
     /// 文言に入れるアプリの名前。
     static let appName = "qooViewer"
+    /// 本を渡したアプリの名前(`MangaBook.handedOverBy`・形式のバッジ)。
+    static let senderName = "StackNest"
 
     /// `locale` の言語(日本語なら日本語、ほかは英語)で、部品の既定の文言を返す。
     static func message(for error: StackNestViewerError, locale: Locale) -> String {
+        error.message(language: StackNestLanguage(locale: locale), appName: appName)
+    }
+
+    static func message(for error: StackNestReopenError, locale: Locale) -> String {
         error.message(language: StackNestLanguage(locale: locale), appName: appName)
     }
 }

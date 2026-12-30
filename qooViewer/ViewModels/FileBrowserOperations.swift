@@ -58,14 +58,13 @@ final class FileBrowserOperations: ObservableObject {
     /// 走っている・並んでいる操作を数える先(⌘Q の確認。`RunningWorkRegistry`)。テストでは既定が nil。
     var runningWork: RunningWorkRegistry? = .forCurrentProcess
 
-    private(set) var queueTail: Task<Void, Never>?
+    /// 走っている・並んでいる操作。
+    let queue = SerialWork()
     private var activityCancellation: Cancellation?
-    /// 走っている・並んでいる操作の数。
-    private var pendingWorkCount = 0
 
     /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState`(init で張る変更の知らせ)が、自分の操作の途中の知らせで一覧を
     /// 読み直さないために見る。
-    var isBusy: Bool { pendingWorkCount > 0 }
+    var isBusy: Bool { !queue.isEmpty }
 
     init() {}
 
@@ -759,20 +758,17 @@ final class FileBrowserOperations: ObservableObject {
     private func enqueue(title: String? = nil, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         // ここに並ぶのはどれもファイルを変える操作(型コメント「読み取り専用モード」)。
         guard !isReadOnly else { return Task {} }
-        let previous = queueTail
         let preparingTitle = title ?? AppLanguage.currentLocale.text("Preparing…")
         // **並んでいる間も自分と状態を持っておく**(2026-09-15 の 3 回目の監査)。仕事の閉包は `[weak self]` で、状態は弱く持つので、以前は
         // 走っている操作の途中でウインドウを閉じると、後ろに並んでいた操作(ペースト・取り消し)が確認も報告も無く捨てられていた
         // (`detachFromWindow` の「並んでいる操作は止めない」と食い違う)。持つのは並んだ仕事が終わるまでだけ。
         let state = state
         // 前の操作を待つか。待たないなら受け付けた時点で始まっている(Task へ移るのは実装の都合)。
-        let waitsForPrevious = pendingWorkCount > 0
-        pendingWorkCount += 1
-        updateQueuedOperationCount()
+        let waitsForPrevious = isBusy
         // 並んでいる間も数える(⌘Q で、並んでいた操作も黙って捨てられないように)。
         let counted = runningWork?.begin()
-        let task = Task { @MainActor [self] in
-            await previous?.value
+        let task = queue.add { [self] in
+            updateQueuedOperationCount()
             // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない。
             if !waitsForPrevious || !isReadOnly {
                 let preparing = beginActivity(title: preparingTitle, cancellation: nil)
@@ -781,12 +777,10 @@ final class FileBrowserOperations: ObservableObject {
                 endActivity(preparing)
                 if preparingActivityID == preparing { preparingActivityID = nil }
             }
-            pendingWorkCount -= 1
-            updateQueuedOperationCount()
             counted?.end()
             _ = (self, state)
         }
-        queueTail = task
+        updateQueuedOperationCount()
         return task
     }
 
@@ -794,7 +788,7 @@ final class FileBrowserOperations: ObservableObject {
     private var preparingActivityID: UUID?
 
     private func updateQueuedOperationCount() {
-        let queued = max(0, pendingWorkCount - 1)
+        let queued = max(0, queue.tasks.count - 1)
         if queuedOperationCount != queued { queuedOperationCount = queued }
     }
 

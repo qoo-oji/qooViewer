@@ -43,12 +43,12 @@ nonisolated struct StackNestConnectorResponse: Codable, Sendable, Equatable {
 nonisolated enum StackNestConnectorFailure: String, Sendable, Error {
     /// 決まった形でない要求(StackNestConnectorPolicy)。送っていない。
     case refused
-    /// つながらない・途中で切れた。
+    /// 接続を拒まれた(要求は届いていない)。部品は StackNest の起動と送り直しをこれで決めるので、ほかの失敗を混ぜない。
     case cannotConnect
     /// 時間切れ。
     case timedOut
     /// 取り消した。
     case cancelled
-    /// サービスに届かない(起動できない・落ちた)。
+    /// 届いたか分からない(途中で切れた・答えを読めない・サービスを起動できない・サービスが落ちた)。
     case unavailable
 }

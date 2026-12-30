@@ -1,0 +1,78 @@
+(プロパティ)	s:9qooViewer0B4ViewV16recentFilesStore33_E221052EB073E47F4E84CCBAFB7C8A84LLAA06RecenteF0Cvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer0B9ViewModelC13stackNestBookAA05StackF8SessionsC0G0CSgvp	call:StackNestSessions.(型)
+(プロパティ)	s:9qooViewer11ContentViewV11recentFiles33_CA9DA13E3750C063E7D8F2DD0BAB96E8LLAA06RecentF5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer13SidePanelViewV11recentFiles33_6DBECF55C19981C558DF10BE17074859LLAA06RecentG5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer15MenuBarCommandsPAAE11recentFilesAA06RecentG5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer16UnobservedStoresV11recentFilesAA06RecentF5StoreCSgvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer17HistoryEntryLabelV5entryAA16RecentFilesStoreC0D0Vvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer18ClassicWelcomeViewV11recentFiles33_599641E65061D15F07BCA1EB66D1B50CLLAA06RecentG5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer18HistoryRemovalUndoC5store33_ACB3B98D6E7AB32C6FAC9ECDDE570CF5LLAA16RecentFilesStoreCSgvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer18HistoryRemovalUndoC6record33_ACB3B98D6E7AB32C6FAC9ECDDE570CF5LLAA16RecentFilesStoreC0D6RecordVvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer18RecentBooksPopoverV11recentFiles33_5073A9D14EE82782BB908A5D6E78E269LLAA0cG5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV014$s9qooViewer20cdE95V19columnCustomization33_DAD02E44D036758D4B12D1C94B739021LL5StatefMp_20_initialStoredValue_fMu_01_jklmnopQ0LL7SwiftUI9LazyStateVyAF24TableColumnCustomizationVyAA16RecentFilesStoreC5EntryVGGvgZ	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV014$s9qooViewer20cdE95V19columnCustomization33_DAD02E44D036758D4B12D1C94B739021LL5StatefMp_20_initialStoredValue_fMu_01_jklmnopQ0LL7SwiftUI9LazyStateVyAF24TableColumnCustomizationVyAA16RecentFilesStoreC5EntryVGGvpZ	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV11recentFiles33_DAD02E44D036758D4B12D1C94B739021LLAA06RecentG5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV12shownEntries33_DAD02E44D036758D4B12D1C94B739021LLSayAA16RecentFilesStoreC5EntryVGvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV20$columnCustomization33_DAD02E44D036758D4B12D1C94B739021LL7SwiftUI7BindingVyAF011TableColumnG0VyAA16RecentFilesStoreC5EntryVGGvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV20_columnCustomization33_DAD02E44D036758D4B12D1C94B739021LL7SwiftUI5StateVyAF011TableColumnG0VyAA16RecentFilesStoreC5EntryVGGSgvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer20HistoryCleanupWindowV21__columnCustomization33_DAD02E44D036758D4B12D1C94B739021LL7SwiftUI9LazyStateVyAF011TableColumnG0VyAA16RecentFilesStoreC5EntryVGGvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer21HistoryEntryMenuItemsV11recentFiles33_01DCA8E313EB47ED915DB528FCFD996ELLAA06RecentH5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer21HistoryEntryMenuItemsV5entryAA16RecentFilesStoreC0D0Vvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer21ResetDataSettingsViewV11recentFiles33_3272F18B76C4823D8C1FA96FA8F8B035LLAA06RecentH5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer24SecretFolderSettingsViewV11recentFiles33_E04A04733800BD6EB32FC19E00F38785LLAA06RecentH5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer24StackNestReferenceReaderC4bookAA0cD8SessionsC4BookCvp	call:StackNestSessions.(型)
+(プロパティ)	s:9qooViewer27SidePanelHistorySectionView33_6DBECF55C19981C558DF10BE17074859LLV11recentFilesAA06RecentN5StoreCvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer27SidePanelHistorySectionView33_6DBECF55C19981C558DF10BE17074859LLV15filteredEntriesSayAA16RecentFilesStoreC5EntryVGvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer8AppStateC11recentFilesAA06RecentF5StoreCSgvp	call:RecentFilesStore.(型)
+(プロパティ)	s:9qooViewer9AppStoresC11recentFilesAA06RecentF5StoreCvp	call:RecentFilesStore.(型)
+qooViewer/App/AppStores.swift	init(dependencies:)	call:RecentFilesStore.(型), call:RecentFilesStore.getter:recordedPaths, call:RecentFilesStore.init(defaults:records:), call:RecentFilesStore.scheduleRefresh()
+qooViewer/App/MenuBar/FileMenuCommands.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName, call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Models/ItemRecord.swift		read:ItemRecord.inodeNumber, read:ItemRecord.key
+qooViewer/Models/ItemRecord.swift	ItemRecord.init(key:spelling:)	write:ItemRecord.key, write:ItemRecord.owners, write:ItemRecord.spelling, write:ItemRecord.updatedAt
+qooViewer/Models/RecentBook.swift	RecentBook.init(bookID:)	write:RecentBook.bookID, write:RecentBook.isDirectory, write:RecentBook.openedAt
+qooViewer/Services/PageLoader.swift	deinit	call:StackNestSessions.endMemoryReport(for:)
+qooViewer/Services/PageLoader.swift	memoryUsageItems()	call:StackNestSessions.memoryUsageItems(for:)
+qooViewer/Services/PageLoader.swift	releaseAllResources()	call:StackNestSessions.endMemoryReport(for:)
+qooViewer/Services/Persistence/BookListRows.swift	RecentBookRow.init(model:)	read:RecentBook.bookID, read:RecentBook.isDirectory, read:RecentBook.openedAt
+qooViewer/Services/Persistence/BookListRows.swift	RecentBookRow.makeModel()	create:RecentBook.init(bookID:)
+qooViewer/Services/Persistence/BookListRows.swift	RecentBookRow.write(to:changedFrom:)	write:RecentBook.bookID, write:RecentBook.isDirectory, write:RecentBook.openedAt
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.init(model:)	read:ItemRecord.bookmarkData, read:ItemRecord.inodeNumber, read:ItemRecord.key, read:ItemRecord.mountVolume, read:ItemRecord.name, read:ItemRecord.owners, read:ItemRecord.spelling, read:ItemRecord.updatedAt, read:ItemRecord.volumeDeviceNumber, read:ItemRecord.volumeUUID
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.makeModel()	create:ItemRecord.init(key:spelling:)
+qooViewer/Services/Persistence/ItemRecordRow.swift	ItemRecordRow.write(to:changedFrom:)	write:ItemRecord.bookmarkData, write:ItemRecord.inodeNumber, write:ItemRecord.key, write:ItemRecord.mountVolume, write:ItemRecord.name, write:ItemRecord.owners, write:ItemRecord.spelling, write:ItemRecord.updatedAt, write:ItemRecord.volumeDeviceNumber, write:ItemRecord.volumeUUID
+qooViewer/Services/StackNest/StackNestConnectorTransport.swift	startLoading()	call:StackNestConnectorPolicy.(型), call:StackNestConnectorPolicy.maxRequestBodyBytes, call:StackNestConnectorPolicy.maxResponseBytes, call:StackNestConnectorPolicy.validate(_:)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	data(at:)	call:StackNestSessions.noteReceivedPage(_:), call:StackNestSessions.pageNumber(ofEntry:)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	getter:blocking	call:StackNestSessions.(型)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	getter:reference	call:StackNestSessions.(型), call:StackNestSessions.getter:reference
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	getter:requestGate	call:StackNestSessions.(型)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	init(opening:reference:)	call:StackNestSessions.(型), call:StackNestSessions.book(opening:reference:), call:StackNestSessions.shared
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	init(reference:at:)	call:StackNestSessions.(型), call:StackNestSessions.book(for:at:), call:StackNestSessions.shared
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	init(referenceFileURL:)	call:StackNestSessions.(型), call:StackNestSessions.book(forReferenceAt:), call:StackNestSessions.shared
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	manifest(refresh:)	call:StackNestSessions.notePageNames(_:)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	pageData(at:priority:)	call:StackNestSessions.(型)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	pageDataHoldingPermit(at:priority:)	call:StackNestSessions.(型), call:StackNestSessions.getter:permanentFailure, call:StackNestSessions.noteReceivedPage(_:), call:StackNestSessions.pageNumber(ofEntry:), call:StackNestSessions.record(_:page:)
+qooViewer/Services/StackNest/StackNestReferenceReader.swift	recordingFailure(page:_:)	call:StackNestSessions.(型), call:StackNestSessions.getter:permanentFailure, call:StackNestSessions.record(_:page:)
+qooViewer/ViewModels/BookOpening.swift	open(request:reusesExistingWindow:initialEdge:startsSlideshow:isInitialRequest:step:intent:)	call:RecentFilesStore.recordInBackground(url:recording:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	follow(_:)	call:RecentFilesStore.(型)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	init(store:record:)	call:RecentFilesStore.(型)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	redo()	call:RecentFilesStore.reapply(_:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	removeAllHistory(in:recordingOn:)	call:RecentFilesStore.(型), call:RecentFilesStore.removeAllRecording()
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	removeHistory(_:in:recordingOn:)	call:RecentFilesStore.(型), call:RecentFilesStore.removeRecording(_:)
+qooViewer/ViewModels/DataUndo/DataUndoSteps.swift	undo()	call:RecentFilesStore.restore(_:)
+qooViewer/ViewModels/ViewerViewModel.swift	init(book:records:preferences:layoutStore:metadataStore:bookmarkStore:skipsPersistence:writesBackToStackNest:stackNestProgressRegistry:stackNestProgressTiming:usesDiskCaches:diskCaches:initialPageKey:initialEdge:)	call:StackNestSessions.(型), call:StackNestSessions.book(opening:reference:), call:StackNestSessions.record(_:page:), call:StackNestSessions.shared
+qooViewer/ViewModels/ViewerViewModel.swift	loadCurrentSpread(prefetch:ignorePreviousDisplayedRange:)	call:StackNestSessions.pageFailureToShow(page:), call:StackNestSessions.pageNumber(ofEntry:)
+qooViewer/ViewModels/ViewerViewModel.swift	persistState()	call:StackNestSessions.pageNumber(ofEntry:)
+qooViewer/Views/HistoryCleanupWindow.swift	columnCustomization	call:RecentFilesStore.(型)
+qooViewer/Views/HistoryCleanupWindow.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.getter:id
+qooViewer/Views/HistoryCleanupWindow.swift	getter:entryTable	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName, call:RecentFilesStore.getter:id
+qooViewer/Views/HistoryCleanupWindow.swift	getter:shownEntries	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName
+qooViewer/Views/HistoryEntryRow.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName, call:RecentFilesStore.getter:displayURL, call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Views/ResetDataSettingsView.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.removeAll()
+qooViewer/Views/SecretFolderSettingsView.swift	getter:body	call:RecentFilesStore.remove(_:)
+qooViewer/Views/SecretFolderSettingsView.swift	historyEntries(in:)	call:RecentFilesStore.(型)
+qooViewer/Views/SidePanelView.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.getter:id, call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Views/SidePanelView.swift	getter:filteredEntries	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName
+qooViewer/Views/SidePanelView.swift	open(_:)	call:RecentFilesStore.(型), call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Views/ViewerView.swift	applySheets(to:)	call:RecentFilesStore.(型), call:RecentFilesStore.remove(_:)
+qooViewer/Views/Welcome/ClassicWelcomeView.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.getter:displayName, call:RecentFilesStore.getter:id, call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Views/Welcome/RecentBooksPopover.swift	getter:body	call:RecentFilesStore.(型), call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)
+qooViewer/Views/Welcome/RecentBooksPopover.swift	open(_:)	call:RecentFilesStore.(型), call:RecentFilesStore.resolveForOpening(_:reportingTo:replacesBook:purpose:then:)

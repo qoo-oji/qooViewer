@@ -213,6 +213,8 @@ extension TableColumn {
 /// 本のパスと形式のバッジのセル。長いパスは中央を省く(先頭 ―― どのフォルダの下か ―― と末尾のファイル名は、どちらも見分けるのに要る)。
 struct BookPathCell: View {
     let bookID: String
+    /// 見せる文(ファイルでない本の題名 ―― `RecentFilesStore.Entry.locationText`)。nil なら鍵のパス。
+    var text: String?
     /// パスの前のアイコン。
     var systemImage: String?
     /// ドラッグで選んでコピーできるか。
@@ -221,7 +223,7 @@ struct BookPathCell: View {
     var body: some View {
         HStack(spacing: 4) {
             if let systemImage { Image(systemName: systemImage).foregroundStyle(.secondary) }
-            if isSelectable { TruncatedText(bookID).textSelection(.enabled) } else { TruncatedText(bookID) }
+            if isSelectable { TruncatedText(text ?? bookID).textSelection(.enabled) } else { TruncatedText(text ?? bookID) }
             FormatBadgeView(bookID: bookID)
         }
     }

@@ -172,8 +172,7 @@ final class MetadataWorkspace {
     /// `books` が変わるたびに進む番号(規則の窓へ名前とルールセットを渡し直すきっかけ。監査 MD-5)。
     private(set) var booksRevision = 0
     /// 計算し直している最中か。
-    var isWorking: Bool { working > 0 }
-    private var working = 0
+    var isWorking: Bool { !calculations.isEmpty }
 
     private(set) var rules: CompiledRules
     private(set) var formats: FormatPresets
@@ -189,9 +188,9 @@ final class MetadataWorkspace {
     private var isBatching = false
     private var pendingSearch: Task<Void, Never>?
     /// ロック・鍵を外したあとの絞り込みなど、順に流す仕事。
-    private(set) var tail: Task<Void, Never>?
+    @ObservationIgnored let calculations = SerialWork()
     /// 行の手がかり(ブックマークと識別子)を外で作って入れる仕事(`commit`)。頼んだ順に 1 つずつ。`settle` が待つ。
-    @ObservationIgnored private(set) var locatorWork: Task<Void, Never>?
+    @ObservationIgnored let locatorWork = SerialWork()
     @ObservationIgnored let generator: MetadataGenerator
     @ObservationIgnored private let store: BookMetadataStore
     @ObservationIgnored private var subscription: AnyCancellable?
@@ -500,9 +499,7 @@ final class MetadataWorkspace {
         isWritingBack = false
         if !deferred.isEmpty {
             let ids = deferred
-            let previous = locatorWork
-            locatorWork = Task { [store] in
-                await previous?.value
+            locatorWork.add { [store] in
                 await store.fillMissingLocators(for: ids)
             }
         }
@@ -513,20 +510,9 @@ final class MetadataWorkspace {
     private func refreshFromGenerator() {
         committed &+= 1
         let count = committed
-        enqueue { [generator] in
+        calculations.add { [generator] in
             await generator.update()
             self.reflected = max(self.reflected, count)
-        }
-    }
-
-    /// 前に積んだ仕事が済んでから流す。
-    private func enqueue(_ work: @escaping () async -> Void) {
-        let previous = tail
-        working += 1
-        tail = Task {
-            await previous?.value
-            await work()
-            self.working -= 1
         }
     }
 
@@ -962,7 +948,7 @@ final class MetadataWorkspace {
             refreshRegistration(Array(targets))
             commit(Array(full.keys))
 
-            enqueue { [generator] in
+            calculations.add { [generator] in
                 await generator.settle()
                 // 待つ間に付け替えで行が移っていたら、移った先の行を絞る(`currentID`。R4-2)。
                 let shownFull = Dictionary(full.map { (self.currentID($0.key), $0.value) }, uniquingKeysWith: { a, _ in a })
@@ -1007,7 +993,7 @@ final class MetadataWorkspace {
         // 確定させた直後に鍵を押すと(2026-10-04 の監査 MD-7 の直しで、確定が鍵の直前に入るようになった)、上書きで鍵が外れ、
         // 押した鍵が黙って掛からなかった(実機で確認)。待っている鍵は別に覚え、利用者が外した(`unlock`)ものだけを除く。
         pendingLockIDs.formUnion(targets)
-        enqueue { [generator] in
+        calculations.add { [generator] in
             await generator.update()
             // 待つ間に付け替えで行が移っていたら、移った先の行へ掛ける(`currentID`。2026-10-04 のレビューの R4-2 ―― 待っている鍵も
             // `carryRelocations` が移す)。以前は古い bookID の行が無くなって、押した鍵が黙って掛からなかった。
@@ -1044,7 +1030,7 @@ final class MetadataWorkspace {
     /// 本のメタデータを削除して一覧から外す(右クリックの「メタデータを削除…」。利用者の指示 2026-09-22: 削除したら
     /// 一覧から消え、DB からも消える)。**覚えてはおかない** ―― 本を開き直す・窓を開き直すなどで解析されれば、また登録される
     /// (除外フォルダへ入れる前にそのフォルダの本のメタデータを消す、などが想定の使い方。利用者の指示 2026-09-22)。
-    /// **DB へは先に直接書く** ―― 計算の列(`tail`)の後で書くと、そのときには一覧から外れた行を引けず、何も消えない。
+    /// **DB へは先に直接書く** ―― 計算の列(`calculations`)の後で書くと、そのときには一覧から外れた行を引けず、何も消えない。
     func deleteBooks(_ ids: Set<String>) {
         let targets = ids.filter { positionByID[$0] != nil }
         guard !targets.isEmpty else { return }

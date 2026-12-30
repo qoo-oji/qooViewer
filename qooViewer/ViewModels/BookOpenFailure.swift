@@ -15,8 +15,9 @@ nonisolated enum BookOpenFailure: Error, Equatable {
     case unreadable
     /// 応答しない。無いとは言い切れない。
     case timedOut
-    /// ファイルでない本(StackNest から渡された本)。qooViewer からは開けず、渡したアプリから開いてもらう(`ItemStatus.opensFromItsApp`)。
-    case opensFromItsApp
+    /// ファイルでない本(StackNest から渡された本)で、渡したアプリから開いてもらう(`ItemStatus.opensFromItsApp`)。`reason` は、渡し直しを
+    /// 頼んで開けなかった理由の文(頼んでいなければ nil)。
+    case opensFromItsApp(reason: String?)
 
     /// 確かめの答えから。開けるなら nil。
     init?(_ status: ItemStatus) {
@@ -27,7 +28,7 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         case .volumeNotConnected: self = .volumeNotConnected
         case .notResponding: self = .timedOut
         case .present, .noPermission, .undetermined: self = .unreadable
-        case .opensFromItsApp: self = .opensFromItsApp
+        case .opensFromItsApp(let reason): self = .opensFromItsApp(reason: reason)
         }
     }
 
@@ -49,7 +50,8 @@ nonisolated enum BookOpenFailure: Error, Equatable {
         case .missing: locale.text("“%@” can’t be found.")
         case .unreadable: locale.text("“%@” can’t be opened because its location can’t be read.")
         case .timedOut: locale.text("The location of “%@” isn’t responding.")
-        case .opensFromItsApp: locale.text("Open “%@” from the app that handed it over.")
+        case .opensFromItsApp(let reason?): reason
+        case .opensFromItsApp(nil): locale.text("Open “%@” from the app that handed it over.")
         }
         return String(format: format, name)
     }

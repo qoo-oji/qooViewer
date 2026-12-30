@@ -30,9 +30,9 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     /// ―― ブックマークが指していた項目かは分からない(同じパスに別のファイルが置かれたのかもしれない)。
     case undetermined(somethingAtRecordedPath: URL?)
     /// ファイルでない項目(記録の鍵がパスでない ―― StackNest から渡された本の `stacknest:<同一性>`)。ファイルに触れずに答える。
-    /// 置き場所が無いので、qooViewer からは開けず、渡したアプリから開いてもらう(2026-12-21)。将来そのアプリへ開き直しを頼めるように
-    /// なったら、この答えの写し方(`BookOpenFailure`)を変える。
-    case opensFromItsApp
+    /// 置き場所が無いので、渡したアプリから開いてもらう(2026-12-21)。利用者が開く操作では、そのアプリへ渡し直しを頼む
+    /// (`StoredBookLocator.status` の `asksItsApp`。2026-12-30)。頼んでも開けなかったら、その理由の文を添える。
+    case opensFromItsApp(reason: String?)
 
     // 答えの読み方は 2 つ(2026-12-19。以前は 15 か所が、ゴミ箱の中・場所を確定できない本をそれぞれに写していた)。どちらでもない扱い
     // (保存データを動かす・消す、理由を言い分ける)だけが 8 通りを自分で写す。
@@ -160,7 +160,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
         access: borrowing FileAccess
     ) -> ItemStatus {
         // 記録の鍵がパスでない項目はファイルに触れない(作業フォルダの下の偽のパスを見ない)。
-        if let recordedPath = material.recordedPath, !PlaceKey.pointsToFile(recordedPath) { return .opensFromItsApp }
+        if let recordedPath = material.recordedPath, !PlaceKey.pointsToFile(recordedPath) { return .opensFromItsApp(reason: nil) }
         /// ブックマークが「その項目はもう無い」と言った(解いた先がスコープの中で無い、またはブックマーク自体がそう答えた)。
         var bookmarkSaysGone = false
         /// ブックマークは場所を指したが、そこが許可の外で見えなかった(その場所に在るかもしれない)。

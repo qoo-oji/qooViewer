@@ -92,7 +92,7 @@ final class HomeInspectorTagsModel: ObservableObject {
     /// 読み直しの番号(古い読み込みの結果で新しい表示を上書きしない)。
     private var readGeneration = 0
     /// 同じ項目への変更は順に 1 つずつ(続けて足したときに、前の変更を読まないまま書かない)。
-    private var lastApply: [URL: Task<Void, Never>] = [:]
+    private var edits: [URL: SerialWork] = [:]
 
     /// 標準の色のメニューに出す名前の言語(`FinderTagColor.finderLocalization`。節を作るときに 1 回だけ引く ―― 設定と言語の照合なので、
     /// 欄に 1 文字打つたびの描き直しで引かない)。
@@ -202,10 +202,10 @@ final class HomeInspectorTagsModel: ObservableObject {
             UserFeedback.beep()
             return nil
         }
-        let previous = lastApply[target.url]
         // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
-        let task = Task {
-            await previous?.value
+        let queue = edits[target.url] ?? SerialWork()
+        edits[target.url] = queue
+        return queue.add {
             guard refusal(location) == nil else {
                 UserFeedback.beep()
                 return
@@ -229,8 +229,6 @@ final class HomeInspectorTagsModel: ObservableObject {
                 await self.reload()
             }
         }
-        lastApply[target.url] = task
-        return task
     }
 
     /// 変更できない理由(できるなら nil)。読み終わるまでは断る(読めていない一覧の上に足さない)。

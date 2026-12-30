@@ -356,7 +356,7 @@ struct FileBrowserIntegrationTests {
         let book = try #require(fixture.appState.currentBook)
         #expect(book.id == folder.path)
         #expect(book.pages.count == 2)
-        #expect(fixture.appState.opening.pendingInitialPage == BookOpening.PendingInitialPage(bookID: folder.path, pageKey: image.url.path))
+        #expect(fixture.appState.opening.pendingInitialPage == BookOpening.PendingInitialPage(place: PlaceKey(folder), pageKey: image.url.path))
         // 「直前の本へ戻る」・ウインドウの値は読書位置から開き直す。
         let shown = try #require(fixture.appState.lastOpenedBook?.request)
         #expect(shown.urls.map(\.path) == [folder.path])

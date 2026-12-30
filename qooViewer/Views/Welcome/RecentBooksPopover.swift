@@ -46,11 +46,11 @@ struct RecentBooksPopover: View {
                     // (既定20・上限100)までの短い一覧なので、全部作っても差し支えない。
                     VStack(alignment: .leading, spacing: 0) {
                         ForEach(recentFiles.entries) { entry in
-                            HistoryEntryLabel(entry: entry, showsFormatBadge: true)
+                            HistoryEntryLabel(entry: entry)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
-                            .toolTip(entry.path)
+                            .toolTip(entry.locationText)
                             // 開く直前に初めてブックマークを解決する(サイドパネルの履歴の行と同じ約束。
                             // 行を描くたびに解決すると、一覧全体でディスクを触ることになる)。
                             .onTapGesture {
@@ -64,7 +64,9 @@ struct RecentBooksPopover: View {
                                         dismiss()
                                         let (appState, launchCoordinator, openWindow) = (appState, launchCoordinator, openWindow)
                                         // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない(開く意図を進めない。BookOpening.Intent)。
-                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                        recentFiles.resolveForOpening(
+                                            entry, reportingTo: appState, replacesBook: false, opensPrivately: destination == .newPrivateWindow
+                                        ) { url, _ in
                                             BookWindowOpener.open(
                                                 BookOpenRequest(url), to: destination, from: appState,
                                                 launchCoordinator: launchCoordinator, openWindow: openWindow

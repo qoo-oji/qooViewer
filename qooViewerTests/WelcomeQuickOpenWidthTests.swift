@@ -13,7 +13,7 @@ import Testing
 @MainActor
 struct WelcomeQuickOpenWidthTests {
     private func item(_ title: String, bookID: String = "/books/a.cbz") -> WelcomeQuickOpenItem {
-        WelcomeQuickOpenItem(id: title, title: title, bookID: bookID, action: {})
+        WelcomeQuickOpenItem(id: title, title: title, bookID: bookID, locationText: bookID, action: {})
     }
 
     private func column(_ title: String, _ titles: [String],

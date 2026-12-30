@@ -166,13 +166,10 @@ final class MetadataEditorModel {
     /// コレクションの表紙の指定(改善要望5 §5.4。一覧の「コレクションの表紙」の列)。
     let coverController: CoverOverrideController
     @ObservationIgnored private var observers: [AnyCancellable] = []
-    /// 走っている実在の確かめ(通し番号 → 仕事)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
+    /// 走っている実在の確かめ(一部の確かめは、前の確かめの後に並ぶ)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
     /// 以前は最後の 1 つだけを持ち、一部の確かめが全冊の確かめを待つ間にそれと入れ替わったので、後の全冊の確かめ・閉じたときの
     /// 取り消しが前の全冊の確かめに届かず、閉じた後も付け替えまで進み、新しい確かめより後に終わると古い灰色で上書きした)。
-    @ObservationIgnored private(set) var existenceTasks: [Int: Task<Void, Never>] = [:]
-    /// 最後に始めた確かめ(一部の確かめは、その後に並ぶ)。
-    @ObservationIgnored private var lastExistenceTask: Task<Void, Never>?
-    @ObservationIgnored private var existenceSerial = 0
+    @ObservationIgnored let existenceChecks = SerialWork()
     /// アプリの中の変更の知らせの出どころ(テストは自分の箱を渡す ―― FileSystemChangeCenter の型コメント)。
     @ObservationIgnored private let fileSystemChanges: FileSystemChangeCenter
     /// 規則の窓へ一覧の名前を渡す置き場(`publishNamesForRules`。既定はアプリで 1 つの `shared`。テストは自分のものを渡す ――
@@ -344,13 +341,9 @@ final class MetadataEditorModel {
         guard !bookIDs.isEmpty else { return }
         // 全冊の確かめは、走っている確かめを**すべて**取り消して始め直す(R4-4)。一部の確かめは、最後に始めた確かめの後に並べる
         // (取り消すと、全冊ぶんの答えが届かなくなる)。
-        if only == nil { cancelExistenceChecks() }
-        let previous = lastExistenceTask
-        existenceSerial &+= 1
-        let serial = existenceSerial
-        let task = Task { [weak self, weak workspace] in
-            defer { self?.existenceTasks[serial] = nil }
-            await previous?.value  // 応答しない場所があっても戻る(`FileSystem.each`)
+        if only == nil { existenceChecks.cancelAll() }
+        // 前の確かめは、応答しない場所があっても戻る(`FileSystem.each`)。
+        existenceChecks.add { [weak self, weak workspace] in
             // 確かめの材料(本ごとに 5 つのストアのブックマークとアクセス権の判定)は、この Task の中で作る(表示の切り替えの
             // 監査の 17、2026-09-27)。以前は open の中でメインのまま全冊ぶん作ってから返っていたので、組み上がった一覧を
             // 描くのがその分遅れた。確かめ自体はもともと画面の外で、結果が届くのは後なので、材料を作る時が少し後になるだけ。
@@ -405,19 +398,7 @@ final class MetadataEditorModel {
             let missing = Set(located.filter { $0.1.result == .missing && !relocated.contains($0.0) }.map(\.0))
             workspace?.setMissing(missing, among: Set(located.map(\.0)))
         }
-        existenceTasks[serial] = task
-        lastExistenceTask = task
     }
-
-    /// 走っている実在の確かめをすべて取り消す(全冊の確かめを始め直すとき・閉じるとき。R4-4)。
-    private func cancelExistenceChecks() {
-        for task in existenceTasks.values { task.cancel() }
-        existenceTasks = [:]
-        lastExistenceTask = nil
-    }
-
-    /// 走っている実在の確かめ(テスト用: 閉じた後も待てるように控える)。
-    var runningExistenceChecks: [Task<Void, Never>] { Array(existenceTasks.values) }
 
     @ObservationIgnored private var reopenTask: Task<Void, Never>?
     /// 行が消えたので作り直しを頼んだ本のうち、付け替えの知らせを待っているもの(付け替えなら作り直さない。MD-2)。
@@ -434,7 +415,7 @@ final class MetadataEditorModel {
         openGeneration += 1
         observers = []
         goneAwaitingRelocation = []
-        cancelExistenceChecks()
+        existenceChecks.cancelAll()
         if let workspace { UndoRouter.metadataEditor.release(workspace) }
         workspace = nil
     }

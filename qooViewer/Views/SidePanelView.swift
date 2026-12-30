@@ -1428,7 +1428,7 @@ private struct SidePanelHistorySectionView: View {
                             HistoryEntryLabel(entry: entry, isCurrent: isCurrent)
                             .panelOutlinedContent()
                             // パスまで見せることで、同名の本が複数ある場合に見分けられるようにする。
-                            .sidePanelRow(isCurrent: isCurrent, help: entry.path)
+                            .sidePanelRow(isCurrent: isCurrent, help: entry.locationText)
                             // 開く直前に初めてブックマークを解決する(消えた本は履歴から取り除かれ、開けない理由は知らせる ―― open(_:))。
                             .onTapGesture(count: preferences.sidePanelUsesDoubleClick ? 2 : 1) {
                                 open(entry)
@@ -1440,7 +1440,9 @@ private struct SidePanelHistorySectionView: View {
                                     onOpen: { open(entry) },
                                     onOpenIn: { destination in
                                         // 新しいタブ・ウインドウへ開くので、この窓の本とは競わない。
-                                        recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false) { url, _ in
+                                        recentFiles.resolveForOpening(
+                                            entry, reportingTo: appState, replacesBook: false, opensPrivately: destination == .newPrivateWindow
+                                        ) { url, _ in
                                             onOpenInNewWindow(url, destination)
                                         }
                                     }

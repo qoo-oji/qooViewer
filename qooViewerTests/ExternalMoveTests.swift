@@ -293,7 +293,7 @@ struct ExternalMoveTests {
         #expect(BookFileName.bookExtension(forBookID: "/x/Title vol.3.CBZ") == "cbz")
         #expect(BookExportSourceFormat.folder.matches(bookID: "/x/Title vol.3"))
         // 画像 1 枚の本はフォルダではない(ウインドウの題に拡張子が付く)。
-        #expect(FormatBadgeView.plainTextTitle(baseName: "a", bookID: "/x/a.JPG") == "a.jpg")
+        #expect(FormatBadgeView.plainTextTitle(baseName: "a", bookID: "/x/a.JPG", locale: Locale(identifier: "ja")) == "a.jpg")
     }
 
     @Test("一時フォルダへ書き出した入れ子の書庫の本は、保存データに何も残さない本として扱う(2026-09-22 の監査)")

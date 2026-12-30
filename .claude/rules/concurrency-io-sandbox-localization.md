@@ -29,6 +29,9 @@ many items → `FileSystem.each(_:at:urgency:_:)`, one → `FileSystem.read(at:)
 time limits, "busy / once more" flags or generation counters. A `nil` answer means "did not respond", never "missing": keep the last known state
 and erase nothing. Background work passes `urgency: .soon` (skips places with a stuck read); user actions read anyway.
 
+**Work that must run one at a time, in the order asked, goes through `SerialWork`** (`Models/DelayedTask.swift`, 2026-12-30: `add` / `settle` / `isEmpty` /
+`tasks` / `cancelAll`) — never a hand-kept "previous task" that the next one awaits (eleven places had their own).
+
 **Sandboxing**: the app is (or is meant to be) sandboxed with user-selected read/write file access.
 Directly opening a single archive/PDF file only grants access to that file, not sibling files in the same
 folder — features like "open file in same folder" / "previous/next book" need the user to separately grant

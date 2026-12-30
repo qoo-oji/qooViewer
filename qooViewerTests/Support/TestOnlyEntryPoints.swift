@@ -259,6 +259,12 @@ nonisolated extension StackNestSessions {
     func endUsingConfigurationForTesting(under folder: URL) {
         lock.withLock { testConfigurations[PlaceKey.trimmingTrailingSlashes(folder.path)] = nil }
     }
+
+    /// `ticket` の本の渡し直しを、`configuration`(部品の `StackNestStubServer.reopenConfiguration()`)で頼む。nil で外す。
+    /// 券は見立てごとに違うので、並行して走るほかの試験には効かない。
+    func useReopenConfigurationForTesting(_ configuration: StackNestReopener.Configuration?, for ticket: StackNestReopenTicket) {
+        lock.withLock { testReopenConfigurations[ticket] = configuration }
+    }
 }
 
 extension TemporaryCopyRegistry {
@@ -352,10 +358,7 @@ extension BookMetadataStore {
 extension FileBrowserOperations {
     /// 走っている(または待っている)操作が全部終わるまで待つ。**テストのための口。**
     func settle() async {
-        while let task = queueTail {
-            await task.value
-            if queueTail == task { return }
-        }
+        await queue.settle()
     }
 }
 
@@ -376,10 +379,7 @@ extension RecentFilesStore {
     /// 頼まれた記録がすべて書き終わるまで待つ。**テストのための口**(本を開き終えた直後に履歴を確かめるテストが、裏で書いている
     /// 記録を待つ)。通常の経路からは呼ばない。
     func waitForPendingRecords() async {
-        while let task = pendingRecord {
-            await task.value
-            if pendingRecord == task { return }
-        }
+        await pendingRecords.settle()
     }
 }
 
@@ -457,24 +457,16 @@ extension ViewerViewModel {
 extension MetadataEditorModel {
     /// 走っている実在の確かめがすべて終わるまで待つ(テスト用)。
     func waitForExistenceChecks() async {
-        while let task = existenceTasks.values.first {
-            await task.value
-        }
+        await existenceChecks.settle()
     }
 }
 
 extension MetadataWorkspace {
     /// 流している変更(DB への書き込みとメタデータ生成の読み直し)がすべて終わるまで待つ(テストと、書き出す前の確かめ用)。
     func settle() async {
-        while let current = tail {
-            await current.value
-            if tail == current { break }
-        }
+        await calculations.settle()
         // 手がかりの書き込みも済ませる(以前は 20 冊まではその場で書いていた ―― `commit`。テストと窓を閉じる前の待ち合わせのため)。
-        while let current = locatorWork {
-            await current.value
-            if locatorWork == current { break }
-        }
+        await locatorWork.settle()
         // 外の書き込みでメタデータ生成が待っている回(少し待ってから読む)も、ここで読ませる。
         await generator.update()
     }

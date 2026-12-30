@@ -268,8 +268,8 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard let url = status.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
-            handedOverMessage = BookOpenFailure(status) == .opensFromItsApp
-                ? BookOpenFailure.opensFromItsApp.message(
+            handedOverMessage = status == .opensFromItsApp(reason: nil)
+                ? BookOpenFailure.opensFromItsApp(reason: nil).message(
                     name: layoutStore.records.names(for: [bookID])[bookID] ?? bookID, locale: preferences.effectiveLocale)
                 : nil
             loadState = .failed

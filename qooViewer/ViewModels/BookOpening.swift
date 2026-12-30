@@ -29,16 +29,19 @@ final class BookOpening: ObservableObject {
     /// ページ番号ではなくページの鍵(`PageRef.sortKey`。フォルダの本ではファイルのパス)で指定する。
     /// フォルダを読み直すとページ数も並びも変わるため、番号では意味を持たないため。
     ///
-    /// **bookIDとの組にしてある。** pageKeyだけだと「どの本向けの指定なのか」が失われ、
+    /// **本の場所との組にしてある。** pageKeyだけだと「どの本向けの指定なのか」が失われ、
     /// 読み込みに失敗したときや、待っている間にユーザーが別の本を開いたときに、
-    /// 関係のない本へ誤爆する。フォルダの本のidはフォルダのパスなので、開く前に確定できる。
+    /// 関係のない本へ誤爆する。照らすのは本の id ではなく場所(`MangaBook.sourceURL`): 渡された本の id は記録の鍵
+    /// (`stacknest:<同一性>`)で、読み込むまで分からない(2026-12-30。以前は開いたファイルのパスを id と比べ、渡された本では必ず捨てた)。
     ///
     /// 消費するのはViewerView(生成時にViewerViewModelへ渡し、onAppearでclearする)。
     @Published private(set) var pendingInitialPage: PendingInitialPage?
 
     struct PendingInitialPage: Equatable {
-        let bookID: String
+        let place: PlaceKey
         let pageKey: String
+
+        func isMeant(for book: MangaBook) -> Bool { place == PlaceKey(book.sourceURL) }
     }
 
     /// 次に開く本で、保存された読書位置や環境設定「開始ページ」より優先して着地させたい端。
@@ -372,7 +375,7 @@ final class BookOpening: ObservableObject {
         // 着地の付いた読み込みを中止すると(cancelOpen は消さない)残り、後で同じフォルダを履歴などから開いたときに読書位置ではなく
         // そのページへ着地した(2026-10-24 のコードレビュー)。別のウインドウを前面に出して終えたときは触れない(上の早期 return)。
         pendingInitialPage = request.initialPagePath.flatMap { pagePath in
-            request.primaryURL.map { PendingInitialPage(bookID: $0.path, pageKey: pagePath) }
+            request.primaryURL.map { PendingInitialPage(place: PlaceKey($0), pageKey: pagePath) }
         }
         // 一覧の並びも、実際に読み込みを始めるここで置き換える(別のウインドウを前面に出して終えた場合は触れない)。
         bookSequence = request.sequence
@@ -730,7 +733,7 @@ final class BookOpening: ObservableObject {
                     self.openingTemporaryCopies = []
                     self.releaseUnusedTemporaryCopies()
                     // 別の本向けだった指定(読み込み中にユーザーが他の本を開いた等)は捨てる。
-                    if self.pendingInitialPage?.bookID != book.id {
+                    if self.pendingInitialPage?.isMeant(for: book) != true {
                         self.pendingInitialPage = nil
                     }
                     // シークレットウインドウで開いた本は「最近開いたファイル」に残さない(ユーザー要望)。
@@ -742,10 +745,10 @@ final class BookOpening: ObservableObject {
                     //
                     // ブックマークの作成(ボリュームへの問い合わせ)はメインの外で行い、書き込みは頼んだ順に行う
                     // (RecentFilesStore.recordInBackground。2026-09-27、表示の切り替えの監査の 11)。
-                    // 開き直せない本(渡された本。MangaBook.canBeReopened)も積まない。
-                    if request.recordsInHistory, request.primaryURL != nil, book.canBeReopened {
+                    // 履歴から開けない本(渡し直しを頼めない渡された本。MangaBook.entersHistory)も積まない。
+                    if request.recordsInHistory, request.primaryURL != nil, book.entersHistory {
                         self.appState?.recentFiles?.recordInBackground(
-                            url: book.sourceURL, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
+                            book: book, recording: Recording.of(bookID: book.id, leavesNoRecord: skipsPersistence)
                         )
                     }
                     self.appState?.reloadSiblingBooks()
@@ -816,9 +819,8 @@ final class BookOpening: ObservableObject {
         noteOpenRequest(fulfilling: nil)
         // 開く前の確かめの札も下ろし、新しいタブ・ウインドウへ開く確かめの結果も捨てさせる(2026-10-06 の応答性の点検 R2)。
         openWaitsCancelledThrough = openWaitCounter
+        openWaitChecks.values.forEach { $0() }
         activeOpenWaits = []
-        // 中止した探索が期限まで残っていても、次の「次の本へ」を受け付ける(`openSibling` の重ね防止。コードレビュー)。
-        siblingProbeKey = nil
         // 本を表示している窓なら、スコープ・並び・着地の指定も表示中の本のぶんへ戻す(2026-10-05 の監査 A2-1。以前は読み込みをやめる
         // だけで、表示中の本のスコープは新しい本を読み始めたときに閉じたままになった)。
         if appState?.currentBook != nil, let loadRestorePoint {
@@ -1183,6 +1185,8 @@ final class BookOpening: ObservableObject {
     /// 札の「中止」で打ち切った印の番号(これ以下の印の結果は捨てる)。置き換える入口は開く意図(`isStillWanted`)で照合するので、
     /// これを見るのは新しいタブ・ウインドウへ開く入口(この窓の本と競わない)だけ。
     private var openWaitsCancelledThrough: UInt64 = 0
+    /// 走っている確かめを取り消す口(`waitToOpen`)。札の「中止」が、結果を捨てるだけでなく確かめも止める。
+    private var openWaitChecks: [Wait: () -> Void] = [:]
 
     var isWaitingToOpen: Bool { !activeOpenWaits.isEmpty }
     /// 札に出す待ちの種類(開く入口が 1 つでもあれば「開いています」)。待っていなければ nil。
@@ -1222,9 +1226,10 @@ final class BookOpening: ObservableObject {
     /// - Parameter intent: この窓の本を置き換える入口なら、**待ち始めるとき**(Task を作る前)に取った開く意図。nil は新しいタブ・ウインドウへ
     ///   開く・Finder に表示するなど、この窓の本と競わない頼み ―― 続けて頼まれても互いに捨てず、頼んだ窓を閉じても捨てない
     ///   (以前は入口ごとに照合が違い、待つ間にこの窓で本を開くと新しいタブの頼みまで消えるものがあった)。
-    static func waitToOpen<T>(
+    /// - Parameter check: 開く前の確かめ。札の「中止」と、呼び出し側の Task の取り消しで取り消される(どちらも答えは捨てる)。
+    static func waitToOpen<T: Sendable>(
         in opening: @autoclosure () -> BookOpening?, _ purpose: Wait.Purpose = .opening, intent: Intent? = nil,
-        isEnabled: () -> Bool = { true }, _ check: () async -> T
+        isEnabled: () -> Bool = { true }, _ check: @escaping @MainActor () async -> T
     ) async -> T? {
         /// 置き換える入口が、まだこの窓で開いてよいか(窓が閉じていたら開く先が無い)。
         func isWanted() -> Bool {
@@ -1235,7 +1240,10 @@ final class BookOpening: ObservableObject {
         guard isWanted() else { return nil }
         let wait = opening()?.beginOpenWait(purpose, intent: intent)
         defer { if let wait { opening()?.endOpenWait(wait) } }
-        let result = await check()
+        let checking = Task { await check() }
+        if let wait { opening()?.openWaitChecks[wait] = { checking.cancel() } }
+        let result = await withTaskCancellationHandler { await checking.value } onCancel: { checking.cancel() }
+        if let wait { opening()?.openWaitChecks[wait] = nil }
         if let wait, opening()?.isOpenWaitCancelled(wait) == true { return nil }
         return isEnabled() && isWanted() ? result : nil
     }
@@ -1287,6 +1295,9 @@ final class BookOpening: ObservableObject {
     /// 開く意図が先へ進んだ(この窓で別の本が頼まれた・中止した)ので、それより前の意図の札を下ろす。今の意図の札(読み込みへ移る
     /// 入口のもの)は残す ―― 読み込みの札へ途切れずに移るため(`endOpenWait` のコメント)。
     private func dropSupersededOpenWaits() {
+        // 結果を捨てる探索が期限まで残っていても、次の「次の本へ」を受け付ける(`openSibling` の重ね防止。以前は「中止」のときだけで、
+        // 待つ間に頼んだ別の本が開けなかった後は、押しても黙って何も起きなかった)。
+        siblingProbeKey = nil
         let superseded = activeOpenWaits.filter { ($0.intentSerial ?? .max) < latestOpenIntentSerial }
         guard !superseded.isEmpty else { return }
         activeOpenWaits.subtract(superseded)

@@ -106,7 +106,7 @@
   測り直さない(以前は確かめの後にさらに 400ms 待ってから出た)。
 - この窓の本を置き換える入口は `Intent` を渡す。**後から別の本が頼まれた(意図が進んだ)ら、待ちの途中でも印を下ろす**
   (`dropSupersededOpenWaits`)―― 古い確かめの札が後から開いた本の上に残らない。
-- 札の「中止」(`cancelOpen`)は印をすべて下ろし、`openWaitsCancelledThrough` で新しいタブ・ウインドウへ開く確かめの結果も捨てさせる
+- 札の「中止」(`cancelOpen`)は、走っている確かめを取り消し(2026-12-30。確かめは `waitToOpen` が持つ)、印をすべて下ろし、`openWaitsCancelledThrough` で新しいタブ・ウインドウへ開く確かめの結果も捨てさせる
   (置き換える入口は開く意図で捨てる)。窓が閉じた(`appState` が無い)ときは打ち切らない ―― 新しいタブで開く頼みは以前どおり開く。
 - 札の文言は `BookOpening.Wait.Purpose`: 開く(既定)/場所を確かめるだけ(スマートライブラリ・コレクション・履歴・開いている本の「Finder に表示」など。「本を探して
   います…」)/コレクションへ足す(ホームへのドロップ。「本を追加しています…」)。
@@ -213,6 +213,7 @@
 | `isTransient` | 画像群の本。DB へ書かない |
 | `leavesNoRecord` | 記録を残さない本か(画像群の本・一時コピー・シークレットフォルダの本・同一性の鍵の無い StackNest の本) |
 | `stackNestReference` | StackNest から渡された本の参照(ふつうの本は nil) |
+| `entersHistory` | 履歴に載せる本か(ファイルの本と、開き直しの券が付いた StackNest の本。2026-12-30。[10](10-sandbox-and-security.md#stacknest-の本と通信)) |
 | `isIdentifiedBySourceURL` | 「同じ本を開いているウインドウ」の判定に使えるか(画像群の本は不可) |
 
 ## 書庫の読み取り(ArchiveReading)

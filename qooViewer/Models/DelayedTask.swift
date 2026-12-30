@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Synchronization
 
 extension Task where Success == Void, Failure == Never {
@@ -80,5 +81,44 @@ nonisolated final class CoalescedWork: Sendable {
             self.isScheduled.withLock { $0 = false }
             await work()
         }
+    }
+}
+
+/// 頼まれた順に 1 つずつ、前の仕事が済んでから次をする列(2026-12-30。以前は 11 か所が、前の仕事の `Task` を控えて待つ書き方をそれぞれ
+/// 持っていた)。済んでいない仕事があるかは画面から見張れる。
+@MainActor
+@Observable
+final class SerialWork {
+    /// 済んでいない仕事(頼まれた順。先頭が走っているもの)。
+    var tasks: [Task<Void, Never>] { entries.map(\.task) }
+    private var entries: [(serial: Int, task: Task<Void, Never>)] = []
+    @ObservationIgnored private var serial = 0
+
+    var isEmpty: Bool { entries.isEmpty }
+
+    /// 列の後ろに並べる。返す Task はその仕事が済むまで。取り消しても順は守り、`work` は呼ぶ(中で `Task.isCancelled` を見る)。
+    @discardableResult
+    func add(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = entries.last?.task
+        serial += 1
+        let mine = serial
+        let task = Task {
+            await previous?.value
+            await work()
+            entries.removeAll { $0.serial == mine }
+        }
+        entries.append((mine, task))
+        return task
+    }
+
+    /// 並んでいる仕事が(待つ間に足されたものも)すべて済むまで待つ。
+    func settle() async {
+        while let last = entries.last { await last.task.value }
+    }
+
+    /// すべて取り消して忘れる(次の仕事は、取り消したものの終わりを待たない)。
+    func cancelAll() {
+        entries.forEach { $0.task.cancel() }
+        entries = []
     }
 }

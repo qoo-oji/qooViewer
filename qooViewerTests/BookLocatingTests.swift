@@ -82,7 +82,7 @@ struct BookLocatingTests {
         let url = URL(filePath: "/books/a.cbz")
         let all: [ItemStatus] = [
             .present(url), .inTrash(url), .absent, .volumeNotConnected, .notResponding, .noPermission,
-            .undetermined(somethingAtRecordedPath: url), .undetermined(somethingAtRecordedPath: nil), .opensFromItsApp,
+            .undetermined(somethingAtRecordedPath: url), .undetermined(somethingAtRecordedPath: nil), .opensFromItsApp(reason: nil),
         ]
         #expect(all.filter(\.isGone) == [.inTrash(url), .absent, .volumeNotConnected])
     }

@@ -201,7 +201,7 @@ nonisolated final class StackNestConnectorService: NSObject, StackNestConnecting
             let meta = StackNestConnectorResponse(
                 statusCode: response.statusCode, headers: headers, exceededLimit: pending.exceededLimit)
             guard let encoded = try? JSONEncoder().encode(meta) else {
-                return pending.reply(nil, nil, StackNestConnectorFailure.cannotConnect.rawValue)
+                return pending.reply(nil, nil, StackNestConnectorFailure.unavailable.rawValue)
             }
             return pending.reply(encoded, pending.exceededLimit ? Data() : pending.body, nil)
         }
@@ -209,7 +209,27 @@ nonisolated final class StackNestConnectorService: NSObject, StackNestConnecting
         switch (error as? URLError)?.code {
         case .timedOut?: failure = .timedOut
         case .cancelled?: failure = .cancelled
-        default: failure = .cannotConnect
+        case .cannotConnectToHost?: failure = .cannotConnect
+        case .networkConnectionLost?:
+            // macOS 27.3 は、接続を拒まれてもこのエラーにすることがある(部品の文書「通信を XPC に出す」)。券・鍵を付けずにポートへ
+            // つないでみて、拒まれたら `cannotConnect`。アプリには通信の権限が無く、部品は自分では確かめられない。
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = UInt16(clamping: task.originalRequest?.url?.port ?? 0).bigEndian
+            address.sin_addr.s_addr = UInt32(INADDR_LOOPBACK).bigEndian
+            let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+            defer { close(descriptor) }
+            // 待ち行列のあふれた口では決まらないので、1 秒で切る。
+            var limit: Int32 = 1
+            setsockopt(descriptor, IPPROTO_TCP, TCP_CONNECTIONTIMEOUT, &limit, socklen_t(MemoryLayout<Int32>.size))
+            let isRefused = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) != 0 && (errno == ECONNREFUSED || errno == ECONNRESET)
+                }
+            }
+            failure = isRefused ? .cannotConnect : .unavailable
+        default: failure = .unavailable
         }
         pending.reply(nil, nil, failure.rawValue)
     }

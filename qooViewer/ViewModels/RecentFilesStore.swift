@@ -43,11 +43,16 @@ final class RecentFilesStore: ObservableObject {
         let path: String
         /// フォルダかどうか。アイコンの出し分けに使う(記録時・再検証時にキャッシュ済み)。
         let isDirectory: Bool
+        /// ファイルでない本(渡された本。`path` は記録の鍵)の題名。ファイルの本は nil。
+        var title: String?
 
         var id: String { path }
+        /// 場所を見せる所(ツールチップ・パスの列・検索)の文。鍵は見せない。
+        var locationText: String { title ?? path }
         var displayName: String {
+            if let title { return title }
             // フォルダの本の名前の「.」を拡張子と取り違えない(BookFileName)。
-            isDirectory ? (path as NSString).lastPathComponent : BookFileName.displayName(forBookID: path)
+            return isDirectory ? (path as NSString).lastPathComponent : BookFileName.displayName(forBookID: path)
         }
         /// 表示専用のURL(ファイル名・拡張子の取り出し用)。セキュリティスコープが付いていない
         /// ため、これを使って本を開いてはいけない(開くときは必ずresolveForOpeningを通す)。
@@ -135,14 +140,16 @@ final class RecentFilesStore: ObservableObject {
     ///
     /// 履歴への書き込み(読み込み・保存・一覧の作り直し)はメインで行う(ほかの変更 ―― 削除・再検証の反映 ―― と同じ場所で
     /// 順に行うため。量は保持件数ぶんの小さな JSON)。**頼まれた順に書く**: 続けて 2 冊開いたとき、後の本が先頭に来るように、
-    /// 前の記録の終わりを待ってから書く(`pendingRecord`)。戻り値はテストが終わりを待つためのもの。
+    /// 前の記録の終わりを待ってから書く(`pendingRecords`)。戻り値はテストが終わりを待つためのもの。
     /// - Parameter recording: `.discarded`(シークレットウインドウ・記録を残さない本・シークレットフォルダの本)なら何もしない。
     @discardableResult
-    func recordInBackground(url: URL, recording: Recording) -> Task<Void, Never> {
+    func recordInBackground(book: MangaBook, recording: Recording) -> Task<Void, Never> {
         guard recording == .kept else { return Task {} }
-        let previous = pendingRecord
-        let task = Task { @MainActor [weak self] in
-            let prepared = await FileSystem.read(at: url, urgency: .soon) { access -> (anchors: BookRowAnchors, isDirectory: Bool)? in
+        let url = book.sourceURL
+        // 問い合わせは前の記録を待たずに始める。
+        let preparing = Task {
+            // ファイルでない本は、ファイルへ問い合わせることが無い(手がかりは題名と券)。
+            !PlaceKey.pointsToFile(book.id) ? (anchors: book.recordAnchors, isDirectory: false) : await FileSystem.read(at: url, urgency: .soon) { access -> (anchors: BookRowAnchors, isDirectory: Bool)? in
                 // 記録 1 件ぶんのファイルへの問い合わせ(手がかりの作成 ―― 記録の共通の手順 `BookRowAnchors.probeRequiringBookmark` ―― と種別)。
                 // **ブロッキングする**。ブックマークを作れなければ記録しない(以前どおり)。応答しないときも同じ。
                 let prepareRecord: (anchors: BookRowAnchors, isDirectory: Bool)?
@@ -157,25 +164,25 @@ final class RecentFilesStore: ObservableObject {
                 }
                 return prepareRecord
             } ?? nil
-            await previous?.value
+        }
+        return pendingRecords.add { [weak self] in
+            let prepared = await preparing.value
             // 作れなかった本の、前からの行は残す(一時的に触れないだけのことがある。消えた本の行は一覧の確かめが消す ―― 2026-12-29)。
             if let self, let prepared {
                 // いま開いた本のブックマークがいちばん新しいので、記録のものを置き換える(窓口が札 `.history` で登録する)。同じ本の行は
                 // 窓口が書き換えて 1 行に保つ(開いた時刻が新しくなるので先頭へ上がる)。
                 rows.insert(
-                    RecentBookRow(bookID: url.path, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors,
+                    RecentBookRow(bookID: book.id, openedAt: Date(), isDirectory: prepared.isDirectory), anchors: prepared.anchors,
                     recording: recording
                 )
                 trimToLimit()
                 publish(stored())
             }
         }
-        pendingRecord = task
-        return task
     }
 
-    /// 最後に頼まれた `recordInBackground` の仕事(次の記録はこれの後に書く)。
-    private(set) var pendingRecord: Task<Void, Never>?
+    /// 頼まれた `recordInBackground` の列。
+    let pendingRecords = SerialWork()
 
     /// 履歴の項目を実際に開くためのURLを解決する。**ここでだけ**セキュリティスコープ付き
     /// ブックマークの解決(重いディスクI/O)を行う。一覧の表示からは絶対に呼ばないこと。
@@ -216,10 +223,12 @@ final class RecentFilesStore: ObservableObject {
     ///   ウインドウへ開くなら(false)その窓の本と競わない。
     /// - Parameter purpose: 待つ間の札の文。場所を示すだけ(`.locating`。Finder・ファイルブラウザで表示)なら、場所を読めない本は記録した
     ///   パスを渡す(Finder へ頼むのに読む許可は要らない)。
+    /// - Parameter opensPrivately: シークレットウインドウで開く頼みか(待つのをやめた後に渡し直された本でも守る)。
     /// - Returns: 解決の Task(テストのための口)。
     @discardableResult
     func resolveForOpening(
         _ entry: Entry, reportingTo appState: AppState?, replacesBook: Bool, purpose: BookOpening.Wait.Purpose = .opening,
+        opensPrivately: Bool = false,
         then body: @escaping @MainActor (URL, BookOpening.Intent?) -> Void
     ) -> Task<Void, Never> {
         let intent = replacesBook ? appState?.opening.beginOpenIntent() : nil
@@ -231,7 +240,11 @@ final class RecentFilesStore: ObservableObject {
                 // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
                 guard !entry.path.isEmpty else { return .failure(.missing) }
                 // 利用者が頼んだ操作なので、繋がっていない共有へも繋ぎに行く(コレクションの本と同じ。2026-12-27)。
-                let status = await StoredBookLocator.status(forBookID: entry.path, records: records, purpose: .userOpen)
+                // 札の「中止」では確かめも止まる(StackNest への渡し直しの頼みも。`waitToOpen`)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
+                // その間に StackNest から同じ本を開くと 1 回目は開かない。遅れて届いたものと見分けられず、開くと後から頼んだ本を置き換える
+                // (2026-12-30 の 2 回目のレビューの 3)。
+                let status = await StoredBookLocator.status(
+                    forBookID: entry.path, records: self.records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)
                 if let url = status.usableURL { return .success(url) }
                 // 使えないブックマークの本も、ボリュームが繋がっていなければそう言う。
                 if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
@@ -337,7 +350,7 @@ final class RecentFilesStore: ObservableObject {
     }
 
     /// 控えた行を戻す。**消した後に同じ本を開き直していれば(同じパスの行が今ある)、その行は戻さない** ―― 新しいほうが正しい位置
-    /// (先頭)にある。戻した結果が保持件数を超えたら、`recordInBackground(url:)` と同じく古いほうを落とす。記録のブックマークは起動の
+    /// (先頭)にある。戻した結果が保持件数を超えたら、`recordInBackground(book:)` と同じく古いほうを落とす。記録のブックマークは起動の
     /// `keep` まで残っている(札だけ付け直す)。
     /// 戻す位置は消す前の一覧の位置(並びは開いた時刻なので、その位置の前後の行の間の時刻にする)。
     func restore(_ record: RemovalRecord) {
@@ -395,14 +408,15 @@ final class RecentFilesStore: ObservableObject {
 
     /// 行から@Publishedの一覧を作る。ファイルアクセスは行わない(行は本ごとに 1 行なので、パスは重ならない)。
     private func publish(_ stored: [RecentBookRow]) {
-        let newEntries = stored.map { Entry(path: $0.bookID, isDirectory: $0.isDirectory) }
+        let titles = records.names(for: stored.map(\.bookID).filter { !PlaceKey.pointsToFile($0) })
+        let newEntries = stored.map { Entry(path: $0.bookID, isDirectory: $0.isDirectory, title: titles[$0.bookID]) }
         // バグ修正(ユーザー報告): @Publishedは値が同じでも代入のたびにobjectWillChangeを
         // 発火する。メニューバーが開かれている最中に発火すると、SwiftUIがメニューバーを
         // 組み立て直してAppKitのメニュー更新と競合するため、中身が変わったときだけ代入する。
         //
         // さらに、中身が実際に変わる場合は**メニューバーのメニューが開いている間は保留する**。
         // この一覧は「最近開いたファイル」メニューの項目数そのもの(「(なし)」1項目 ↔ N項目)に
-        // なるうえ、本を開き終えた瞬間(recordInBackground(url:))やボリュームのマウント(scheduleRefresh())と
+        // なるうえ、本を開き終えた瞬間(recordInBackground(book:))やボリュームのマウント(scheduleRefresh())と
         // いった、ユーザーのメニュー操作とは無関係なタイミングで変わる。開いている最中に
         // 項目数が変わるとmacOS 26ではメニューの再構築でアプリが落ちる
         // (詳細はMenuBarMenuGateの型コメント参照)。
@@ -464,7 +478,7 @@ final class RecentFilesStore: ObservableObject {
                     oldPath: item.path, path: url.path, isDirectory: found.kind == .folder,
                     bookmark: url.path != item.path ? item.bookmark : nil)
             }.compactMap { $0 ?? nil }
-            // 再検証はメインアクターの外で走るため、その最中にrecordInBackground(url:)が新しい履歴を保存して
+            // 再検証はメインアクターの外で走るため、その最中にrecordInBackground(book:)が新しい履歴を保存して
             // いることがありうる。その場合に古い結果を書き戻すと、いま追加したばかりの履歴を
             // 消してしまうため、開始時点と行が変わっていないときだけ反映する。
             //
