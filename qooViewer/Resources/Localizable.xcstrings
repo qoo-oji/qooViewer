@@ -24088,6 +24088,22 @@
         }
       }
     },
+    "qooViewer can’t read this folder now. Open “Collection Settings…” to check it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "qooViewer can’t read this folder now. Open “Collection Settings…” to check it."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "今はこのフォルダを読めません。「コレクションの設定…」で確かめてください。"
+          }
+        }
+      }
+    },
     "qooViewer needs permission to read this folder." : {
       "localizations" : {
         "en" : {

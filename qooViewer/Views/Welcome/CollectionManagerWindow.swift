@@ -171,8 +171,15 @@ struct CollectionManagerWindow: View {
                 .listColumn("name", min: 120, ideal: nameColumnWidth)
             TableColumn("Auto-Add Folder") { collection in
                 HStack(spacing: 8) {
-                    if let path = collection.autoFolderPath {
-                        TruncatedText(path)
+                    if let folder = collection.autoFolderURL {
+                        if !folderAccess.isPathCovered(folder) {
+                            // 許可が無い・繋がっていないなど。理由は設定の面が言う。
+                            Image(systemName: "folder.badge.questionmark")
+                                .foregroundStyle(.secondary)
+                                .toolTip("qooViewer can’t read this folder now. Open “Collection Settings…” to check it.")
+                                .accessibilityLabel(Text("qooViewer can’t read this folder now. Open “Collection Settings…” to check it."))
+                        }
+                        TruncatedText(folder.path)
                     } else {
                         Text("None (no auto-add)").foregroundStyle(.secondary)
                     }

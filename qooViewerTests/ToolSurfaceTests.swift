@@ -447,6 +447,22 @@ struct ToolSurfaceTests {
         try await window.waitForScreen("フォルダが見つからない扱い") { $0.button("Grant Access")?.isEnabled == true }
     }
 
+    @Test("コレクションの管理: 読めない自動登録フォルダには印が出て、許可すると消える")
+    func unreadableFolderIsMarkedInTheCollectionManager() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let folder = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(folder, for: collection)
+        window.show(CollectionManagerWindow())
+        let mark = "qooViewer can’t read this folder now. Open “Collection Settings…” to check it."
+        try await window.waitForTexts(folder.url.path, mark)
+        #expect(await window.stores.folderAccess.add(url: folder.url))
+        try await window.waitForScreen("許可しても印が消えない") { $0.texts.contains(folder.url.path) && !$0.texts.contains(mark) }
+    }
+
     @Test("コレクションの管理: 一覧のチェックボックスで、同期が入る")
     func syncFromTheCollectionManager() async throws {
         let (window, book) = try makeWindow()
