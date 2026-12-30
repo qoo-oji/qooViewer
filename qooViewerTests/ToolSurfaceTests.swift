@@ -432,12 +432,12 @@ struct ToolSurfaceTests {
         }
     }
 
-    @Test("左の一覧は、開いたときの名前の長さに合わせた幅になる(下限より狭くならない)", arguments: [Tool.bookmarkEditor, .collections], [false, true])
+    @Test("左の一覧は、開いたときの名前の長さに合わせた幅になり、名前が省略されない(下限より狭くならない)", arguments: [Tool.bookmarkEditor, .collections], [false, true])
     func sidebarWidth(tool: Tool, hasLongName: Bool) async throws {
         let (window, _) = try makeWindow()
         defer { window.close() }
         if hasLongName {
-            let name = "A Fairly Long Sample Name That Needs More Room"
+            let name = Self.longName
             let book = try FixtureFolder.make(at: window.app.temporary.file("books/\(name)"), pages: [.init("1.png", number: 1)])
             window.stores.bookmarkStore.addBookmark(bookID: book.path, pageIndex: 0, name: "Mark B")
             _ = window.stores.collectionStore.createLibrary(name: name)
@@ -445,8 +445,14 @@ struct ToolSurfaceTests {
         window.show(tool.content(window.stores))
         try await window.waitForScreen("一覧が出ない") { !$0.isEmpty && !window.views(NSSplitView.self).isEmpty }
         let width = try #require(window.views(NSSplitView.self).first?.arrangedSubviews.first).frame.width
-        #expect(hasLongName ? width > 300 : width == 220, "\(width)")
+        #expect(hasLongName ? width > 300 : width >= 220, "\(width)")
+        let name = hasLongName ? Self.longName : tool == .collections ? "Collection Group" : "Sample Book"
+        let shown = try #require(window.screen().first { $0.text == name && $0.role == NSAccessibility.Role.staticText.rawValue })
+        // 省略された名前も、読み上げの文字は全部ある。出ている幅で確かめる(1 は端数)。
+        #expect(shown.frame.width >= name.width(in: .systemFont(ofSize: NSFont.systemFontSize)) - 1, "\(shown.frame.width)")
     }
+
+    private static let longName = "A Fairly Long Sample Name That Needs More Room"
 
     @Test("シートと吹き出しの大きさ: 長いパスで広がらず、出ていない警告の場所を空けない")
     func sheetsTakeNoMoreRoomThanTheirContents() async throws {

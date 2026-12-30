@@ -372,6 +372,18 @@ struct BookmarkEditorView: View {
 
     @Environment(\.openWindow) private var openWindow
 
+    /// 左ペインの幅を決める、行の名前と、名前のほかに行が使う幅。形式のバッジは行ごとに違う。「読書中」のバッジは後から本を開いても
+    /// 名前が縮まないよう、どの行にも見込む。108 は、アイコン・件数・レイアウトの印・行の左右(実測 96)と、開いている本の太字のぶん。
+    /// 以前は合わせて 90 しか見込まず、短い名前まで省略された(2026-12-30 の実機)。
+    private var sidebarItems: [(text: String, extraChrome: CGFloat)] {
+        let locale = preferences.effectiveLocale
+        let badgeFont = NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
+        let nowReading = locale.text("Now Reading").width(in: badgeFont) + 18
+        return mergedRows.map {
+            ($0.displayName, 108 + nowReading + FormatBadgeView.estimatedWidth(bookID: $0.bookID, locale: locale))
+        }
+    }
+
     /// applyInitialFocusが実際に呼ばれた回数(呼ばれるたびに1増える)。
     ///
     /// ユーザー報告: お気に入りメニューから「ブックマークの編集」を呼び出すと、左ペインは
@@ -831,7 +843,7 @@ struct BookmarkEditorView: View {
                 }
                 }
                 // ScrollViewReader の外に付ける。中に付けると効かず、144pt まで縮んで本の名前が消えていた(2026-12-30)。
-                .sidebarWidth(fitting: mergedRows.map(\.displayName))
+                .sidebarWidth(fitting: sidebarItems)
             } detail: {
                 if isEditorWindowPresented, let bookID = selectedID {
                     BookmarkDetailPane(

@@ -60,7 +60,7 @@ struct CollectionManagerWindow: View {
             }
             .listStyle(.sidebar)
             .hardTopScrollEdgeEffect()
-            .sidebarWidth(fitting: collectionStore.libraries.map { $0.displayName(language: locale) })
+            .sidebarWidth(fitting: collectionStore.libraries.map { ($0.displayName(language: locale), 90) })
         } detail: {
             ListWindow(minWidth: 680, searchText: $searchText) {
                 if collections.isEmpty {
