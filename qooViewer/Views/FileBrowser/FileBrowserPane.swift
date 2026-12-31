@@ -41,7 +41,7 @@ struct FileBrowserPane: View {
     private var smartLibraryStore: SmartLibraryStore { UnobservedStores.required(unobservedStores.smartLibraryStore) }
     private var secretFolderStore: SecretFolderStore { UnobservedStores.required(unobservedStores.secretFolderStore) }
     /// ホイール1ノッチのスクロール量(環境設定「外観」→「ホーム」→「スクロール」。HomeWheelScroll参照)。
-    /// ウインドウごとの揃い(ノーマル/シークレット)を ContentView が入れ替えている(CLAUDE.md)。
+    /// ウインドウごとの揃い(ノーマル/シークレット)を ContentView が入れ替えている(.claude/rules/appearance-settings.md)。
     @EnvironmentObject private var appearance: AppearanceSettings
     @Environment(\.openWindow) private var openWindow
     @Environment(\.locale) private var locale

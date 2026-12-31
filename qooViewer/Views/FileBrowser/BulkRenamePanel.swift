@@ -18,7 +18,7 @@ import AppKit
 ///
 /// ■ 寿命
 /// シートが閉じるまでは`run`の待ち(`WindowSheet.run(sheetWindow:for:)`)がこれを掴み、閉じたら手放す。ホストのウインドウは
-/// 引数で受け取るだけで持たない(CLAUDE.md のリークの件)。
+/// 引数で受け取るだけで持たない(.claude/rules/windows-and-leaks.md のリークの件)。
 @MainActor
 final class BulkRenamePanel: NSObject, NSTextFieldDelegate {
     /// 例の行だけでなく全件を毎回決め直す上限(超えたら例の行だけ。使えない名前は押した後に FileBrowserOperations が見る)。

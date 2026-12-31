@@ -9,7 +9,7 @@ import SwiftUI
 /// 組み立て、名前はパスの成分(ローカルのボリュームだけ表示名)、アイコンは種類のアイコンにする。
 ///
 /// ■ 輪郭
-/// パスバーは不透明な帯(`controlBackgroundColor`)の上に置くので、輪郭は要らない(CLAUDE.md の表)。
+/// パスバーは不透明な帯(`controlBackgroundColor`)の上に置くので、輪郭は要らない(.claude/rules/text-tooltips-surfaces.md の表)。
 ///
 /// ■ ドロップ(段階4b)
 /// 成分(フォルダ・ボリューム)の上へ落とすと、そのフォルダへ移動・コピーする(Finder のパスバーと同じ)。

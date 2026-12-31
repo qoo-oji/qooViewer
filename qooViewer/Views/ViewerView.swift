@@ -1760,7 +1760,7 @@ struct ViewerView: View {
                 }
             }
             // 中身がテキストだけのまとまりなので、すりガラスの面に対する縁取りは
-            // このHStackへまとめて掛ける(CLAUDE.mdのPanelSurfaceの約束)。
+            // このHStackへまとめて掛ける(.claude/rules/text-tooltips-surfaces.md のPanelSurfaceの約束)。
             .panelOutlinedContent()
 
             Spacer()

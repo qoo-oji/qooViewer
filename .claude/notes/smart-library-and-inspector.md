@@ -1,12 +1,8 @@
----
-paths:
-  - "qooViewer/Views/Welcome/**"
-  - "qooViewer/**/*SmartLibrary*.swift"
-  - "qooViewer/**/FinderTag*.swift"
----
+# smart-library-and-inspector
 
-<!-- CLAUDE.md の 579〜662 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
+`.claude/rules/smart-library-and-inspector.md` の理由・経緯・実測・実装の説明(2027-01-01 に分けた時点の全文)。守る決まりは rules が正。
 
+## Smart library (2026-09-21/22)
 **Smart library (2026-09-21/22)**: the Home's third mode (`WelcomeMode.smart`, `Views/Welcome/SmartLibrary/`). It shows **only
 books under its own target folders** (`SmartLibraryStore.folders`, path only; permission stays with `FolderAccessStore`) —
 never library or Favorite Locations books, since those features can be switched off independently. `SmartLibraryCatalog`
@@ -41,9 +37,11 @@ that sets it offers the same four choices, "No Setting" (nil — follow whicheve
 Bottom-Right, always enabled (`coverCropAnchorMenuItems` in BookCoverEditAreas.swift — the Home inspector's cover —, the Edit Metadata window's cover picker). The cover grid has Finder-style selection and keys
 (2026-09-22; click selects, double-click / Return opens, rules in `SmartGridSelection`, keys taken on the grid's outer frame
 outside the per-scene `.id` of the `ScrollView`); scrolling a selection into view computes the row from measured geometry (`PanelListScrollTracker`), so
+## every cell must keep the same height
 **every cell must keep the same height** — captions always reserve two lines (`SmartCaptionLines`). The list view
 (`SmartLibraryListView`) is an AppKit `NSOutlineView` built from the file browser's parts, with groups as folder-like
 expandable rows; it shares the grid's selection/sort state. Design in docs/14「スマートライブラリ」.
+## Home is torn down while a book is open
 **Home is torn down while a book is open** (`ContentView` swaps `WelcomeView` for `ViewerView`), so every Home list is rebuilt on
 return: state that must survive lives on the per-window states, including scroll positions (2026-09-27) — `HomeScrollMemory` keyed by
 scene (`WelcomeLibraryState` / `SmartLibraryViewState.scrollMemory`, `HomeShelfGrid` for the SwiftUI grids (one grid for collections, books in a collection and the smart library, 2026-12-28; a scene change rebuilds the `ScrollView` and passes the starting offset to its first `ScrollPosition` (`startingY`) — never scroll after the fact or hide the grid, both showed 1–4 wrong frames; the smart library therefore replaces `gridItems` in the same update as the scene (`recompute()` in the didSet); and `mayTakeFocus` ignores the empty search field macOS focuses when the window opens — both regressed once, found only on the real app), save on
@@ -65,20 +63,24 @@ exceptions: a click in the list itself (0.5 s, `PanelListScrollTracker.noteClick
 "center if hidden"; arrow keys in other lists keep the minimal scroll. New lists follow this; the Debug port's
 `scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must be given its starting offset when it is
 built (the first geometry report arrives before `onAppear` and is saved, so a list that starts at 0 and scrolls later loses the saved offset).
+## Finder tags in the Home inspector (2026-11-03; HomeInspectorTagsSection, Services/FileBrowser/FinderTagStore.swift, Models/FinderTag.swift; measurements in docs/14「インスペクタ」)
 **Finder tags in the Home inspector (2026-11-03; `HomeInspectorTagsSection`, `Services/FileBrowser/FinderTagStore.swift`, `Models/FinderTag.swift`; measurements in docs/14「インスペクタ」)**:
 read with `getxattr`, never by trusting `URL.tagNames` — outside the granted scope it returns one colour from `FinderInfo` or nil **without an error**, and Spotlight
-returns an empty success (only `getxattr`'s `EPERM` tells "denied" from "no tags"; Debug and the test host cannot measure this because Xcode adds a `/` read exception, docs/12
-「サンドボックスの許可を測る探査アプリ」). Writes re-read first, then `setxattr` the array and set `FinderInfo`'s colour to the last coloured tag's; clearing all tags goes through
+returns an empty success (only `getxattr`'s `EPERM` tells "denied" from "no tags"; Debug and the test host cannot measure this because Xcode adds a `/` read exception, `.claude/skills/investigate/references/measuring.md`
+「サンドボックスの許可」). Writes re-read first, then `setxattr` the array and set `FinderInfo`'s colour to the last coloured tag's; clearing all tags goes through
 `NSURL`'s `[]` (what Finder leaves: an empty array and colour 0) — **never `removexattr`** (a measured SMB NAS returns success and keeps it) and never an empty array alone (the colour stays and
 `tagNames` keeps answering) — and every write is read back. Network volumes are view-only (`FinderTagStore.apply` refuses too; user decision), judged **after following links step by step** (`~/nas → /Volumes/NAS` looks local as a string; the walk stops before touching the share), and read-only mode
 (`AppPreferences.refusesFileChanges`, shared with `FileBrowserOperations.isReadOnly`; the file browser being off gets its own message) and private windows dim editing — the × included, never removed. File-browser items (`HomeInspectorTagTarget.browsed`) in a TCC-protected location the user has not entered are not read at all (checked by path string before any `lstat`, `DirectoryProbe.isOffLimitsUnentered`); smart library and collection books are places the user chose. Remote reads run one at a time app-wide (`HomeInspectorReads`: a deadline only stops waiting, so each reselection on a hung NAS parked another `FileSystem` thread); only the latest request reads next, local items never wait. A queued edit is judged with the location of the item it was accepted for, and a half-typed name is committed to the item it was typed for when another is selected. Tag names are written in **Finder's** language (`FinderTagColor.names`), not the
 display language. A write from the sandbox makes macOS add `com.apple.quarantine`, which the app cannot remove (`EPERM`). No exFAT test: tags live in `._name`, and removing such a work folder
 risks the rmdir hang.
+## Smart library tags (2026-11-03, user decisions; docs/14「スマートライブラリ」)
 **Smart library tags (2026-11-03, user decisions; docs/14「スマートライブラリ」)**: the scan reads Finder tags with the same `FinderTagStore`, network target folders included (read-only there too), into
 `SmartBook.tags` (nil = could not read, which matches no condition and is never "no tags"). **Tags are never refreshed live**: the scan and the fixed "Update Tags" button (`SmartLibraryCatalog.refreshTags`, no rescan) are the only
 readers, so a tag changed in Finder or the inspector reaches the filter only then. The tag facet lives in its own "Tags" sidebar group and is not arrangeable (`SmartFacetField.arrangeable`); the button is a fixed teal because the accent colour reads as "selected" here.
+## A private window alone writes neither the corpus rows (CorpusBookRow; corpus.json before stage 11) nor catalog.json
 **A private window alone writes neither the corpus rows (`CorpusBookRow`; corpus.json before stage 11) nor `catalog.json`** (`SmartLibraryCatalog.persistingCount`; a normal window arriving later triggers the rebuild that records and saves). Home's mode is deliberately still saved from private windows
 (user decision), so the next normal window can open on the smart library and record — when verifying on the real app, set `qooViewer.welcome.mode` before each launch and read which window wrote.
+## Home inspector (2026-09-30; Views/Welcome/Inspector/, docs/14「インスペクタ」)
 **Home inspector (2026-09-30; `Views/Welcome/Inspector/`, docs/14「インスペクタ」)**: a Finder-preview-like right pane next to the
 file browser / smart library / library, one per-window flag shared by all three (`WelcomeLibraryState.isInspectorShown`, View ▸ Show/Hide
 Inspector ⇧⌘P, a button at the right end of each screen's control row), absent in `.classic`.

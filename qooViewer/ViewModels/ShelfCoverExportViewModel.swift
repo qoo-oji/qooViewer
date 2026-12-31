@@ -45,7 +45,7 @@ final class ShelfCoverExportViewModel: ObservableObject {
     ///
     /// 2026-10-04 の監査 TW-10 までは、このコメントに反して init でしか呼ばれていなかった。ViewModel は閉じても残る(`Window` シーン)
     /// ので、一覧は最初に開いたときのまま ―― 後から設定した表紙は一覧にも zip にも入らず、それでいて「N 枚書き出しました」と成功に
-    /// 見えた(コレクション表紙の zip は保存データの JSON と組でバックアップになる。CLAUDE.md)。
+    /// 見えた(コレクション表紙の zip は保存データの JSON と組でバックアップになる。.claude/rules/persistence-and-saved-data.md)。
     ///
     /// ファイル名の連番はbookID順で決まる(LayoutStore.shelfCoverArchiveEntries参照)。
     /// **一部だけを選んで書き出しても名前は変えない** ―― 一覧に出ている名前と、実際にzipへ

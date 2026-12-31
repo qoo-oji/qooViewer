@@ -350,7 +350,7 @@ OFF にしうる)。公開している値(`availability`・`targetsAwaitingConfi
 
 テストは実物のアプリの中で走り、ウインドウも出る。`ContentView` は `WelcomeLibraryState(restoresMode: !RuntimeEnvironment.isRunningTests)`
 で、**テスト中は保存したモードを読まずに本棚で始める**(保存値は書き換えない)。以前は Debug の設定がファイルブラウザだと、テストの
-たびにウインドウが実際のホームフォルダを読みに行っていた(共有の状態に触れる。TCC の確認の引き金にもなりうる)。→ [12](12-verification-and-debugging.md#テスト中に出る虹色のカーソル)
+たびにウインドウが実際のホームフォルダを読みに行っていた(共有の状態に触れる。TCC の確認の引き金にもなりうる)。
 
 ## 一覧の読み込み
 
@@ -870,7 +870,7 @@ ON なら、ツリーで開いた行の子を右ペインと同じ `FileBrowserS
   - 実機検証(Debug、使い捨てボリュームの合成名、2026-10-10): 直前のビルド(70e1970)で、リンク越しのよく使う項目の行がシェルでの変更に
     追従しないこと、`/volumes/qvsorttest/real/shelf` と打つと題・最後に表示したフォルダが小文字のままでツリーの行が選ばれないことを再現し、
     修正後のビルドで、題が `Shelf`・行が選ばれ・リンク越しの行も右ペインと同じ順に並び替わることを確かめた。シートの欄は AX で値を入れ、
-    ボタンは `AXPress` で押した(→ [12](12-verification-and-debugging.md)「キー入力を送らない」)。
+    ボタンは `AXPress` で押した。
 
 ## アイコン表示を AppKit にした理由(2026-09-15、ユーザー判断)
 
@@ -1542,7 +1542,7 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 以前どおり断る(行で報告)。
 
 実機での突き合わせは Debug の制御口の `fileBrowserTransfer`(前面の窓のファイルブラウザでコピー・移動)と `promptRows`(出ている行の数)で
-問い合わせを出して撮る(docs/12)。名前の変更の確認(`fileBrowserRename`)・すぐに削除(`fileBrowserDelete`)・「フォルダへ移動」
+問い合わせを出して撮る。名前の変更の確認(`fileBrowserRename`)・すぐに削除(`fileBrowserDelete`)・「フォルダへ移動」
 (`showGoToFolder`)も同じ口で出せる。これらの形と文は docs/09「ダイアログとシートの作法」。
 
 ## 読み取り専用モード(段階 8.5、2026-09-14。決定事項 Q12)
@@ -2107,8 +2107,6 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   `ReplaceBackupRecovery.runAtLaunch()`)。許可の無い場所の記録は戻せず、記録を残して次の起動でもう一度試す。
 - 使い捨てボリュームとゴミ箱、テストホストから `hdiutil` を起動できない件は [10](10-sandbox-and-security.md#ゴミ箱と使い捨てボリューム改善要望7-段階-22026-09-13-実測)。
 
-実機で確かめる手順(`tccutil reset` で初めての状態へ戻す、ダイアログは自動操作しない)は [12](12-verification-and-debugging.md#ファイルブラウザ)。
-
 ## シークレットウインドウ
 
 決定事項 Q8: **ファイル操作は許し、保存だけしない**。シークレットウインドウで書かないもの: よく使う項目の登録・削除(「＋」「よく使う項目に登録」は淡色)、
@@ -2189,7 +2187,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | `FileBrowserAutoRenameMenuTests` | 右クリックの「自動リネーム」の淡色、規則ごとのチェックで対象に入れる・外す、このフォルダの規則を作成、足せないフォルダ |
 | `FileBrowserModelTests` | `GridKeyboardNavigation`、`WindowContentRequest` の往復と `nonce`、`FavoriteLocationStore`、`WelcomeLibraryState.mode` |
 
-画面そのものは実機で確認する(→ [12](12-verification-and-debugging.md#ファイルブラウザ))。
+画面そのものは実機で確認する。
 
 ## 既知の制限
 

@@ -67,7 +67,7 @@ extension AppStores {
                 // テストの中で走る実物のアプリでは保存せず、以前の一覧の引き継ぎもしない(共有の状態に触らない)。
                 secretFolderDefaults: isRunningTests ? nil : .app,
                 // テストの中で走る実物のアプリでは、利用者の規則のファイルを読み書きせず、以前の規則の引き継ぎもしない
-                // (共有の状態に触らない。CLAUDE.md)。テストは自分の MetadataRulesStore を使い捨ての場所に作る。
+                // (共有の状態に触らない。.claude/rules/tests-and-verification-ports.md)。テストは自分の MetadataRulesStore を使い捨ての場所に作る。
                 metadataRules: isRunningTests
                     ? DocumentRef(folder: DocumentFolder(testRoot: FileManager.default.temporaryDirectory
                                     .appendingPathComponent("qooViewerTestHost.rules.\(UUID().uuidString)")),

@@ -31,7 +31,7 @@ import SwiftUI
 struct CollectionSidebar: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     /// 表紙の抽出役は、落とされた本を足すときに渡すだけ(描くものには使わない)。**購読しない**(抽出のたびに publish するので、
-    /// 購読すると、表紙を作っている間じゅう一覧の全部の行を組み直す。CLAUDE.md「unobservedStores」。3 回目のコードレビュー)。
+    /// 購読すると、表紙を作っている間じゅう一覧の全部の行を組み直す。.claude/rules/efficiency-rules.md。3 回目のコードレビュー)。
     @Environment(\.unobservedStores) private var unobservedStores
     @EnvironmentObject private var preferences: AppPreferences
     @EnvironmentObject private var appState: AppState
@@ -68,7 +68,7 @@ struct CollectionSidebar: View {
     @State private var scrollMetrics = ScrollMetrics()
     /// 自分の行を押して開いた直後か(そのときは一覧を動かさない)。
     @State private var openedFromList = false
-    /// 矢印キーで隣へ移った(寄せるのは最小限 ―― CLAUDE.md「矢印キーは最小限のスクロール」)。
+    /// 矢印キーで隣へ移った(寄せるのは最小限 ―― .claude/rules/lists-and-scroll.md)。
     @State private var openedByArrowKey = false
     /// 一覧がキーの行き先か(↑↓ で隣のコレクションへ移る。2026-12-05)。行を押すと入り、中央の画面からは Tab で入る。
     @FocusState private var isListFocused: Bool
@@ -195,7 +195,7 @@ struct CollectionSidebar: View {
                         ) {
                             open(collection)
                         }
-                        // 途中で切れる名前は、重ねると全文が読める(CLAUDE.md「切れうる名前はホバーで全文」)。
+                        // 途中で切れる名前は、重ねると全文が読める(.claude/rules/text-tooltips-surfaces.md)。
                         .toolTip(collection.name)
                         .accessibilityLabel(Text(verbatim: collection.name))
                         .accessibilityAddTraits(isOpened ? .isSelected : [])

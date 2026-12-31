@@ -28,7 +28,7 @@ import SwiftUI
 /// 許可されるまで自動登録は静かに何もしない。
 ///
 /// シート/ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない
-/// (CLAUDE.md)。
+/// (.claude/rules/text-tooltips-surfaces.md)。
 struct CollectionAutoFolderRow: View {
     @Binding var folder: URL?
     /// このフォルダと同期するか(BookCollection.autoFolderSyncs)。フォルダが未設定の間は押せない。

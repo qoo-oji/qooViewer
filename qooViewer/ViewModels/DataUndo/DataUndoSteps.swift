@@ -219,7 +219,7 @@ extension DataUndoStack {
     ) {
         let plan = store.missingBookSweepPlan(sweep, books: books, collections: collections)
         // 一覧を出している間に、外すものが無くなった(別のウインドウで同期を外した・本が外れた・フォルダが戻った)。黙って終わらずに
-        // 鳴らす(CLAUDE.md「断る・失敗する入口は知らせる」。2026-12-06 のコードレビュー)。
+        // 鳴らす(.claude/rules/dialogs-and-failures.md。2026-12-06 のコードレビュー)。
         guard !plan.items.isEmpty || !plan.collections.isEmpty else {
             UserFeedback.beep()
             return

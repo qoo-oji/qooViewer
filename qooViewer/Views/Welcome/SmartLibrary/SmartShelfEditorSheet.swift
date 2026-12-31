@@ -13,7 +13,7 @@ struct SmartShelfEditorTarget: Identifiable {
 /// 欄を替えても値の種類が同じなら演算子と値を保ち、種類が変わったときだけ既定へ戻す(StackNest と同じ)。
 /// 保存できるのは、名前が空でなく、使える条件が 1 つ以上あるとき(**空の「含む」は全部に当たる**ので数えない)。
 ///
-/// シートの中身は macOS が不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
+/// シートの中身は macOS が不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md)。
 struct SmartShelfEditorSheet: View {
     let target: SmartShelfEditorTarget
     let onSave: (SmartShelf) -> Void

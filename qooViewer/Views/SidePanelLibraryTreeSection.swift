@@ -23,7 +23,7 @@ import SwiftUI
 /// 作って`LazyVStack`へ流す ―― 数千冊のコレクションを開いても、組み立てるのは見えている行だけ。
 ///
 /// ■ 行は値の写し(SidePanelLibraryTreeModel)から描く
-/// CollectionStore は購読しない(CLAUDE.md。モデルの型コメント)。開く・Finder で表示などはそのとき行をストアから引き直す。
+/// CollectionStore は購読しない(.claude/rules/opening-books-and-home-transfer.md。モデルの型コメント)。開く・Finder で表示などはそのとき行をストアから引き直す。
 ///
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// 文字とアイコンの行なので`.panelOutlinedContent()`、今開いている本の行の強調は

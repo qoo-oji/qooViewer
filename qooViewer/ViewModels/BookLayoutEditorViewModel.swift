@@ -128,7 +128,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// ファイル自身(EPUB/PDF/ComicInfo)の指定 > 最後にビューアで表示していた向き(BookReadingState) > 環境設定の既定値。
     ///
     /// ■ 2026-09-26 に直した2点(「暗黙の既定値」の点検)
-    /// 以前はファイルの指定を上書きより**先に**見ていた(ファイルの指定が常に勝った頃の名残。CLAUDE.md
+    /// 以前はファイルの指定を上書きより**先に**見ていた(ファイルの指定が常に勝った頃の名残。.claude/rules/book-loading-and-pages.md
     /// 「EPUB/PDF layout is a seed」)。EPUB の向きを変えたあとも、見開き右/左の計算だけがファイルの向きで行われていた。
     /// ファイルの指定は初めて開いたときに上書きとして取り込まれる(LayoutStore.importSourceLayoutIfNeeded)ので、
     /// 取り込み済みの本では見ない。

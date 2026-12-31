@@ -241,7 +241,7 @@ struct MetadataBookTable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        // AppKit の部品が窓より長く生きても、画面の閉包を握り続けない(CLAUDE.md「NSViewRepresentable の callbacks」)。
+        // AppKit の部品が窓より長く生きても、画面の閉包を握り続けない(.claude/rules/windows-and-leaks.md)。
         coordinator.release()
     }
 

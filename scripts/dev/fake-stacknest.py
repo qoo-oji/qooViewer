@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""StackNest の本の API の作り物(実機で StackNest の本を確かめるときだけ使う。docs/12「StackNest の本の実機の確かめ方」)。
+"""StackNest の本の API の作り物(実機で StackNest の本を確かめるときだけ使う。.claude/skills/drive-app/references/stacknest.md)。
 
 使い方:
   fake-stacknest.py serve --port 51990 --pages 12 --token <鍵> [--log <ファイル>] [--progress-status 204] [--hang]

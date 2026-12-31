@@ -16,7 +16,7 @@ import SwiftUI
 /// 揃えてある。検索欄だけは付けない ―― 絞り込みたくなるほどの件数を扱うのはサイドパネル側の
 /// 役目で、こちらは「さっきの本をもう一度」のための短い導線であるため。
 ///
-/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct RecentBooksPopover: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var recentFiles: RecentFilesStore

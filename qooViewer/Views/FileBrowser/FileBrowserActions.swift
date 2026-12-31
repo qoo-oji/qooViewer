@@ -5,7 +5,7 @@ import SwiftUI
 /// アイコン(SwiftUI)・ツリー(AppKit)の3つが**同じ1つ**を呼ぶ。
 ///
 /// ■ クラスで、相手はすべて weak
-/// AppKitのメニュー項目やセルの閉包は、ウインドウより長生きしうる(CLAUDE.md の
+/// AppKitのメニュー項目やセルの閉包は、ウインドウより長生きしうる(.claude/rules/windows-and-leaks.md の
 /// ViewerActionRelay の件)。ここが`AppState`などを強く掴むと、閉じたウインドウの
 /// AppState/PageLoader/NSWindow が残る。持ち主はペインの`@State`で、AppKitの側も参照を
 /// `dismantleNSView`で手放す。

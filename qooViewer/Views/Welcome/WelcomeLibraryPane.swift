@@ -113,7 +113,7 @@ struct LibraryPaneControls: View {
                 .toolTip(sizeHelp)
             PanelSortMenu(keys: sortFields, key: $sort.field, isAscending: $sort.isAscending) { key, _ in Text(key.titleKey) }
             // 本を足す「＋」は、この画面だけのボタンとして並べ替えの右へ(3 つの画面の操作列の並び ―― スライダー・表示・並べ替え・
-            // その画面だけのボタン・インスペクタ。CLAUDE.md)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
+            // その画面だけのボタン・インスペクタ)。それまでは列の左端にあり、画面を替えるとスライダーの位置がずれた。
             if collection != nil {
                 PanelIconButton(
                     systemName: "plus", isDisabled: !allowsEditing || !canAdd, help: addHelp

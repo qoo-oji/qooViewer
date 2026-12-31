@@ -16,7 +16,7 @@ import SwiftUI
 /// CollectionStore.syncReviewSweep)。そちらはフォルダの外の本(理由つき)と、見つからない同期フォルダのコレクション(削除の候補)も並ぶ。**行ごとにチェックボックス**
 /// (既定は全部チェック)があり、チェックしたものだけを外す・削除する(どちらの一覧も ⌘Z で戻る ―― DataUndoStack.applyMissingBookSweep)。
 ///
-/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct MissingBooksCleanupSheet: View {
     let sweep: CollectionStore.MissingBookSweep
     /// 外す本・削除するコレクション(チェックしたもの)。

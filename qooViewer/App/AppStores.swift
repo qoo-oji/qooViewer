@@ -276,7 +276,7 @@ final class AppStores: ObservableObject {
                 KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, records: records)
             },
             probe: { bookIDs in
-                // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。CLAUDE.md)。
+                // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。.claude/rules/feature-switches.md)。
                 let (metadata, access) = probeStores
                 // 繋がっていないボリュームの本は確かめない(ブックマークの解決が秒単位で止まる)。付けたら確かめ直す
                 // (MetadataGenerator がボリュームを付けた知らせで「無かった本」を忘れる)。
@@ -465,7 +465,7 @@ final class AppStores: ObservableObject {
             // (`ItemRecords.keep` ―― 札ごとに起動のここ 1 か所だけ。行を消した取り消しが記録を当てにできるよう、セッションの途中では
             // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             // 記録(窓口 C)の移行と片付け(起動の後に 1 回)。コレクションの札は、ライブラリ機能が OFF の間は渡さない(OFF の間は
-            // `CollectionItem` を引かない ―― CLAUDE.md)。渡さない札の記録は、次に ON で起動したときに片付く。
+            // `CollectionItem` を引かない ―― .claude/rules/feature-switches.md)。渡さない札の記録は、次に ON で起動したときに片付く。
             do {
                 let records = metadataStore.records
                 // 本の 4 つの表からの移行と履歴のブックマークの移し替えは、ストアを作る前に済んでいる(init の `BookListMigration` の所)。

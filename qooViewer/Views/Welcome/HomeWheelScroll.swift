@@ -90,7 +90,7 @@ extension NSScrollView {
 ///
 /// 1ノッチぶんの距離は値で持つ(閉包にしない)。`NSViewRepresentable`の`updateNSView`が毎回
 /// 入れ直すので、設定を動かせばその場で効き、**閉包がビューを捕まえてリークする心配も無い**
-/// (CLAUDE.mdの「閉包は`dismantleNSView`で切る」)。
+/// (.claude/rules/windows-and-leaks.md)。
 final class HomeWheelScrollView: NSScrollView {
     /// ホイール1ノッチで動かす距離(pt)。0以下ならAppKitの標準の挙動。
     var wheelStepDistance: CGFloat = 0

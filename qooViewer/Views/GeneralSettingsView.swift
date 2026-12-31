@@ -152,7 +152,7 @@ struct GeneralSettingsView: View {
             // 自動アップデート(2026-10-10、利用者の要望で既定 ON)。アプリ自身のことでほかの設定の前提にならないので末尾。
             // 値は AppPreferences が持ち、AppUpdater が Sparkle へ流す(AppPreferences.checksForUpdatesAutomatically)。
             // アップデーターが動いていない(Debug ビルド・署名の鍵を入れていないビルド)ときは淡色にして、理由を吹き出しに出す
-            // (押しても何も起きない項目を押せるように見せない。CLAUDE.md)。
+            // (押しても何も起きない項目を押せるように見せない。.claude/rules/dialogs-and-failures.md)。
             Section("Updates") {
                 SettingsToggle(
                     "Check for Updates Automatically",

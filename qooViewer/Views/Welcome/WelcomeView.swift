@@ -423,7 +423,7 @@ enum WelcomeDropHandling {
             // 落とされた本が全部同じフォルダに入っていたなら、そのフォルダを自動登録フォルダに提案する。**1つに定まらないときはnil**(空欄)――
             // 別々の場所から集めた本で棚を作ったときに、そのうちの1つのフォルダだけが選ばれていると、なぜそこなのかが画面から読めない。
             //
-            // このフォルダには**列挙する権限が付いてこない**(サンドボックスが許すのは落とされたファイルそのものだけ。CLAUDE.md)。
+            // このフォルダには**列挙する権限が付いてこない**(サンドボックスが許すのは落とされたファイルそのものだけ。.claude/rules/concurrency-io-sandbox-localization.md)。
             // 初期値としてパスを出すだけで、実際に走査が始まるのはユーザーがアクセスを許可してから(CollectionAutoFolderRow参照)。
             let parents = looseBooks.map { $0.deletingLastPathComponent() }
             queued.append(

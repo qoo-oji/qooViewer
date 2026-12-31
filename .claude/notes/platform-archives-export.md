@@ -1,5 +1,7 @@
 # 書庫・書き出しの実測と検証の道具
 
+`.claude/skills/platform-facts/references/archives-export.md` にあった記録の全文(2027-01-01 に移した)。守る手順は `.claude/skills/`、アプリの仕様は `docs/` が正。
+
 ## 目次
 - sevenzip-lzma2-dictionary-reset-points
 - sevenzip-fork-audit-harness
@@ -14,6 +16,7 @@
 
 KaitoKit がやっている「LZMA2 の辞書リセット点から後方シークを再開する」最適化を、うちのフォーク へ入れるか検討し、**見送った**(2026-09-10)。
 
+## 実測
 - **実測**(7zz 26.02、240MiB=80ファイル×3MiB のソリッド書庫、`-mhc=off` で作って圧縮ストリームを
   offset 32 からチャンクヘッダ走査): `-mx=5`(既定相当) → 内部のリセット点は**1個・128MiB 刻み**。
   `-mx=9`(辞書64MB) → **0個**。`-mmt=1` → **0個**。非圧縮素材(JPEG相当)でも同じく128MiB刻み。
@@ -24,6 +27,7 @@ KaitoKit がやっている「LZMA2 の辞書リセット点から後方シー�
   リセット点から給餌するのは SDK の想定内。入力の再配置は `packPos`+`FillInput`(Copy の SeekBack と同じ)。
   常駐メモリは増えない(点1つ16バイト)。**CRC はうちが有利** ―― エントリ単位で Swift 側が計算して
   いるので途中再開しても検証が落ちない(KaitoKit はフォルダ単位なので途中再開した回は検証を諦めている)。
+## テスト用 fixture は小さく作れる
 - **テスト用 fixture は小さく作れる**: `-m0=LZMA2:d1m:c4m` でブロック長を強制でき、16MiB の書庫に
   リセット点を4個作れる(既定の128MiB刻みでは fixture が重すぎて詰む)。
 
@@ -35,6 +39,7 @@ SevenZip.swiftフォーク(streaming-extract)の挙動は、アプリを動か�
 - パッケージは `~/Library/Developer/Xcode/DerivedData/qooViewer-*/SourcePackages/checkouts/SevenZip.swift` を `rsync` でscratchpadへ複製し **`chmod -R u+w`**(checkoutは読み取り専用)。テストを足して `swift test`、時間・footprintは `Package.swift` に executableTarget を足して `swift build -c release` で測る(debugビルドのC側は-O0で桁違いに遅い)。
 - LZMAの復号速度を再現するデータは **偏らせた乱数**(`bytes.translate`で値を24種へ潰す)。純粋な乱数やノイズJPEGはLZMA2が無圧縮チャンクとして格納するので memcpy 速度になり、実態(約38MB/s)と合わない。
 
+## How to apply
 **How to apply:** 7z(ソリッド)に関わるアクセス順序を変えるときは、必ずこのハーネスで「ブロック先頭からのやり直し回数」を数えてから決める。
 
 ## kaitokit-archive-library-evaluation
@@ -53,6 +58,7 @@ https://github.com/shunnag/KaitoKit ―― zip/7z/RAR4,5/LHA/tar/ISO ほかを1�
   (7z 513ms vs 402ms)、そして**エントリ名の解決規則が変わると `PageRef.sortKey` がずれて保存データが迷子になる**。
 - 7z ソリッドの後方読みだけは向こうが進んでいる → 「sevenzip-lzma2-dictionary-reset-points」(こちらも見送り)。
 
+## How to apply
 **How to apply:** 再評価するなら `ArchiveReading` の4本目の実装として足し、`qooViewerTests` のゴールデン
 (sortKey列)を両実装で通してから比べる。判断材料は ①macOS要件を上流が下げるか ②実機の速度 ③sortKey一致。
 
@@ -76,6 +82,7 @@ https://github.com/shunnag/KaitoKit ―― zip/7z/RAR4,5/LHA/tar/ISO ほかを1�
   `._001_….jpg`として出た。フォルダ走査は`.skipsHiddenFiles`で守られていたが、書庫のエントリ側に
   除外が無かった。
 
+## どちらも同日に修正済み
 **どちらも同日に修正済み**: `nfcNormalizedForExport`(BookExportShared.swift)を
 EPUB/CBZ/PDF/画像の各Exporterの出力ファイル名と書誌メタデータへ通し、`isAppleDoubleEntry`
 (ArchiveReading.swift)をBookLoader.collectPagesとBookInternalBrowsingで弾くようにした。
@@ -131,5 +138,6 @@ SwiftPM の binaryTarget(Sparkle の zip)を**新しく取るとき**、xcodebui
 git push は無関係)。`-skipPackageUpdates` では防げない。見張りのフックが止めると解決は途中で終わり、checkout は新しい版なのに
 `workspace-state.json` の artifacts だけ古い版のまま残る。
 
+## How to apply
 **How to apply:** Sparkle を上げるときは `xcodebuild -resolvePackageDependencies -packageAuthorizationProvider netrc`(公開ファイルなので認証不要)。
 取得した後の build / test ではキーチェーンを読まない。手順は docs/11「Sparkle」。

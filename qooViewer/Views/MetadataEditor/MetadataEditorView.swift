@@ -629,7 +629,7 @@ struct MetadataValueFilterMenu: View {
                 }
             }
         } label: {
-            // Menu の label は Text 1 つだけにする(macOS 26 SDK の古い経路では先頭の Text だけが題になる。CLAUDE.md)。
+            // Menu の label は Text 1 つだけにする(macOS 26 SDK の古い経路では先頭の Text だけが題になる。.claude/rules/text-tooltips-surfaces.md)。
             Text(verbatim: "\(title.ui): \(selection?.label ?? "All".ui)")
         }
         .menuStyle(.button)

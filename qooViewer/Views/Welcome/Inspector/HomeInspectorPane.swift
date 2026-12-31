@@ -170,7 +170,7 @@ struct HomeInspectorPane: View {
     /// 上端の「情報 / リソース」の切り替え(2026-10-11、利用者の要望: ホームでもリソースモニタを見られるように。
     /// WelcomeLibraryState.inspectorMode)。**サイドパネルのモード切替と同じアイコンのボタン**(`PanelModeIconButton`。
     /// リソースは `SidePanelMode.resources` と同じアイコン ―― 利用者の指示: 同じ機能なのに表記が違うと混乱する)。名前はツールチップ。
-    /// 後ろのウインドウではホームの操作列と同じく薄くする(CLAUDE.md「後ろのウインドウで薄くするもの」)。
+    /// 後ろのウインドウではホームの操作列と同じく薄くする(.claude/rules/text-tooltips-surfaces.md)。
     private var modePicker: some View {
         HStack(spacing: 6) {
             PanelModeIconButton(systemImage: "info.circle", isSelected: home.inspectorMode == .info, help: "Info") {

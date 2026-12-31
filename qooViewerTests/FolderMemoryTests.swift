@@ -85,7 +85,7 @@ struct FolderMemoryTests {
         try FileManager.default.moveItem(at: fixture.alpha, to: moved)
         #expect(await subject.lastFolder(records: fixture.records)?.path == moved.path)
 
-        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        // 本物のゴミ箱には触らない(.claude/rules/tests-and-verification-ports.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
         let trash = try fixture.temporary.directory(".Trash")
         try FileManager.default.moveItem(at: moved, to: trash.appendingPathComponent("alpha"))
         #expect(await subject.lastFolder(records: fixture.records) == nil)

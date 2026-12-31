@@ -40,7 +40,7 @@ final class TableFlexibleColumnFitter {
         DispatchQueue.main.async { [weak self] in self?.fit() }
     }
 
-    /// 購読を外す(`dismantleNSView` から。閉包が一覧を持ち続けないように ―― CLAUDE.md のリークの決まり)。
+    /// 購読を外す(`dismantleNSView` から。閉包が一覧を持ち続けないように ―― .claude/rules/windows-and-leaks.md のリークの決まり)。
     func detach() {
         observers = []
         table = nil

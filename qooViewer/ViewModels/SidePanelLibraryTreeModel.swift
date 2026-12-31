@@ -7,8 +7,8 @@ import Foundation
 /// ■ なぜ写しを挟むのか(2026-10-04 の監査 §2-4)
 /// 以前はツリーが `@EnvironmentObject CollectionStore` を持ち、body の中で `items(in:sort:)` を呼んでいた。CollectionStore は
 /// 表紙の抽出 1 枚ごと・存在確認のたびに publish するので、そのたびにツリーが組み直され、開いているコレクションの全冊を
-/// 並べ替えていた(`items(in:sort:)` は控えを通らない)。CLAUDE.md の「ビューア・サイドパネルから CollectionStore を observe しない」
-/// にも当たる。ツリーは冊ごとの存在(淡く描く)と並びが要るので、名前だけの写し(HomeMenuDirectoryStore)では置き換えられない。
+/// 並べ替えていた(`items(in:sort:)` は控えを通らない)。サイドパネルから CollectionStore を購読しない決まり
+/// (.claude/rules/opening-books-and-home-transfer.md)にも当たる。ツリーは冊ごとの存在(淡く描く)と並びが要るので、名前だけの写し(HomeMenuDirectoryStore)では置き換えられない。
 ///
 /// そこで、ここがストアを**購読せずに**持ち(`CollectionAddingContext` から受け取る弱い参照)、変化の知らせ(`revision`・
 /// `libraries`・存在・日付・メタデータ)を受けたら 1 ランループ待って**いま見えている行だけ**を値で作り直し、前と違うときだけ

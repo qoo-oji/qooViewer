@@ -26,7 +26,7 @@ import SwiftUI
 /// (ContentView.windowBody)には届かない。URLの取り出しだけは共通の
 /// `fileURLDropTarget`を通す(BookFileDropTarget.swiftのコメント参照)。
 ///
-/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct AddBooksPanel: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor

@@ -8,7 +8,7 @@ import SwiftUI
 /// 使えません」と返すより、押せない理由が欄の下に出ているほうが分かりやすい(重複の判定は
 /// 呼び出し側がCollectionStore.hasCollectionNamed / hasLibraryNamedで行う)。
 ///
-/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct CollectionNameSheet: View {
     enum Kind {
         case newCollection

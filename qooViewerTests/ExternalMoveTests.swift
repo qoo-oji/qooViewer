@@ -183,7 +183,7 @@ struct ExternalMoveTests {
         await bookmarks.sync()
         #expect(paths.allSatisfy { bookmarks.bookmark(for: $0) != nil })
 
-        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        // 本物のゴミ箱には触らない(.claude/rules/tests-and-verification-ports.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
         let trash = try temporary.directory(".Trash")
         try FileManager.default.moveItem(at: trashed, to: trash.appendingPathComponent("trashed"))
         try FileManager.default.removeItem(at: deleted)
@@ -408,7 +408,7 @@ struct ExternalMoveTests {
         let old = temporary.file("before.cbz")
         try Data("a".utf8).write(to: old)
         let bookmark = try old.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-        // 本物のゴミ箱には触らない(CLAUDE.md)。ブックマークは移動を追うので、`.Trash` という名前のフォルダへ移せば同じ形になる。
+        // 本物のゴミ箱には触らない(.claude/rules/tests-and-verification-ports.md)。ブックマークは移動を追うので、`.Trash` という名前のフォルダへ移せば同じ形になる。
         let trash = try temporary.directory(".Trash")
         try FileManager.default.moveItem(at: old, to: trash.appendingPathComponent("before.cbz"))
 

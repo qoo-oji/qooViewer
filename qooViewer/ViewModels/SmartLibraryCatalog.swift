@@ -211,7 +211,7 @@ final class SmartLibraryCatalog: ObservableObject {
             let roots = scanRoots()
             let epoch = restoreEpoch
             Task { [weak self] in
-                // 読み込みと解読は FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+                // 読み込みと解読は FileSystem の上で(CLAUDE.md。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
                 let cached = await FileSystem.run { (access: borrowing FileAccess) -> CachedCatalog? in
                     guard let data = catalogDocument.read(using: access),
                           let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),

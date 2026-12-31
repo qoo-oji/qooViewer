@@ -75,7 +75,7 @@ final class ShelfCoverImportViewModel: ObservableObject {
 
     /// 照合の母体にする本(知っている本から、シークレットフォルダの本を除いたもの)。
     ///
-    /// **シークレットフォルダの本には表紙を書かない**(2026-10-04 の監査 TW-13。CLAUDE.md「a new such path must check it too」)。知っている本
+    /// **シークレットフォルダの本には表紙を書かない**(2026-10-04 の監査 TW-13。.claude/rules/private-and-secret.md)。知っている本
     /// (`KnownBooks`)にはシークレットにする前の記録が残っているので、以前はその本も候補に出て、取り込むと表紙の行を作った。ほかの表紙の
     /// 入口は `allowsCoverChanges` で断っている。読み込むときと取り込む直前の両方で作る(開いている間にシークレットフォルダが増えても書かない)。
     private func matchableBooks() -> (books: Set<String>, secret: Set<String>) {

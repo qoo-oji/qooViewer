@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// StackNest の本の画面の決まり(タイトル・知らせ・置き場所の無い本の淡色・端のページのシート・終了時の送り切り)。
-/// 見た目そのものは実機で確かめる(docs/12「StackNest の本の実機の確かめ方」)。ここは、画面が使う判定を押さえる。
+/// 見た目そのものは実機で確かめる(.claude/skills/drive-app/references/stacknest.md)。ここは、画面が使う判定を押さえる。
 @MainActor
 struct StackNestUIRulesTests {
     @Test("タイトル: StackNest の本は「(StackNest) 題名」、シークレットウインドウでは「(シークレット) (StackNest) 題名」、ふつうの本はそのまま")

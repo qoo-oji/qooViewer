@@ -120,7 +120,7 @@ let bytes = archive.residentDecoderBytes
 
 これらは [05](05-page-display-and-memory.md#ソリッド-7z-の読み方) にも書いてあります。
 7z に触るアクセス順を変えたら、**「ブロック先頭からのやり直し回数」を数えて**確かめてください
-(`archive.folderStreamRestartCount`。計測方法は [12](12-verification-and-debugging.md))。
+(`archive.folderStreamRestartCount`)。
 
 ### 既知の制限
 
@@ -350,8 +350,7 @@ unrar の公開 API(`RAROpenArchiveEx`)は書庫を**ファイルパスでしか
 (書庫を github.com から取るときに SwiftPM がキーチェーンの `github.com` を読みに行き、git の資格情報の項目だと許可のダイアログが出る。公開ファイルなので認証は要らない。2026-11-01)
 → `Package.resolved` の revision がそのタグの commit であることを `gh api repos/sparkle-project/Sparkle/commits/<版> --jq .sha` で確かめる
 → `python3 -I scripts/dev/build-credits.py`(ライセンス表記の版。中の部品が増えていないかも `LICENSE` で見る)
-→ Release で組んで `scripts/release/check-release-app.sh` → 古い版からの更新を一度実際に通す(署名の確かめ方が変わっていないか。
-[12](12-verification-and-debugging.md#自動アップデートの実機の確かめ方))。
+→ Release で組んで `scripts/release/check-release-app.sh` → 古い版からの更新を一度実際に通す(署名の確かめ方が変わっていないか)。
 
 ## StackNestViewerKit
 
@@ -414,6 +413,12 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 - RTF にしたのは、HTML から作った文字列は文字色が黒に固定され、ダークモードのパネルで読めなくなるため。色を指定しない RTF は、
   パネルの文字色(明暗に追従)で描かれる(ライト・ダークの両方で撮って確かめた)。
 
+## 見送った依存と最適化(2026-09-10)
+
+- **KaitoKit**(zip / 7z / RAR などを 1 つで読む Swift の部品): 利用実績が無く、3 形式のリスクが 1 点に集まり、エントリ名の解決が変わると
+  `PageRef.sortKey` がずれて保存データが迷子になる。見直すなら `ArchiveReading` のもう 1 つの実装として足し、ゴールデンを両方で通してから比べる。
+- **LZMA2 の辞書のリセット点からの再開**: 7-Zip は既定の圧縮で 128 MiB ごと、`-mx=9` では 1 つもリセットしないので、効く本がほとんど無い。
+
 ## 削除した依存: UniversalCharsetDetection
 
 2026-09-01(コミット `5eaca7f`)まで、zip のファイル名の文字コード判定に uchardet の Swift
@@ -427,8 +432,6 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 日本語(CP932 / EUC-JP)・韓国語(CP949)・中国語(GBK / Big5)とも全件正しく戻せました。
 依存ごと削除し、判定結果は「そのエンコーディングで実際に読めるか」を検証してから採用する
 形にしてあります(`Services/Archives/EntryNameDecoder.swift`)。
-
-(CLAUDE.md の古い記述は 2026-09-05 に修正済みです。)
 
 ---
 

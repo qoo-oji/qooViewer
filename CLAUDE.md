@@ -9,7 +9,7 @@ It supports folders, zip/cbz, rar/cbr, 7z/cb7, PDF, and EPUB (fixed-layout, imag
 
 | 場面 | スキル |
 |---|---|
-| 設計・計画・提案・大きめの実装の前 | `plan-work` |
+| 新しく作る・作り直す前(設計・計画・提案・大きめの実装、スキル・道具・文書・設定も) | `plan-work` |
 | 不具合・失敗・クラッシュ・API の疑問を調べる | `investigate` |
 | 画面・文言・設定を変える | `design-ui` |
 | テストを流す・書く | `run-tests` |
@@ -18,9 +18,8 @@ It supports folders, zip/cbz, rar/cbr, 7z/cb7, PDF, and EPUB (fixed-layout, imag
 | レビューの指摘を直す前 | `triage-review` |
 | コミット・プッシュ・PR・CI・リリースの前 | `commit-and-push` |
 | 文書の更新 | `update-docs` |
-| OS やライブラリの挙動で迷ったとき | `platform-facts` |
 
-**新しい教訓は、メモリやこのファイルに足さず、該当するスキルの行を書き換える。** 同じ決まりを2か所に置かない。
+**スキル本体に置くのは守る手順だけ。** 手順の中で引く表・操作の注意・測り方は、使うスキルの `references/` に置く。`docs/` には置かない(人が読む仕様書)。手順を変えるときは、該当する行を書き換える(足さない)。理由・経緯・実測は、消さずに `.claude/notes/` に置き、決まりを変えるときと、対象の名前で検索して当たったときだけ開く。同じことを2か所に置かない。
 
 ## Working conventions
 
@@ -53,13 +52,16 @@ MVVM: `App/`, `Models/`, `Services/`, `ViewModels/`, `Views/`, `Resources/`. Def
 - Archive formats — reading, extracting, compressing and every zip write (`ZipWriter`) — live only in `Services/Archives/`.
 
 **Detailed rules are in `.claude/rules/`**, loaded when a matching file is read or edited. When planning before opening code, read the ones for the areas the work touches:
-`tests-and-verification-ports`, `build-ci-dependencies-release`, `stacknest-books`, `book-loading-and-pages`, `network-servers-file-browser-tree`, `concurrency-io-sandbox-localization`,
-`persistence-and-saved-data`, `efficiency-rules`, `home-collections-file-browser`, `auto-rename`, `relocation-and-feature-switches`, `metadata`, `smart-library-and-inspector`,
-`opening-books-and-home-transfer`, `windows-menus-appearance`, `ui-and-privacy-conventions`.
+`appearance-settings`, `auto-rename`, `book-loading-and-pages`, `build-ci-dependencies-release`, `changing-user-files`,
+`collections-and-home`, `concurrency-io-sandbox-localization`, `dialogs-and-failures`, `efficiency-rules`, `feature-switches`,
+`file-browser`, `following-moved-books`, `inspector-and-finder-tags`, `lists-and-scroll`, `menu-bar`, `metadata`,
+`network-servers-file-browser-tree`, `opening-books-and-home-transfer`, `persistence-and-saved-data`, `private-and-secret`,
+`selections-and-pages`, `smart-library`, `stacknest-books`, `tests-and-verification-ports`, `text-tooltips-surfaces`, `windows-and-leaks`.
 
 ## Docs
 
-- `docs/` — 仕様書(日本語)。`docs/README.md` から。設計の判断を変えたらコードと揃える。
+- `docs/` — 人が読む仕様書(日本語)。`docs/README.md` から。設計の判断を変えたらコードと揃える。
 - `README.md` / `MANUAL.md` / `CHANGELOG.md` — 利用者向け。
+- `.claude/notes/` — Claude が要るときだけ読む記録(規則の理由・経緯・実測)。
 - `.claude/requirements.md` — 依頼者の恒常の要求。`.claude/plans/` — 作業の計画と記録。
 - clone してそのままビルドできる。`DEVELOPMENT_TEAM` は置かず、各自の Team ID は gitignore 済みの `Configurations/Local.xcconfig` に書く。

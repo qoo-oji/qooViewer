@@ -452,7 +452,7 @@ struct CollectionDetailView: View {
             }
 
             // カバーの下の文字(設定が「表示しない」なら行ごと出さない)。すりガラス面に
-            // 直接置く文字なので輪郭が要る(CLAUDE.mdの表)。
+            // 直接置く文字なので輪郭が要る(.claude/rules/text-tooltips-surfaces.md の表)。
             if let caption {
                 Text(caption)
                     .font(.system(size: appearance.collectionCoverCaptionFontSize))
@@ -676,7 +676,7 @@ private struct SyncAttentionBar: View {
                 Text(verbatim: message)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                    // フォルダの名前が切れうる(CLAUDE.md「切れうる名前はホバーで全文」)。
+                    // フォルダの名前が切れうる(.claude/rules/text-tooltips-surfaces.md)。
                     .toolTip(message)
             }
             .font(.callout)
@@ -688,7 +688,7 @@ private struct SyncAttentionBar: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
-        // 後ろのウインドウでは、ホームの帯と同じく薄くする(CLAUDE.md「後ろのウインドウで薄くするもの」)。
+        // 後ろのウインドウでは、ホームの帯と同じく薄くする(.claude/rules/text-tooltips-surfaces.md)。
         .dimsInInactiveWindow()
     }
 }

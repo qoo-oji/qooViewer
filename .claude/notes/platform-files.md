@@ -1,5 +1,7 @@
 # ファイル・ボリューム・サンドボックスの実測
 
+`.claude/skills/platform-facts/references/files.md` にあった記録の全文(2027-01-01 に移した)。守る手順は `.claude/skills/`、アプリの仕様は `docs/` が正。
+
 ## 目次
 - bookmark-resolution-error-codes
 - foundation-standardizedfileurl-private-prefix
@@ -15,7 +17,9 @@
 ## bookmark-resolution-error-codes
 
 セキュリティスコープ付きブックマークの解決が失敗した理由（実体が無い／データが壊れている）は、
+## 解決オプションを変えて2回試さないと区別できない
 **解決オプションを変えて2回試さないと区別できない**。エラーコードはブックマークの種類ではなく
+## 解決時のオプション
 **解決時のオプション**で決まる（アプリ本体＝サンドボックス内で実測、2026-09-10）。
 
 ```
@@ -30,6 +34,7 @@
   inode が保たれるので解決でき `fileExists` も true。空にして初めて失敗する。
 - 解き直しは権限を得ないが、失敗理由を知るだけなら十分。
 
+## ボリュームの有無をブックマークの解決結果から判断してはいけない。
 **ボリュームの有無をブックマークの解決結果から判断してはいけない。** ディスクイメージは
 パスに触ると自動で再マウントされる（実測）。マウント一覧の UUID と照合すること
 （「st-dev-changes-with-mount-order」）。
@@ -40,6 +45,7 @@ qooViewer では `Services/BookLocationResolver.swift` がこの判定を持つ
 ## foundation-standardizedfileurl-private-prefix
 
 `URL.standardizedFileURL`(= `NSString.standardizingPath`)は、先頭の `/private` を
+## そのパスが実在するときにだけ
 **そのパスが実在するときにだけ**取り除く。実測(2026-09-06):
 
 ```
@@ -49,6 +55,7 @@ qooViewer では `Services/BookLocationResolver.swift` がこの判定を持つ
 
 `resolvingSymlinksInPath()` は逆に必ず `/private` を外す。
 
+## How to apply
 **How to apply:** パスの比較は自分で書かず、共通の `PlaceKey`(`Services/Identity/PlaceKey.swift`)を使う。綴りの違いで落ちるのは CI だけのことが
 あるので、パスを受け取るコードのテストは、`/private` を含む書き方と含まない書き方の両方、**実在しないファイル**でも確かめる。
 
@@ -65,6 +72,7 @@ B を先にマウントしてから A:   st_dev=16777253  st_ino=17   ← 同一
 
 単純な detach→attach の繰り返し（3回）では変わらなかったので、普段は露出しない。
 
+## マウントを跨いで安定するのは URLResourceKey.volumeUUIDStringKey
 - **マウントを跨いで安定するのは `URLResourceKey.volumeUUIDStringKey`**。上と同じ条件で一致した。
 - `.volumeIdentifierKey` は st_dev と同様に変わる（ドキュメントどおり「マウント中のみ有効」）。
 - inode だけで同定してはいけない（別ボリュームで衝突する）ので、`inode + volumeUUID` の組で持つ。
@@ -87,6 +95,7 @@ qooViewer では docs/06 のとおり対応済み（2026-09-10、commit fc79e54�
   ロックされた子を含むフォルダは送れる。項目自身が `uchg` だと -5000(afpAccessDenied)。
 - `NSWorkspace.recycle` の対応表の鍵は**渡した URL のまま**(末尾 `/` の有無も保たれる)ので `mapping[url]` で引ける。
 
+## How to apply
 **How to apply:** エンジンの挙動を確かめるときは、`qooViewerTests/FileOperations/` に一時テスト(`Issue.record` で結果を出す)を置き、
 `xcodebuild … -only-testing:qooViewerTests/<Suite> test` で回す(スキームの Pre-action が使い捨てボリュームを付ける。1 回 2〜3 分)。
 終わったらテストファイルを消す。テストホストが hdiutil を使えない件は docs/02。
@@ -112,6 +121,7 @@ qooViewer では docs/06 のとおり対応済み（2026-09-10、commit fc79e54�
 プロセスが U 状態のまま戻らず、fseventsd・mds・diskarbitrationd・Finder・SystemUIServer・Defender まで巻き込んで固まった
 (detach -force も効かず、再起動が必要)。再起動後にユーザー指示で自分で再現確認し、**素の操作だけで再現した**: exFAT のフォルダに孤立した `._x`(本体の無い AppleDouble)だけを残して `rmdir` → UN のまま戻らない(Defender の関与は切り分けていない)。私が監査中に成功したときとの違いは未確定(直前に作ったかどうか等)。
 
+## How to apply
 **How to apply:** FAT / exFAT のイメージで削除の試験をしない(スキル drive-app)。ほかの実測も、並列エージェントに任せず、断ってから自分で 1 つずつ。
 エージェントへの指示には「APFS / HFS+ 以外のイメージは使わない」と書く。固まったらテスト(スキームの Pre-action が exFAT を付ける)も走らせず再起動を待つ。
 
@@ -127,13 +137,16 @@ FSEvents をこの作者のアプリで使うときは、まず
 実測で確かめられている要点（推測で書き直さない）:
 
 - App Sandbox で動く。追加の entitlement は不要。
+## 読み取り権限の無いパスのイベントも届く
 - **読み取り権限の無いパスのイベントも届く**。監視のために事前の許可は要らない。
 - 存在しないパスを含めて生成しても成功し、パスが現れた時点で配送が始まる。
+## FSEventStreamCreate はブロックしうる
 - **`FSEventStreamCreate` はブロックしうる**。到達できない共有上のパスを含めると
   30 秒返らない（最後は成功する）。メインアクターから同期で呼ぶとアプリが固まる。
   破棄（Stop/Invalidate/Release）も待たされうるので投げっぱなしにする。
 - コールバックは**専用のシリアルキュー**で受ける。`.main` を指定すると
   メインキューが回っている場面でしか配送されない（`swift test` 下では 1 件も届かない）。
+## C へ渡すコールバックを @MainActor の型の内側に置くと SIGTRAP で落ちる
 - **C へ渡すコールバックを `@MainActor` の型の内側に置くと `SIGTRAP` で落ちる**。
   メインアクター隔離とみなされ実行アクターの表明が入り、FSEvents 自身のキューから
   呼ばれた時点で破れる。ファイル直下に置く。
@@ -144,6 +157,7 @@ FSEvents をこの作者のアプリで使うときは、まず
 - ルート集合を差し替えるときは `FSEventStreamGetLatestEventId` を `sinceWhen` に
   渡すと空白期間のイベントも再生される。**空集合でも世代番号は進める**
   （進めないと古いルートを見張る幽霊ストリームが残る）。
+## kFSEventStreamCreateFlagWatchRoot はルート1本につきパスの各構成要素ぶんの
 - **`kFSEventStreamCreateFlagWatchRoot` はルート1本につきパスの各構成要素ぶんの
   ディレクトリ fd を開いたままにする**(`/Volumes/X/A/B/C` なら5個。qooViewer で実測
   2026-09-09: 自動登録フォルダ49個 × 5 = 245 fd で GUI アプリの soft limit 256 に到達し、
@@ -167,12 +181,15 @@ qooViewer 側の適用は `Services/FileSystem/Watch.swift` の `FolderWatch`（
 - 3,000 ファイル: getxattr+plist 約 23 ms、tagNames 約 42 ms。
 - 使い捨てボリューム(2026-11-03): APFS の DMG・exFAT の DMG でも許可の中は getxattr / tagNames で読める。ダイアログは出なかった。hdiutil で付けた DMG は `-nobrowse` の有無によらず初めは「Indexing disabled」で、Spotlight・MDItem は空(エラー無し)。`mdutil -i on` は sudo 無しで通り、索引が有効なら Spotlight は許可の範囲だけ返す。
 - exFAT: タグは `._名前` に入る。ファイル 1 個の許可でも本体の getxattr は読め、`._名前` を直接開くのは EPERM。タグ変更で本体の mtime・ctime は動かず `._` だけ動く(ctime で検知できない)。FSEvents は本体の XattrMod|InodeMetaMod と `._` の Modified。
+## 訂正(NAS の実測で判明)
 - **訂正(NAS の実測で判明)**: 許可の外の tagNames は常に nil ではない。Finder で色付きタグを付けると FinderInfo に最後の色が入り、許可の外では `['Blue']` のように色 1 つだけ(アプリの言語の色名)をエラー無しで返す。色無しの名前だけのタグは nil。ローカル APFS でも同じ。Forums 693066「先頭 1 個だけ」の正体の有力候補。
 - SMB 3.1.1 の NAS(2026-11-03): Finder でファイル・フォルダともタグを付けられ、複数タグ・色も残る。`._` は共有に現れない。索引は無効で Spotlight 系は空。許可の中は getxattr / tagNames で読める。このMacからの変更は FSEvents に XattrMod、mtime・ctime は不動。1,000 ファイルで getxattr 約 780 ms、tagNames 約 860 ms(1 件 0.8 ms 程度、stat はキャッシュで 8 ms)。別の Mac や NAS 側からの変更は未測定。他社の NAS や設定には一般化できない。
 - 書き込み(ローカル APFS、Release と同じ entitlement、CFBundleTypeRole = Viewer で open で渡す): 許可の中はフォルダ・ファイル 1 個とも setxattr / NSURL の tagNames / removexattr が通る。許可の外は EPERM、NSURL は NSOSStatusErrorDomain -5000(こちらはエラーが出る)。NSURL は全置き換えで色が `\n0` になる。色を保つなら xattr で読んで書き戻す(StackNest の apply)。Swift の URLResourceValues.tagNames は読み取り専用で `(url as NSURL).setResourceValue` が要る(Forums 703028)。
 - NAS への書き込み(サンドボックス内、フォルダ・ファイル 1 個の許可): setxattr と NSURL は通り、許可の外は拒否。**removexattr は成功を返すのにタグが残る**(`_kMDItemUserTags` だけ。同じ接頭辞の別名は消える。シェルの xattr -d でも同じなのでサンドボックスと無関係)。消すには空の配列を xattr で書くか NSURL に [] を渡す(tagNames が nil になる。属性自体は残る)。StackNest の write は空のとき removexattr なので、この NAS では黙って消えない。クライアント側か NAS 側かは未切り分け。再マウント後の確認もしていない。
+## 訂正(Finder と同じ形 = FinderInfo に色ありで実測)
 - **訂正(Finder と同じ形 = FinderInfo に色ありで実測)**: 空の配列を xattr で書くだけでは FinderInfo の色が残り tagNames が `['Blue']` を返す。`NSURL` の `[]` なら色も消えて nil(属性は空で残る)。Finder の画面での削除も NAS で同じ状態(空の配列・label 0)。setxattr は FinderInfo を更新しない(tagNames と label がずれる)。APFS の DMG・PRO-G40・exFAT・NAS で同じ。removexattr が効かないのは NAS だけで、再マウント後も残る。
 - 許可の経路は open・bookmark・ファイル選択パネル・ドロップのどれでも書ける(ドロップは startAccessing が false でも書ける)。再マウント後も書いた値は残る。
+## サンドボックスの中から書くと com.apple.quarantine が付く
 - **サンドボックスの中から書くと `com.apple.quarantine` が付く**(setxattr だけでも。ローカル APFS・NAS・フォルダも。読むだけでは付かない)。サンドボックスの中からは消せない(EPERM、ローカル APFS で確認)。開くときの影響は未測定。
 - T7 は直下が root 所有(Owners 有効)で未測定。未測定: 別の Mac からの見え方、他の NAS、macOS 15/26。
 - 片付けの罠: Private を取り出すと Finder の FXRecentFolders から項目が減る(9→6、控えから戻せた)。比較が一致するまで控えを消さない(1 度消して 1 件戻せなくした)。
@@ -181,6 +198,7 @@ qooViewer 側の適用は `Services/FileSystem/Watch.swift` の `FolderWatch`（
 ## sandboxed-cli-probe-on-nas
 
 2026-12-26、NAS へ写した項目が「隠し」のまま残る不具合の再現で使った。素の Python・C では 30 通り近く試しても再現せず、
+## サンドボックスの権限を付けた CLI にした途端に再現した
 **サンドボックスの権限を付けた CLI にした途端に再現した**(属性の分布で `com.apple.quarantine` 付きだけが隠れていたのが手がかり)。
 
 - 作り方: `clang p.c -Wl,-sectcreate,__TEXT,__info_plist,Info.plist`(CFBundleIdentifier 必須)→ `codesign -s - --entitlements`
@@ -195,6 +213,7 @@ qooViewer 側の適用は `Services/FileSystem/Watch.swift` の `FolderWatch`（
 
 - `NSWorkspace.shared.icon(forFile:)` に**記号リンク**のパスを渡すと、先のアイコン(zip・フォルダ・アプリ)に矢印バッジを重ねて返す(0.1〜0.3ms)。
   ただし先が PDF だと白紙+バッジになった。**解いた先のパス**を渡せば PDF の種類のアイコンが返る(同日確認。リンクのパスを渡す経路だけの癖)。壊れたリンクは白紙+バッジ。
+## Finder が作ったエイリアス
 - **Finder が作ったエイリアス**(`com.apple.alias-file`)は、先がフォルダ・アプリのときだけ解かれ、先がファイルなら**白紙+バッジ**(エイリアス自身の
   名前で種類を引いている)。`bookmarkData(options: .suitableForBookmarkFile)` で自作したものは `.aliasFile` の種類アイコン(黒い「>_」)にすらなる。
   → 先のパスは自分で決める: 記号リンクは `readlink`、エイリアスは `URL.resourceValues(forKeys: [.pathKey], fromBookmarkData:)`(先に触らない)。

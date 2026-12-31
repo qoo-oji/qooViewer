@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// 文面は、Finder と同じ働きのものは Finder の文(DesktopServicesPriv の Localizable)をそのまま使う。
 ///
 /// **相手のウインドウは weak で引く**(AppState.hostWindow)。答えを待つ閉包がウインドウより長生きしても、閉じたウインドウを
-/// 掴まない(CLAUDE.md のリークの件)。行は持ち主のウインドウが閉じたら「中止」で答えて消える(`FileOperationPrompt.answerWhenOwnerCloses`)。
+/// 掴まない(.claude/rules/windows-and-leaks.md のリークの件)。行は持ち主のウインドウが閉じたら「中止」で答えて消える(`FileOperationPrompt.answerWhenOwnerCloses`)。
 @MainActor
 final class FileBrowserSheetPresenter: FileBrowserOperationPresenting {
     weak var appState: AppState?

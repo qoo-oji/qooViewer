@@ -125,7 +125,7 @@ struct CollectionCoverEditArea: View {
 /// もう一方の画面では切ることがあるため。
 ///
 /// **Toggle で描く**(2026-09-23 の実機検証)。以前は Button のラベルを `Label(…, systemImage: "checkmark")` にして自分で印を
-/// 添えていたが、macOS 27 SDK でリンクするとメニューの項目の画像は既定で出なくなり(CLAUDE.md「Build & run」)、印が消えて
+/// 添えていたが、macOS 27 SDK でリンクするとメニューの項目の画像は既定で出なくなり(.claude/rules/text-tooltips-surfaces.md)、印が消えて
 /// どれを選んでいるか分からなかった。メニューの中の Toggle は AppKit のチェックマーク(画像ではない)で描かれる。
 /// 選んでいる項目をもう一度選んでも同じ値を書くだけ(外す操作にはならない ―― 4 択の 1 つを選ぶもの)。
 @ViewBuilder
@@ -279,7 +279,7 @@ struct FileBrowserCoverArea: View {
         .id(controller.revision)
         // 表紙の左に出す(CollectionCoverEditArea と同じ理由)。
         // 「切り取るときに残す位置」もコレクションの本と同じく出す(2026-10-04 の監査 SL-10。以前はコレクションの本だけで、ファイル
-        // ブラウザ・スマートライブラリの本の吹き出しには無かった。CLAUDE.md「設定する所はどこも同じ 4 択」)。
+        // ブラウザ・スマートライブラリの本の吹き出しには無かった。.claude/rules/smart-library.md)。
         .popover(isPresented: $isPickingPage, arrowEdge: .leading) {
             ExportCoverPickerContent(bookID: bookID, controller: controller, showsCropAnchor: true)
         }

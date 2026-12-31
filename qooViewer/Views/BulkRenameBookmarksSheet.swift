@@ -39,7 +39,7 @@ enum LastBookmarkTreatment: String, CaseIterable, Identifiable {
 
 struct BulkRenameBookmarksSheet: View {
     let bookID: String
-    /// 表紙のページの鍵を引くページ一覧のキャッシュ(BookDiskCaches。共有のものを直に読まない ―― CLAUDE.md「テストの口」)。
+    /// 表紙のページの鍵を引くページ一覧のキャッシュ(BookDiskCaches。共有のものを直に読まない ―― .claude/rules/concurrency-io-sandbox-localization.md)。
     var diskCaches: BookDiskCaches = .shared
 
     @EnvironmentObject private var bookmarkStore: BookmarkStore

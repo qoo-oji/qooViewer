@@ -24,7 +24,7 @@ import SwiftUI
 ///   アラートは知らせを失わないようアプリモーダルで出す。
 ///
 /// シートの間はほかのウインドウが動くので、**パネルが閉じた後に続く処理は、その間に変わりうるもの(機能の ON/OFF・
-/// 読み取り専用・開いている本)を確かめ直すこと**(CLAUDE.md「re-check the flag after every await」と同じ理由)。
+/// 読み取り専用・開いている本)を確かめ直すこと**(.claude/rules/dialogs-and-failures.md と同じ理由)。
 @MainActor
 enum WindowSheet {
     enum Placement: Equatable {

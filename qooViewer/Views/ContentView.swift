@@ -1258,7 +1258,7 @@ struct ContentView: View {
         .sheet(isPresented: $pendingMissingBookSweep.isPresent) {
             if let sweep = pendingMissingBookSweep {
                 // 閉包は ContentView の写しを掴まない(AppKit のダイアログの部品が閉じた後も最後の閉包を持つことがある ――
-                // docs/12「閉じたウインドウが解放されるかの測り方」の `AppKitDialogBridge.lastDialogValues`。写しは AppState・
+                // .claude/skills/investigate/references/measuring.md「閉じたウインドウのリーク」の `AppKitDialogBridge.lastDialogValues`。写しは AppState・
                 // FileBrowserState などを掴む)。2026-10-25 のリークの点検。
                 MissingBooksCleanupSheet(
                     sweep: sweep,

@@ -40,7 +40,7 @@ EXIF/TIFF の向きの指定は、デコード(`decodePixels`・サムネイル)
 
 ## PagePixelBuffer ―― なぜ CGImage を持たないのか
 
-実測(→ [12](12-verification-and-debugging.md))で分かったこと:
+実測で分かったこと:
 
 - CGImage をそのまま表示すると、表示したページに CoreAnimation のテクスチャと CG のラスタコピーが
   付いて回り、**元の約3倍**のメモリになる。キャッシュ上限 300MB のつもりが 900MB 近くに膨らんでいた。

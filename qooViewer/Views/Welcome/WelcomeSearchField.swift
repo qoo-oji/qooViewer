@@ -6,7 +6,7 @@ import SwiftUI
 /// ■ 輪郭(すりガラス面の決まりごと)
 /// **不透明な地を持つ部品**として扱い、輪郭は掛けない。地はテキスト欄の色(`textBackgroundColor`)
 /// を不透明のまま敷く ―― サイドパネルの絞り込み欄(SidePanelSearchField)は地が50%で、
-/// 面を文字色で塗ると欄ごと消えかねない(CLAUDE.mdの「faint ground は地ではない」)。
+/// 面を文字色で塗ると欄ごと消えかねない(.claude/rules/text-tooltips-surfaces.md)。
 /// 縁は`separatorColor`の細線で、面の色によらず欄の形が読める。
 struct WelcomeSearchField: View {
     @Binding var text: String

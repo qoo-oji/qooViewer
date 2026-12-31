@@ -1002,7 +1002,7 @@ private struct BookContentsSectionView: View {
                                                         appState?.postViewerNotice(BookOpenFailure.timedOut.toast(
                                                             name: (path as NSString).lastPathComponent, locale: AppLanguage.currentLocale))
                                                     case .failure:
-                                                        // 示すものが無い(押したときには消えていた)。黙らない(CLAUDE.md「断る・失敗する入口は知らせる」)。
+                                                        // 示すものが無い(押したときには消えていた)。黙らない(.claude/rules/dialogs-and-failures.md)。
                                                         UserFeedback.beep()
                                                     }
                                                 }

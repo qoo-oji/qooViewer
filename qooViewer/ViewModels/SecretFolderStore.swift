@@ -42,7 +42,7 @@ final class SecretFolderStore: ObservableObject {
 
     /// - Parameters:
     ///   - defaults: 保存先。nil ならメモリの上だけ。**既定は nil** ―― 省いて作ったストアが実物の `SavedSettings.app` を
-    ///     書き換えないように(テストは共有の状態に触らない。CLAUDE.md)。アプリ(`AppStores`)は `.app` を渡す。
+    ///     書き換えないように(テストは共有の状態に触らない。.claude/rules/tests-and-verification-ports.md)。アプリ(`AppStores`)は `.app` を渡す。
     ///   - isAppWide: アプリに 1 つのもの(`AppStores`)。真なら一覧を `appWideMatcher` にも写す。テストの中で作ったストアは写さない
     ///     (共有の状態に触らない)。
     init(defaults: SavedSettings? = nil, isAppWide: Bool = false) {

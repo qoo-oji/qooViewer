@@ -7,7 +7,7 @@ import AppKit
 /// ■ なぜ要るのか
 /// 実機での検証の多くは見た目ではなく「どの窓に何が出ているか・メニューが淡色か」という状態の読み取りなのに、読む手段が
 /// アクセシビリティ(AX)しか無かった。AX は名前が古い(作り直したメニュー)・値が遅れる・SwiftUI のボタンに名前が無い、の 3 つの
-/// 問題があり、キー入力は最前面のアプリへ届くので送れない(docs/12)。ここは既存の入口(`BookOpening.open`・`selectMode`・メニューの項目
+/// 問題があり、キー入力は最前面のアプリへ届くので送れない(.claude/skills/drive-app/references/app-control.md)。ここは既存の入口(`BookOpening.open`・`selectMode`・メニューの項目
 /// そのもの)を通して動かし、状態は値で書き出す。
 ///
 /// ■ 口の形(scripts/dev/qoo-debug-control.py が使う)
@@ -221,7 +221,7 @@ final class DebugControlPort {
                                 "bookmarkCount": appState.currentBookmarks.count,
                                 "leavesNoRecord": book.leavesNoRecord,
                                 // 今この本へ書くか(書き込みの項目の淡色と同じ値 `AppState.recording(forBookID:)`。シークレットフォルダは書く瞬間の一覧で
-                                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(docs/12)ので、確かめはこの値で読む。
+                                // 決まる)。メニューの淡色は `menu` では今の状態を映さないことがある(.claude/skills/drive-app/references/app-control.md)ので、確かめはこの値で読む。
                                 "isRecorded": appState.recording(forBookID: book.id) == .kept,
                             ] as [String: Any]
                         }
@@ -271,7 +271,7 @@ final class DebugControlPort {
                 else { throw Failure("no content window \(arguments["windowNumber"] ?? "nil")") }
                 state.opening.open(url: url)
             default:
-                // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。CLAUDE.md)。
+                // 外からの頼みなので、メニューが焦点の外から開くときと同じ相手(シークレットかどうかを新しい窓と揃える。.claude/rules/opening-books-and-home-transfer.md)。
                 guard let state = stores.launchCoordinator.frontmostContentAppStateForUnfocusedOpen() else {
                     throw Failure("no content window")
                 }
@@ -791,7 +791,7 @@ final class DebugControlPort {
             return [:] as [String: Any]
         case "nudge":
             // 何もしないイベントを流し、窓を描き直させる。SwiftUI・AppKit の後始末(閉じた本のビューの解放など)は次のイベント・
-            // 次の描画まで遅れることがある(docs/12「閉じた直後に数えない」。実機ではカーソルを動かして待っていた)ので、数える前に送る。
+            // 次の描画まで遅れることがある(.claude/skills/investigate/references/measuring.md「閉じたウインドウのリーク」。実機ではカーソルを動かして待っていた)ので、数える前に送る。
             if let event = NSEvent.otherEvent(
                 with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
                 context: nil, subtype: 0, data1: 0, data2: 0

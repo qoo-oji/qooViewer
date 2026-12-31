@@ -9,7 +9,7 @@ import SwiftUI
 /// 知らせるだけの面なので、ボタンは「OK」1 つ(表示言語で ―― docs/09「ダイアログとシートの作法」)。一覧の行は、見つからない本の
 /// 一覧と同じ部品(`CollectionBookListRow`。利用者の指示「部品はなるべく共通化」)。
 ///
-/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct DataUndoShortfallSheet: View {
     let report: DataUndoStack.ShortfallReport
 

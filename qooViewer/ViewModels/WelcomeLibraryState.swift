@@ -530,7 +530,7 @@ final class WelcomeLibraryState: ObservableObject {
         /// (全部が同じフォルダのときだけ)。「＋」から作るときは常にnil = 空欄。
         ///
         /// **ファイル由来の初期値には、そのフォルダを列挙する権限が付いてこない**
-        /// (サンドボックス。CLAUDE.md)。パスは初期値として出すが、実際に自動登録が動き出す
+        /// (サンドボックス。.claude/rules/concurrency-io-sandbox-localization.md)。パスは初期値として出すが、実際に自動登録が動き出す
         /// のはユーザーがアクセスを許可してから(CollectionAutoFolderRow参照)。
         var autoFolder: URL?
         /// 作る先のライブラリ。nil なら本棚で選んでいるライブラリ(「＋」・ドロップ)。ファイルブラウザの「コレクションを作成」▸

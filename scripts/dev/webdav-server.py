@@ -4,7 +4,7 @@
 usage: webdav-server.py <root folder> <port>
 Mount it with `/sbin/mount_webdav -S http://127.0.0.1:<port>/ <mount point>`, then `kill -STOP` this
 process: stat on not-yet-fetched paths under the mount blocks for 40-90 s (measured 2026-09-13).
-`kill -CONT` releases it. See docs/12-verification-and-debugging.md.
+`kill -CONT` releases it. See .claude/skills/drive-app/references/network-and-volumes.md.
 """
 import http.server, os, sys, email.utils, html
 ROOT = sys.argv[1]; PORT = int(sys.argv[2])

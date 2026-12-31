@@ -59,7 +59,7 @@ struct LoupeOverlayView: NSViewRepresentable {
         nsView.needsDisplay = true
     }
 
-    /// 閉包と大きな画像への参照を切る(CLAUDE.md: `NSViewRepresentable` のコールバックは `dismantleNSView` で切る)。
+    /// 閉包と大きな画像への参照を切る(.claude/rules/windows-and-leaks.md: `NSViewRepresentable` のコールバックは `dismantleNSView` で切る)。
     /// AppKit はビューを閉じた後も抱えていることがあり、切らないと`onDismiss`が掴んだ ViewerView の写しと、スロットの
     /// 高解像度の画像(1 枚最大 256MB)が残る(2026-09-25 の監査)。
     static func dismantleNSView(_ nsView: LoupeNSView, coordinator: ()) {

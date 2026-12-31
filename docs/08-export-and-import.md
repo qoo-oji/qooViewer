@@ -177,7 +177,7 @@
   カバーのファイルは `cover` で、同じ名前のページがあれば番号を付ける。
 - JPEG/PNG/GIF 以外(WebP など)は PNG へ変換する(EPUB のコア画像形式に合わせる)。
 - `dc:language` は表示言語のコード。
-- 検証は epubcheck と Kindle Previewer 3 の CLI(→ [12](12-verification-and-debugging.md))。
+- 検証は epubcheck と Kindle Previewer 3 の CLI。
 
 ### PDF(PDFExporter)
 

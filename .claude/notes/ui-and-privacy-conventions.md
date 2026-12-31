@@ -1,26 +1,27 @@
----
-paths:
-  - "qooViewer/**/*.swift"
----
+# ui-and-privacy-conventions
 
-<!-- CLAUDE.md の 886〜996 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
+`.claude/rules/ui-and-privacy-conventions.md` の理由・経緯・実測・実装の説明(2027-01-01 に分けた時点の全文)。守る決まりは rules が正。
 
+## User-started work that quitting would cut short is counted in RunningWorkRegistry
 - **User-started work that quitting would cut short is counted in `RunningWorkRegistry`** (2026-09-26): `applicationShouldTerminate`
   asks before quitting while anything is counted (file-browser operations incl. queued ones, book / cover / saved-data export, saved-data
   import); the default button and Esc keep the app running. New long user-started work keeps the `Work` returned by `begin()` and calls its `end()`; tests never touch the
   shared registry (`forCurrentProcess` is nil under tests). Destructive choices are never the default button, and a SwiftUI `.alert`
   without a `role: .cancel` button gets an automatic no-op "Cancel" — give the safe choice that role (docs/09「その他の小さな約束」).
+## File-browser operation questions and reports are the exception
   **File-browser operation questions and reports are the exception** (2026-10-24, user decision "match Finder"): conflicts, locked
   items, too-long names, irreversible moves and run results are rows in one Finder-shaped window (`FileOperationPromptCenter`,
   `Views/FileBrowser/FileOperationPromptWindow.swift` — pixel-matched against Finder on macOS 27, no default button, Finder's own
   strings; a row is answered "Stop" when its owner window closes); only pre-start refusals and "Delete Immediately" stay `NSAlert`
   sheets (docs/15「操作の問い合わせ」).
+## Every dialog follows docs/09「ダイアログとシートの作法」
   **Every dialog follows docs/09「ダイアログとシートの作法」** (2026-10-24, user decision): one-sentence titles that name the item in
   “…” (Japanese too — Finder's quotes; menus/toasts keep 「」), at most one explanatory sentence, Finder's own strings where Finder has the
   same dialog, Cancel left/Esc, irreversible actions red with **no default button**, OK-only alerts get an explicit display-language "OK",
   4+ choices use `ChoiceListSheet` (never `.confirmationDialog`, which drops the 4th button). Dialogs Finder also has (delete
   immediately, the three rename checks, paste into itself, protected folder, Home book not found, …) are Finder-style free dialogs
   via `WindowSheet.runAsFinderDialog` (`.critical` icon, app-modal like Finder) — pixel-matched against Finder except the badge.
+## Save/open panels and confirmation alerts that belong to a window go through WindowSheet
   **Save/open panels and confirmation alerts that belong to a window go through `WindowSheet`** (2026-09-27): a sheet on that window
   (stacked on a SwiftUI sheet if one is up; a second panel on the same window beeps), app-modal only with no window or inside a popover.
   Never call `runModal()` directly except for app-wide prompts (startup store warnings, the quit confirmation, launch recovery, Open in
@@ -36,6 +37,7 @@ paths:
   `willClose` of every window under it (`CloseWatch`) — several close paths (single-tab red button, Close Window over background tabs, the
   slideshow's Close Tab) call `close()` without checking for sheets.
   Departures from macOS conventions found so far and whether each is deliberate: `.claude/plans/macos-conventions-audit-2026-09-26.md`.
+## A wait the user can feel shows something
 - **A wait the user can feel shows something** (2026-10-06 responsiveness audit, `.claude/plans/responsiveness-audit-2026-10-06.md`):
   anything that awaits before opening a book (probes, sibling search, drop pre-scan, collection/history/smart-library/editor-window checks, "Open in
   New Window…", launch reopen) shows the window's `BookLoadingOverlay` through `BookOpening.waitToOpen(in:_:intent:isEnabled:_:)` (2026-12-20; the one
@@ -51,6 +53,7 @@ paths:
   `item.collection` or deleting one by one rewrote the inverse array each time (10k items: 7.9 s vs 0.8 s; ⌘Z of 1000/10k removals took
   110 s with the old per-item cache invalidation). Never build a book's URL with `URL(fileURLWithPath:)` without `isDirectory:` on the main
   actor — it lstat()s the path (swift-foundation); use `URL(filePath:)`.
+## An entry point that refuses or fails says so
 - **An entry point that refuses or fails says so** (2026-10-04 audit, group 1-6): at least a beep, normally a toast
   (`AppState.postViewerNotice`) or an alert with the reason; an enabled-looking item that silently returns is a bug (dim it with the
   action's own predicate instead). History entries are opened only through
@@ -59,11 +62,13 @@ paths:
   `BookOpening.locate` (2026-12-27): it follows moves, connects unmounted shares, hands over the books found and names the first missing one —
   never act on a recorded path directly. A history row is removed only when the book is known to be gone (`BookOpenFailure.removesEntry`), never
   while counted work or a relocation is running (`RecentFilesStore.pendingMoves`).
+## Deleting saved data the user made is undoable
 - **Deleting saved data the user made is undoable** (2026-09-27): bookmarks, history, collections/libraries and removal from a
   collection go through `DataUndoStack` (per book window, `\.dataUndoStack`; tool windows use `ownsDataUndoStack()`), which snapshots
   the values before deleting and re-creates identical rows on ⌘Z — restoring what it can and listing what it could not, with the reason,
   in a sheet (`DataUndoOutcome.shortfalls` → `DataUndoShortfallSheet`; 2026-12-06), and follows books moved while it waits (`DataUndoStep.follow`; 2026-12-27). New user-facing deletions of saved data should do the same; files
   that cannot be rebuilt (collection covers) are removed only when the step leaves the stack (docs/09「その他の小さな約束」).
+## Private windows record nothing; their write items are dimmed, never removed
 - **Private windows record nothing; their write items are dimmed, never removed** (user decision 2026-09-23 — an item
   disappears only when the feature it uses is switched off). What a private window must not write is listed on
   `AppState.isPrivateWindow` (canonical; docs/06「シークレットウインドウとその場限りの本」). **Every write entry point of the windows
@@ -76,6 +81,7 @@ paths:
   window (Edit Bookmarks & Layout, the Window menu can open it) take "the book being read" from
   `LaunchCoordinator.activeRecordableBookAppState`, never `activeBookAppState`; anything that loads a book on a private
   window's behalf (export, cover column) passes `cachesPageList: false`. A new persistence path joins that list and passes a `Recording` to the write entry point.
+## Secret folders
 - **Secret folders** (2026-10-03, `SecretFolderStore`; replaced the metadata-only "excluded folders", migrated once at launch):
   books at or under one leave no record in any window. Opened books get `MangaBook.isInSecretFolder` (snapshot at open) and so
   `leavesNoRecord` — the window itself keeps its original mode (history display, side panel, other books), only the shown book's
@@ -96,17 +102,21 @@ matcher before entering (video thumbnail warmer, scanner registration, `makePend
   (not `qooViewer.pref.*`: a settings reset must not silently restart recording) and joins the saved-data JSON with "Settings",
   import only adds. With "Always Open in a Private Window" on, secret books opened from a normal window are routed to a private
   one (tab / replace / new window): window-creating paths (`BookWindowOpener.open`) route
+## before
   **before** creating a window (`BookWindowOpener.openSecretBookPrivatelyIfNeeded`), in-window opens post
   `BookOpening.privateRedirect` for `ContentView` — new entry points that open books must go through these. Each book window's
   WindowGroup value is kept equal to the shown book (`ContentView.windowValue`): `openWindow(id:value:)` fronts any window with
   an equal value instead of creating one. docs/06「シークレットフォルダ」, .claude/plans/secret-folder-plan.md.
+## Tooltips use .toolTip(_:) (Views/ToolTip.swift), never .help
 - **Tooltips use `.toolTip(_:)` (`Views/ToolTip.swift`), never `.help`** (2026-12-23; check-api-bans COD-266): `.help` can stop appearing
   for the whole window (AppKit bug). Literals and `String.LocalizationValue` are translated, `String` values are shown as is; pass
   tooltip text between views as `String.LocalizationValue`, not `LocalizedStringKey`.
+## A name that can be truncated shows its full text on hover
 - **A name that can be truncated shows its full text on hover** (2026-10-12, after the side panel's folder browser left long
   file names unreadable): SwiftUI → `.toolTip(fullText)` (no expansion tooltips there, so always on); AppKit lists → the text field's
   `allowsExpansionToolTips = true` (`FileBrowserCellView` sets it for the file browser list/tree and the smart library list). Verified on
   device for the side panel and the file browser; exceptions (hit-testing-off overlays, pop-up menu labels) in docs/09「その他の小さな約束」.
+## Anything drawn on a frosted-glass surface must handle the text outline
 - **Anything drawn on a frosted-glass surface must handle the text outline.** The five surfaces
   (`PanelSurface`) let the user fill them with an arbitrary colour, so text and icons can end up the
   same colour as the panel and vanish. When you **add or change any UI on one of those surfaces**,
@@ -128,6 +138,7 @@ matcher before entering (video thumbnail warmer, scanner registration, `makePend
   A selection or "current item" highlight takes its colour from `SelectionEmphasis` (accent only while the window is
   key — and, for AppKit lists, while that list is first responder — grey otherwise, as in macOS; 2026-09-19), never
   `Color.accentColor` directly; drop-target highlights and state colours stay accent (docs/15「選択の強調」).
+## In a window that is not key, Home's bars and left panes are dimmed to 50% and its content is not
   **In a window that is not key, Home's bars and left panes are dimmed to 50% and its content is not** (Finder's split, user
   decision 2026-09-30): a new control row or left pane on Home gets `.dimsInInactiveWindow()` on its container
   (`unless:` while a drop target inside it is hovered); covers, captions, list rows and the path bar get nothing. Measured on

@@ -31,9 +31,9 @@ qooViewer/
 ├── scripts/release/              配る .app の検品・Sparkle の appcast の作成・公開後の確かめ(手元。下記「リリース」)
 ├── scripts/dev/                  開発の道具(Debug の制御口・計画の表・ライセンス文・禁止語リスト・git hook の導入など)
 ├── scripts/ledger/               資源アクセス台帳(手元だけ。→ 16)
-├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「CI」)
+├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「個人情報の検査」)
 ├── docs/                         この仕様書
-├── .claude/                      AI アシスタント向け: skills/(作業の手順)・rules/(領域ごとの決まり)・plans/(計画と記録)
+├── .claude/                      AI アシスタント向け: skills/(作業の手順)・rules/(領域ごとの決まり)・notes/(決まりの理由と実測)・plans/(計画と記録)
 ├── README.md / MANUAL.md / CHANGELOG.md / LICENSE(MIT) / CLAUDE.md
 ├── .gitattributes                pbxproj と xcstrings は `-text merge=binary`、MANUAL/CHANGELOG は linguist-documentation
 └── .gitignore                    Local.xcconfig、DerivedData など
@@ -50,8 +50,7 @@ Swift のコードは、アプリ本体が約 15 万行、テストを含める�
 
 ## ビルド
 
-GUI アプリなので、確かめ方の中心は Xcode で `Cmd+R` して動かすことです
-(→ [12](12-verification-and-debugging.md))。UI を伴わない経路は `qooViewerTests` の単体テストで確かめます(下記)。
+GUI アプリなので、確かめ方の中心は Xcode で `Cmd+R` して動かすことです。UI を伴わない経路は `qooViewerTests` の単体テストで確かめます(下記)。
 
 **配布するビルドは Xcode 27(macOS 27 SDK)で作ります**(2026-09-16 に Xcode 26.6 から移行)。
 macOS 26 SDK で組んだアプリは macOS 27 で環境設定のポップアップが現在の値を出さなくなるためで、
@@ -84,7 +83,7 @@ Swift Testing の単体テストです(2026-09-05 追加)。アプリを TEST_HO
 EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして**メモリ内の SwiftData の上で動かす
 保存データの取り込み**(段階 4。ストアはメインアクターの型なので、そこだけ `nonisolated` では
 ありません)を、下記のフィクスチャで通します。画面の自動操作(AX 経由)は再現性が低いので
-載せません(→ [12](12-verification-and-debugging.md))。
+載せません。
 
 suite の数は 270、テストは約 3,000 です(ほかに計測が 17 組・30 件。2026-12-30 時点)。以下は主なものです:
 
@@ -441,7 +440,7 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   保存先にもなる。表示言語は英語に決める(期待値は英語の文字で書く)。
 - テストホストが自分で開くウインドウは、これまでどおりコレクションの画面から始まり、ファイルブラウザ・スマートライブラリを動かさない
   (`ContentView.isTestHostWindow` ―― テスト中で、設定がアプリのもののときだけ)。
-- 見えないもの: 色・外観・重なり・動き、右クリックのメニュー、メニューバー。それは実機で見る([12](12-verification-and-debugging.md))。
+- 見えないもの: 色・外観・重なり・動き、右クリックのメニュー、メニューバー。それは実機で見る。
 
 ### テストと cfprefsd
 
@@ -600,7 +599,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | `.github/workflows/build.yml` | `xcode-27`(macOS 27。**arm64 のみ**)+ Xcode 27.2(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos26` ジョブ) | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug を組み(警告はエラーにしない)、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は主のジョブが見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
-| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
+| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
 
 決めごと:
 
@@ -654,7 +653,10 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   整形したログ(xcbeautify)は `Issue.record` のメッセージを落とすことがあり、10 月初めの使い捨てボリュームのテストの失敗は、中身を読む前に
   消えていた。**再実行で通った回**は Actions の一覧には成功としか出ないので、`scripts/dev/ci-flaky-runs.py` で拾う(試みが 2 回以上ある回の、
   失敗した試みのジョブ・段・メッセージ)。再実行で済ませた失敗も、ここで見て原因を仕分ける(上の「テストの待ち方」)。
-- 検査の本体はリポジトリ内のスクリプトで、手元でも同じものが走ります(→ [12](12-verification-and-debugging.md#基本))。
+- 検査の本体はリポジトリ内のスクリプトで、手元でも同じものが走ります。
+
+### 個人情報の検査
+
 - **個人情報の流出防止**(改善要望7、2026-09-13。`scripts/ci/check-private-terms.sh` + `check-private-terms.py`)。蔵書の
   フォルダ名・ファイル名がリポジトリに入っていないことを 2 層で見ます: ①手元の禁止語リスト
   (`~/Library/Application Support/qooViewer-dev/private-terms.txt`。`scripts/dev/build-private-terms.py <蔵書のフォルダ>…` で
@@ -886,6 +888,6 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
 ## CLAUDE.md との関係
 
 CLAUDE.md は AI アシスタント向けの入口で、どの場面でどのスキルを使うかの表と、要点だけを持ちます。作業の手順は
-`.claude/skills/`、領域ごとの細かい決まりは `.claude/rules/` にあります。設計上の判断を変えたときは、該当する
+`.claude/skills/`、領域ごとの細かい決まりは `.claude/rules/`、その理由と経緯は `.claude/notes/` にあります。設計上の判断を変えたときは、該当する
 `.claude/rules/` とこの `docs/` の両方を更新してください
 (どちらも README/MANUAL/CHANGELOG の「勝手に更新しない」規則の対象外です)。

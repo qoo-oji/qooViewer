@@ -3645,7 +3645,7 @@ final class ViewerViewModel: ObservableObject {
     /// だけが記録を消す。記録を残さない本(skipsPersistence)ではメモリの上だけで回す(ユーザー要望)。
     ///
     /// 断るとき(差し替えの確認中・古いメニューの写しで記録の無いページの「元の向きに戻す」・待つ間にページが入れ替わった)は
-    /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― CLAUDE.md)。
+    /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― .claude/rules/dialogs-and-failures.md)。
     func rotatePage(atIndex index: Int, _ command: PageRotationCommand) async {
         guard canRotatePages, let pageKey = pageKey(at: index) else { return UserFeedback.beep() }
         let newRotation: Int?

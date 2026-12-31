@@ -122,7 +122,7 @@ final class AppUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
             .store(in: &subscriptions)
     }
 
-    /// メニューの「アップデートを確認…」。押せない状態(淡色のはず)で呼ばれたら鳴らす(CLAUDE.md「拒むときは知らせる」)。
+    /// メニューの「アップデートを確認…」。押せない状態(淡色のはず)で呼ばれたら鳴らす(.claude/rules/dialogs-and-failures.md)。
     func checkForUpdates() {
         guard let controller, controller.updater.canCheckForUpdates else {
             UserFeedback.beep()

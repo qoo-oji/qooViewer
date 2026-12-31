@@ -17,7 +17,7 @@ import SwiftUI
 ///
 /// ■ 読む許可
 /// ファイルブラウザが一覧を読めるのは、FolderAccessStore に許可のあるフォルダだけ(本を 1 冊開いた許可では
-/// 隣のファイルは読めない。CLAUDE.md「Sandboxing」)。許可が無ければファイルブラウザ側が「アクセスを許可…」を出す。
+/// 隣のファイルは読めない。.claude/rules/concurrency-io-sandbox-localization.md)。許可が無ければファイルブラウザ側が「アクセスを許可…」を出す。
 @MainActor
 enum FileBrowserReveal {
     /// 出す場所。
@@ -55,7 +55,7 @@ extension AppState {
     ///
     /// - Parameter isDirectory: フォルダかどうかが分かっていれば渡す(履歴の項目など、スコープの付かない URL のとき)。
     /// - Parameter openWindow: 新しいタブ/ウインドウを開く口。**AppState に持たせない**: SwiftUI の中身を抱えうる値を
-    ///   AppState(ContentView の `@StateObject`)が持つと、閉じたウインドウとの循環になりうる(CLAUDE.md の ViewerActionRelay の件)。
+    ///   AppState(ContentView の `@StateObject`)が持つと、閉じたウインドウとの循環になりうる(.claude/rules/windows-and-leaks.md の ViewerActionRelay の件)。
     func revealInFileBrowser(_ url: URL, isDirectory: Bool? = nil, openWindow: OpenWindowAction) {
         Task { [weak self] in
             guard let found = await BookOpening.waitToOpen(in: self?.opening, .locating, { () async -> Result<Bool, BookOpenFailure> in
@@ -111,7 +111,7 @@ extension AppState {
 /// ■ なぜ環境値か
 /// 「Finder で開く」の隣の 9 箇所は、サイドパネルの奥の部品やページ一覧のセルにまで散っていて、閉包を引数で配ると
 /// 経路が増えるだけになる。**AppState は weak で持つ**: メニュー項目の閉包は AppKit の側に渡ってウインドウより長生きしうる
-/// (CLAUDE.md の ViewerActionRelay の件)ので、ここが AppState を強く掴むと閉じたウインドウが残る。
+/// (.claude/rules/windows-and-leaks.md の ViewerActionRelay の件)ので、ここが AppState を強く掴むと閉じたウインドウが残る。
 struct RevealInFileBrowserAction {
     weak var appState: AppState?
     var openWindow: OpenWindowAction?

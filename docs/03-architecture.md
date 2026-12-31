@@ -243,8 +243,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
    `.disabled` にする。項目数が変わる更新は再構築を引き起こす。
 
 同じ理由で、`RecentFilesStore` の `@Published` は「値が同じなら代入しない」
-(`@Published` は同値でも `objectWillChange` を発火する)。原因を突き止めた手順は
-[12](12-verification-and-debugging.md#メニュー再構築の現行犯逮捕) にあります。
+(`@Published` は同値でも `objectWillChange` を発火する)。
 
 ## 通知(NotificationCenter)
 

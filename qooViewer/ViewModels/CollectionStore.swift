@@ -19,7 +19,7 @@ import Combine
 ///   棚そのものの決めごとなのでDB(BookLibrary)に持つ(全ウインドウ共通。setPinnedCollection)。
 /// - 件数・階層の上限は無い(ライブラリ → コレクション → 本の2段で固定)。
 ///
-/// ■ SwiftDataの約束事(docs/06・CLAUDE.md)
+/// ■ SwiftDataの約束事(docs/06・.claude/rules/persistence-and-saved-data.md)
 /// - `#Predicate`での絞り込みフェッチは使わない。絞り込み無しで全件取得してSwift側で振り分ける
 ///   (LayoutStore.bookLayoutSettings(forBookID:)のコメント参照。絞り込みフェッチが誤って
 ///   0件を返す事象を踏んでいる)。
@@ -902,7 +902,7 @@ final class CollectionStore: ObservableObject {
     ///   登録」。2026-10-04 の監査 X-8・決定 10 の (a))。開いている本の扱いは開いた時点で決まる(決定 16。`MangaBook.isInSecretFolder`)ので、
     ///   淡色の判定(`AppState.canAddCurrentBookToCollection`)と同じくその値で通す ―― 以前は淡色は開いた時点の値、拒否は今の一覧で、
     ///   開いた後にそのフォルダをシークレットフォルダへ足すと、押せるのに断られた。開かずに書く経路(ドロップ・本を追加・ファイル
-    ///   ブラウザ・サイドパネル)は渡さない(場所で決める。CLAUDE.md「Secret folders」)。
+    ///   ブラウザ・サイドパネル)は渡さない(場所で決める。.claude/rules/private-and-secret.md)。
     ///
     /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
     /// 協調スレッドプールの上を走り、応答しない共有の本を落とすとプールのスレッドを塞いだ)。
@@ -947,9 +947,9 @@ final class CollectionStore: ObservableObject {
 
     /// 登録済みの本を、その登録のブックマークを引き継いで別のコレクションへ足すための材料(ファイルには触らない。
     /// WelcomeDropHandling.addKnownBooks)。**シークレットフォルダの本は外す**(`makePendingItems` と同じ ―― 開かずに本の
-    /// パスを書く経路は、場所で決める。CLAUDE.md「Secret folders」)。アプリの一覧の写し(作り置きの照合役)で確かめる。
+    /// パスを書く経路は、場所で決める。.claude/rules/private-and-secret.md)。アプリの一覧の写し(作り置きの照合役)で確かめる。
     func pendingItems(reusing items: [CollectionItemRow]) -> [PendingItem] {
-        // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
+        // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(.claude/rules/private-and-secret.md)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
         // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
         let anchors = records.anchorsNow(for: items.map(\.bookID))

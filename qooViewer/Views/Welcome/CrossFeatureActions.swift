@@ -97,7 +97,7 @@ extension CollectionMenuLibrary {
 /// 「コレクションに登録」のサブメニュー(SwiftUI の右クリック用)。名前は `HomeMenuDirectoryStore` から引き、CollectionStore は
 /// 購読しない(CollectionAddingContext の型コメント)。出すかどうか(ライブラリ機能・シークレットウインドウ)は呼び出し側が決める。
 ///
-/// **閉包は本の URL と `report` だけを持つ**(ビューアの右クリックでも ViewerView を捕まえない。CLAUDE.md の ViewerActionRelay の件)。
+/// **閉包は本の URL と `report` だけを持つ**(ビューアの右クリックでも ViewerView を捕まえない。.claude/rules/windows-and-leaks.md の ViewerActionRelay の件)。
 struct AddToCollectionMenu: View {
     let books: [URL]
     /// 待つ間の札を出す窓。

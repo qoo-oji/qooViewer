@@ -23,7 +23,7 @@ struct ClassicWelcomeView: View {
     @EnvironmentObject private var recentFiles: RecentFilesStore
     /// 削除を取り消せるようにする積み場所(DataUndoStack。2026-09-27、監査 34)。
     @Environment(\.dataUndoStack) private var dataUndo
-    /// アプリ内の表示言語(CLAUDE.md参照。OSのロケールとは独立)。一覧の見出しと形式バッジの
+    /// アプリ内の表示言語(.claude/rules/concurrency-io-sandbox-localization.md 参照。OSのロケールとは独立)。一覧の見出しと形式バッジの
     /// 幅を実測するために、表示に使うのと同じ訳語を引く必要がある。
     @Environment(\.locale) private var locale
     /// この画面が実際に描画されている幅(= ウインドウの内容領域の幅)。
@@ -237,7 +237,7 @@ private struct WelcomeQuickOpenList: View {
                 if let titleKey = item.destructiveActionTitleKey,
                    let destructiveAction = item.destructiveAction {
                     // コンテキストメニューの中身はmacOSが不透明に描くので、すりガラス面の
-                    // 決まりごと(輪郭)は不要(CLAUDE.md参照)。
+                    // 決まりごと(輪郭)は不要(.claude/rules/text-tooltips-surfaces.md 参照)。
                     button.contextMenu {
                         Button(titleKey, role: .destructive) { destructiveAction() }
                     }
@@ -267,7 +267,7 @@ struct EmptyHomeHeader: View {
                     .frame(maxWidth: 420)
             }
             // 文字だけの塊なので、面の「文字の影」設定に乗せる(すりガラス面の決まりごと。
-            // CLAUDE.mdとpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
+            // .claude/rules/text-tooltips-surfaces.md とpanelOutlinedContentのコメント参照。以下の文字・アイコンも同じ)。
             .panelOutlinedContent()
             .padding(.bottom, 8)
         }

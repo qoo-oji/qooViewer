@@ -740,7 +740,7 @@ actor PageLoader {
     /// PDF→PDFの書き出しは元のページをそのまま写す(PDFExporter.exportのコメント参照)ため、
     /// 書き出し側にCGPDFDocumentが要る。書庫の中のPDFは実ファイルとして存在しないので、
     /// ここでバイト列だけを渡し、CGPDFDocumentの生成は書き出し側で行う ―― 書庫のreaderは
-    /// このactorの外へ出さない、というこのアプリの約束(CLAUDE.md)に従うため。
+    /// このactorの外へ出さない、というこのアプリの約束(.claude/rules/book-loading-and-pages.md)に従うため。
     func rawPDFFileData(at index: Int) async -> Data? {
         guard book.pages.indices.contains(index) else { return nil }
         guard case .pdf(.entry(let locator, let entryPath), _) = book.pages[index].source,
@@ -781,7 +781,7 @@ actor PageLoader {
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
-        // PDF の参照に触れる前半だけを actor の上で行い、復号・回転・符号化は actor の外で(CLAUDE.md の actor の境界。
+        // PDF の参照に触れる前半だけを actor の上で行い、復号・回転・符号化は actor の外で(.claude/rules/book-loading-and-pages.md の actor の境界。
         // PDFImageExtractor.extractParts のコメント)。
         let parts = try PDFImageExtractor.extractParts(
             from: pdfPage, pageNumber: pdfPageIndex + 1, rotationOverride: rotation
@@ -1889,7 +1889,7 @@ actor PageLoader {
     /// 書庫の場合にComicInfoResolver.resolve(bookAt:)を直接呼ぶと、既にこのPageLoaderが
     /// 開いているのと同じ書庫をもう一度開き直すことになる(7zは一覧を得るだけでも重い)。
     /// ここに置くことで、開いてあるReaderをそのまま使い回せる。**Reader自体はこのactorの外へ
-    /// 出さない**(CLAUDE.mdの「archive/PDFのハンドルはactor隔離のまま保つ」という制約に従い、
+    /// 出さない**(書庫・PDF のハンドルを actor に閉じる制約 ―― .claude/rules/book-loading-and-pages.md ―― に従い、
     /// 解析までをこの中で完結させる)。
     ///
     /// フォルダの本はこのPageLoaderが書庫を持たないため、パスから直接探す経路へ振り分ける。
@@ -1979,7 +1979,7 @@ actor PageLoader {
     /// フォルダの本(`.file`)は **`FileSystem` の上で読む**(2026-10-11 の規約監査)。以前は actor の上、つまり協調スレッドプールで
     /// 同期に読んでいたので、応答しない共有の上のフォルダの本ではページ送り・先読みのたびにプールのスレッドが塞がった(SMB は 30 秒)。
     /// フォルダの本は actor が守る共有状態(書庫の reader)に触らないので、actor の上で読む理由が無い。書庫のエントリは reader が
-    /// スレッド安全でないので、これまでどおり actor の上(このプロジェクトの約束。CLAUDE.md の PageLoader の項)。
+    /// スレッド安全でないので、これまでどおり actor の上(このプロジェクトの約束。.claude/rules/book-loading-and-pages.md)。
     private func rawData(for source: PageSource) async -> Data? {
         switch source {
         case .file(let url):

@@ -1,10 +1,8 @@
----
-paths:
-  - "qooViewer/**/*.swift"
----
+# relocation-and-feature-switches
 
-<!-- CLAUDE.md の 486〜550 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
+`.claude/rules/relocation-and-feature-switches.md` の理由・経緯・実測・実装の説明(2027-01-01 に分けた時点の全文)。守る決まりは rules が正。
 
+## A folder book's page keys (PageRef.sortKey) are absolute paths
 **A folder book's page keys (`PageRef.sortKey`) are absolute paths**, so everything that rekeys a moved book
 (`reconcileBookIDIfMoved`, `applyBookRelocation`, `BookRecordRelocator`) must also rewrite the page keys stored with it —
 `PageLayoutOverride.pageKey`, `coverPageKey` / `shelfCoverPageKey`, `Bookmark.pageKey`, `BookReadingState.lastPageKey` — through
@@ -40,6 +38,7 @@ existence refresh, cover extraction and its launch preparation, auto-folder scan
 menu directory, collection reconciliation on book open. What stops and what deliberately does not (`BookRecordRelocator`,
 saved-data import/export/cleanup, following a moved book on open — `reconcileBookIDIfMoved` on all four stores together —
 and the "books this app knows" lookups behind Edit Metadata / Export / cleanup) is listed on `AppStores.init`;
+## new library-only work must check the flag there too
 **new library-only work must check the flag there too**, and must not fetch `CollectionItem`s while it is off — what stays on
 is only work that keeps saved data correct or a user action from failing. Work already running when a flag goes off re-checks it after
 every await before writing or prompting (`CollectionAutoFolderScanner.finishScan`, the launch "remove missing books" offer), and per-window

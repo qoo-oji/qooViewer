@@ -114,7 +114,7 @@ nonisolated extension IdentifiedRow {
 }
 
 /// 親を持つ表(段 5。提案 §6.8 の N5)。窓口が親への関係をつなぐ: 足すときは同じ親の子をまとめてつなぎ、消すときは親ごとにまとめて外してから
-/// 消し(1 冊ずつつなぐ・外すと、逆向きの配列を毎回書き直して 1 万冊で 7.9 秒 ―― CLAUDE.md)、親を消したら子と孫を写しからも消し、
+/// 消し(1 冊ずつつなぐ・外すと、逆向きの配列を毎回書き直して 1 万冊で 7.9 秒 ―― .claude/rules/dialogs-and-failures.md)、親を消したら子と孫を写しからも消し、
 /// 親の id が変わったらつなぎ替える。親のモデルの子の並びは、削除の連鎖(`deleteRule: .cascade`)を持つ関係であること。
 nonisolated protocol ChildRow: IdentifiedRow {
     associatedtype Parent: IdentifiedRow

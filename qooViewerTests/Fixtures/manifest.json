@@ -709,7 +709,7 @@
       "bytes": 523,
       "sha256": "1cd8e755eb6269a22fbe960c39c09a7eabd25eb8e9209a6edf5b4b42e0030b0d",
       "howMade": "make-legacy-zip.py utf8flag(build-fixtures.sh)。001.png、が.png(NFC)、が.png(NFD: か + U+3099)",
-      "purpose": "既知の限界(スキル platform-facts の archives-export.md): NFC と NFD の同名は後勝ちで 1 ページになる",
+      "purpose": "既知の限界(docs/13「既知の制限」): NFC と NFD の同名は後勝ちで 1 ページになる",
       "book": {
         "sortKeys": [
           "001.png",

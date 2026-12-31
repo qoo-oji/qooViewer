@@ -66,7 +66,7 @@ nonisolated final class Bookmark {
     /// 名前はEPUB対応時の名残でisEpubDerivedのままだが、PDFのアウトライン由来のブックマークにも
     /// 同じ意味で使う(SwiftDataの永続化属性のため、意味を広げた後付けのリネームは既存ユーザーの
     /// 保存済みデータで「編集ウインドウから隠されていたはずのEPUB取り込みブックマークが
-    /// 更新後に急に表示される」という見た目の後退を招く。詳細はCLAUDE.mdのSwiftData関連の
+    /// 更新後に急に表示される」という見た目の後退を招く。詳細は.claude/rules/persistence-and-saved-data.md のSwiftData関連の
     /// 注意点、およびBookLayoutSettings.hasEpubLayoutLockの同種のコメント参照)。
     ///
     /// ユーザー報告: 自動的に取り込んだブックマークは画像ビューアのブックマーク一覧としては
