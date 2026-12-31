@@ -228,6 +228,7 @@ protocol ArchiveReading {
     func entryUncompressedSize(at path: String) -> Int64?
     var residentDecompressionBufferBytes: Int { get }
     func entriesInArchiveOrder() throws -> [ArchiveEntryDescriptor]   // 書庫の中の順(全件を順に読むとき)
+    var listsAllEntries: Bool { get }   // 上の一覧が最後まで並んでいるか(zip だけ偽になりうる。展開は偽なら断る → 15 章)
     func readEntry(at path: String, _ body: (Data) throws -> Void) throws
 }
 ```

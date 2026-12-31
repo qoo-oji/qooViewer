@@ -228,14 +228,14 @@ nonisolated extension FileAccess {
     private static let enumeratorKeys: [URLResourceKey] = [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey]
 
     /// フォルダの項目の URL と `d_type` の種類(`DT_UNKNOWN` は nil)を読みながら渡す(`forEachItem`)。`body` が false を返したら
-    /// やめる。名前による絞り込み(点で始まる名前・付属の項目 `._*`)はここで。開けなければ `ItemProblem` を投げる。
+    /// やめる。名前による絞り込み(点で始まる名前・付属の項目 `._*`)はここで。開けない・読み切れなければ `ItemProblem` を投げる。
     private static func forEachDirectoryEntry(
         _ folder: URL, _ options: ListOptions, _ body: (URL, ItemKind?) throws -> Bool
     ) throws {
         let folderPath = folder.path
         let entries = try DirectoryEntries(folderPath)
         let base = URL(filePath: folderPath, directoryHint: .isDirectory)
-        while let (name, type) = entries.next() {
+        while let (name, type) = try entries.next() {
             if !options.includesHidden, name.hasPrefix(".") { continue }
             if options.includesHidden, !options.includesSystemCompanions, name.hasPrefix("._") { continue }
             let kind: ItemKind?
@@ -321,24 +321,34 @@ nonisolated extension FileAccess {
     }
 }
 
-/// 開いたフォルダの項目の名前と `d_type`(`readdir`。`.` と `..` は出さない)。開けなければ errno で投げる。
+/// 開いたフォルダの項目の名前と `d_type`(`readdir`。`.` と `..` は出さない)。開けない・読み切れなければ errno で投げる。
 nonisolated final class DirectoryEntries {
     private let directory: UnsafeMutablePointer<DIR>
+    private let path: String
 
     init(_ path: String) throws(ItemProblem) {
         guard let directory = opendir(path) else { throw ItemProblem(errno: errno, at: path) }
         self.directory = directory
+        self.path = path
     }
 
     deinit { closedir(directory) }
 
-    func next() -> (name: String, type: Int32)? {
-        while let entry = readdir(directory) {
+    /// 次の項目。終わりなら nil。**途中で読めなくなったら投げる** ―― `readdir` は失敗でも終わりと同じ NULL を返し、違いは `errno` にしか
+    /// 出ない。以前は見ておらず、読む間にボリュームが外れると途中までの一覧を全部と思った(2026-12-31 の監査。フォルダの結合が
+    /// 足りないまま成功になり、新規フォルダの取り消しが中身のあるフォルダを空とみなしえた)。
+    func next() throws(ItemProblem) -> (name: String, type: Int32)? {
+        while true {
+            errno = 0
+            guard let entry = readdir(directory) else {
+                let code = errno
+                guard code == 0 else { throw ItemProblem(errno: code, at: path) }
+                return nil
+            }
             let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
                 String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
             }
             if name != ".", name != ".." { return (name, Int32(entry.pointee.d_type)) }
         }
-        return nil
     }
 }
