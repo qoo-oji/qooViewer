@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import Synchronization
 
 extension Notification.Name {
     /// インスペクタがタグを変えた(同じ項目を見ているほかのウインドウのインスペクタが読み直す)。`object` は変えたパス。
@@ -92,7 +93,16 @@ final class HomeInspectorTagsModel: ObservableObject {
     /// 読み直しの番号(古い読み込みの結果で新しい表示を上書きしない)。
     private var readGeneration = 0
     /// 同じ項目への変更は順に 1 つずつ(続けて足したときに、前の変更を読まないまま書かない)。
-    private var edits: [URL: SerialWork] = [:]
+    private var edits: [URL: ItemEdits] = [:]
+
+    /// 1 つの項目への変更。
+    private final class ItemEdits {
+        let queue = SerialWork()
+        /// 列に並んでいる変更(頼まれた順。先頭は書いている途中かもしれない)。アプリの終了で書く(`finishEditsAtTermination`)。
+        var unfinished: [(isRefused: () -> Bool, write: @Sendable (borrowing FileAccess) throws -> [FinderTag])] = []
+        /// 読んでから書き終わるまでを 1 度に 1 つにする(終了の書き込みは列を通らないので、進行中の書き込みと重なると片方のタグが消えた)。
+        nonisolated let writing = Mutex(())
+    }
 
     /// 標準の色のメニューに出す名前の言語(`FinderTagColor.finderLocalization`。節を作るときに 1 回だけ引く ―― 設定と言語の照合なので、
     /// 欄に 1 文字打つたびの描き直しで引かない)。
@@ -181,12 +191,11 @@ final class HomeInspectorTagsModel: ObservableObject {
     /// それで判定すると前の項目への変更を黙って捨てていた。
     /// - Parameters:
     ///   - to: 変更する相手(nil なら画面が見せている相手)。
-    ///   - waits: 書き終わるまでその場で待つ(アプリの終了。`FileSystem.waitAtTermination`)。
     ///   - onLateFailure: 別の項目を選んだ後に失敗したとき(その項目の欄はもう無いので、呼ぶ側が別の形で知らせる)。
     /// - Returns: 書き終わるまでの Task(テストが待つ)。断ったら nil。
     @discardableResult
     func apply(
-        _ edit: FinderTagEdit, to explicitTarget: HomeInspectorTagTarget? = nil, waits: Bool = false,
+        _ edit: FinderTagEdit, to explicitTarget: HomeInspectorTagTarget? = nil,
         refusal: @escaping @MainActor (FinderTagStore.Location?) -> EditRefusal?,
         onLateFailure: @escaping @MainActor (HomeInspectorTagTarget) -> Void = { _ in }
     ) -> Task<Void, Never>? {
@@ -203,18 +212,18 @@ final class HomeInspectorTagsModel: ObservableObject {
             UserFeedback.beep()
             return nil
         }
+        let item = edits[target.url] ?? ItemEdits()
+        edits[target.url] = item
         // **ブロッキングする。**
         let write: @Sendable (borrowing FileAccess) throws -> [FinderTag] = { access in
-            try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
+            try item.writing.withLock { _ in
+                try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
+            }
         }
-        if waits {
-            _ = FileSystem.waitAtTermination { access in try? write(access) }
-            return nil
-        }
-        // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
-        let queue = edits[target.url] ?? SerialWork()
-        edits[target.url] = queue
-        return queue.add {
+        item.unfinished.append((isRefused: { refusal(location) != nil }, write: write))
+        // 弱く持たない: 窓を閉じるときの確定(`auxiliaryWindowPresence`)は、節が消えた後でも最後まで書く。
+        return item.queue.add {
+            defer { item.unfinished.removeFirst() }
             guard refusal(location) == nil else {
                 UserFeedback.beep()
                 return
@@ -235,6 +244,19 @@ final class HomeInspectorTagsModel: ObservableObject {
                 self.applyError = error as? FinderTagStore.WriteError ?? .failed(EIO)
                 // 読めなかった・効かなかったので、ファイルの今の値を見せ直す。
                 await self.reload()
+            }
+        }
+    }
+
+    /// 済んでいない変更を、書き終わるまでその場で待って書く(アプリの終了。この後はメインの Task が走らず、列は進まない)。
+    /// 書いている途中のものも頼まれた順にもう一度当てる(足す・外すは、済んでいれば何も変えない)。待つ上限は項目ごと
+    /// (1 つの場所が応答しなくても、ほかの項目は書く)。
+    func finishEditsAtTermination() {
+        for item in edits.values {
+            let writes = item.unfinished.filter { !$0.isRefused() }.map(\.write)
+            guard !writes.isEmpty else { continue }
+            _ = FileSystem.waitAtTermination { access in
+                for write in writes { _ = try? write(access) }
             }
         }
     }
@@ -348,7 +370,7 @@ struct HomeInspectorTagsSection: View {
                             .font(.callout)
                             .onSubmit { commitNewTag() }
                             .onTextEditingEnd { _ in commitNewTag() }
-                        // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(CLAUDE.md)。名前はタグの実体なので Finder の言語で出す。
+                        // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(.claude/rules/text-tooltips-surfaces.md)。名前はタグの実体なので Finder の言語で出す。
                         let localization = model.finderLocalization
                         Menu {
                             ForEach(FinderTagColor.menuOrder, id: \.self) { color in
@@ -408,25 +430,26 @@ struct HomeInspectorTagsSection: View {
         .auxiliaryWindowPresence { isPresented in
             if !isPresented { commitNewTag() }
         }
-        // アプリの終了。この後はメインの Task が走らないので、書き終わるのをその場で待つ。
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitNewTag(waits: true) }
+        .onFinishingWrites {
+            commitNewTag()
+            model.finishEditsAtTermination()
+        }
     }
 
     // MARK: - 足す
 
     /// - Parameter target: 確定する相手(nil なら画面が見せている相手。焦点が外れるのと選び直しが同じ更新で届いても、`self.target` はもう次の項目なので使わない)。
-    /// - Parameter waits: 書き終わるまで待つか(アプリの終了)。
-    private func commitNewTag(to target: HomeInspectorTagTarget? = nil, waits: Bool = false) {
+    private func commitNewTag(to target: HomeInspectorTagTarget? = nil) {
         let name = newTagName
         newTagName = ""
         guard name.nonBlank != nil else { return }
-        apply(.add(name: name), to: target, waits: waits)
+        apply(.add(name: name), to: target)
     }
 
-    private func apply(_ edit: FinderTagEdit, to target: HomeInspectorTagTarget? = nil, waits: Bool = false) {
+    private func apply(_ edit: FinderTagEdit, to target: HomeInspectorTagTarget? = nil) {
         // この節が消えた後(窓を閉じるときの確定)にも走る。節(View)は捕まえない。
         let (allowsEditing, preferences, locale, appState) = (allowsEditing, preferences, locale, appState)
-        model.apply(edit, to: target, waits: waits) { location in
+        model.apply(edit, to: target) { location in
             HomeInspectorTagsModel.refusal(
                 allowsEditing: allowsEditing, refusesFileChanges: preferences.refusesFileChanges,
                 fileBrowserEnabled: preferences.fileBrowserFeatureEnabled, location: location

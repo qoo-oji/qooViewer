@@ -894,7 +894,7 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
 
 - **離れたときに書く欄は、`@FocusState` の変化だけに頼らない**(2026-12-31)。メインが込み合って、焦点が入ったことがまだ SwiftUI に
   伝わっていない間に離れると、変化は届かず、打った値が書かれない(実測)。AppKit の編集の終わりを直に受ける(`onTextEditingEnd`・
-  `SelectAllTextField(onEndEditing:)`)。画面が消えるときに書く所は、アプリの終了でも書く(`Records.willFinishWritesNotification`)。ファイルに
+  `SelectAllTextField(onEndEditing:)`)。画面が消えるときに書く所は、アプリの終了でも書く(`onFinishingWrites`。自分の保存データの終了の知らせだけを受ける)。ファイルに
   触る書き込みは `FileSystem.waitAtTermination` で、上限付きで終わりを待つ。
 - **トーストは文の長さに応じた時間だけ出す**(2026-10-18、利用者の指摘「文章の長さに対して表示時間が短すぎる」。以前は一律 2 秒で、
   日本語ではおよそ 6 字しか読めなかった)。時間は `ToastDuration.duration(for:)` が決める: 気づくまでの 1 秒 + 漢字・かな 1 字あたり 1/6 秒 +

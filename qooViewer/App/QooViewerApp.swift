@@ -724,7 +724,7 @@ struct QooViewerApp: App {
         // 1. 本ごとの情報の編集 ―― ブックマーク・レイアウト → メタデータ → その規則(ファイル名の解析・シリーズと巻数の抽出)
         // 2. 本の書き出し ―― EPUB → PDF → CBZ(ファイルメニューと同じ順)
         // 3. 保存データの控えと戻し ―― 保存データの書き出し → 読み込み → コレクション表紙の書き出し → 読み込み
-        //    (保存データの JSON と表紙の zip の 2 つで環境が戻る。CLAUDE.md「The saved-data JSON is a backup」)
+        //    (保存データの JSON と表紙の zip の 2 つで環境が戻る。.claude/rules/persistence-and-saved-data.md)
         // 4. 削除 ―― 保存データの削除 → 履歴の削除
         // 5. メニューに出さないもの(`.commandsRemoved()`)
         // 新しい補助ウインドウを足すときは、宣言する位置で「ウインドウ」メニューのどこに並ぶかが決まることに気を付ける。
@@ -1583,7 +1583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // 窓口の実行者に残った書き込みを保存してから終わる(段 8。保存はメインの外で進むので、送ったままでは終了に間に合わないことがある。
         // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
-        // 終了の時に書く所(インスペクタの書きかけのメタデータ)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
+        // 終了の時に書く所(`onFinishingWrites` の画面。書きかけのメタデータ・タグなど)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
         records?.finishWritesBeforeTermination()
         // この起動の一時ファイルと、環境設定「リセット」の「すべて削除」の予約があれば実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKey・cleanUpAtTermination のコメント参照)。

@@ -49,9 +49,9 @@ struct TextEditingEndTests {
         #expect(await eventuallyHere { window.stores.metadataStore.metadata(forBookID: book.path)?.values.title == "Zed" })
     }
 
-    enum Leaving: CaseIterable { case focus, closing, quitting }
+    enum Leaving: CaseIterable { case focus, closing, quitting, closingThenQuitting }
 
-    @Test("インスペクタのタグ: 焦点を外す・ウインドウを閉じる・アプリを終えると、打ちかけの名前を足す", arguments: Leaving.allCases)
+    @Test("インスペクタのタグ: 焦点を外す・ウインドウを閉じる・アプリを終える・閉じてすぐ終えると、打ちかけの名前を足す", arguments: Leaving.allCases)
     func tag(_ leaving: Leaving) async throws {
         let window = try WindowHarness()
         defer { window.close() }
@@ -66,18 +66,18 @@ struct TextEditingEndTests {
         switch leaving {
         case .focus: window.window.makeFirstResponder(nil)
         case .closing: window.window.close()
-        case .quitting:
-            NotificationCenter.default.post(name: Records.willFinishWritesNotification, object: nil)
+        case .quitting, .closingThenQuitting:
+            // 「すべてのウインドウを閉じたら終了」では、閉じたときの書き込みがまだ並んだだけの間に終わりうる。
+            if leaving == .closingThenQuitting { window.window.close() }
+            window.stores.records.finishWritesBeforeTermination()
             // この後アプリは終わるので、知らせから戻った時点で書けている。
             #expect(tags() == ["Zed"])
         }
         #expect(await eventuallyHere { tags() == ["Zed"] })
     }
 
-    @Test("コレクションの設定: 出したままアプリを終えても、選んだ同期が残る")
-    func collectionSettingsAtTermination() async throws {
-        let window = try WindowHarness()
-        defer { window.close() }
+    /// 自動登録フォルダを持ち、同期はしていないコレクション。
+    private func syncableCollection(in window: WindowHarness) async throws -> CollectionRow {
         let store = window.stores.collectionStore
         try #require(await eventuallyHere { !store.libraries.isEmpty })
         let group = try #require(store.libraries.first)
@@ -86,11 +86,61 @@ struct TextEditingEndTests {
         let collection = try #require(store.collections(in: group).first)
         store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
         #expect(store.collection(withID: collection.id)?.autoFolderSyncs == false)
+        return collection
+    }
+
+    @Test("コレクションの設定: 出したままアプリを終えても、選んだ同期が残る")
+    func collectionSettingsAtTermination() async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let collection = try await syncableCollection(in: window)
         window.show(CollectionSettingsPopover(collectionID: collection.id))
         try await window.press("Sync with This Folder")
         #expect(store.collection(withID: collection.id)?.autoFolderSyncs == false)
-        NotificationCenter.default.post(name: Records.willFinishWritesNotification, object: nil)
+        window.stores.records.finishWritesBeforeTermination()
         #expect(store.collection(withID: collection.id)?.autoFolderSyncs == true)
+        #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
+    }
+
+    @Test("コレクションの設定: 出したままウインドウごと閉じても、選んだ同期が残る")
+    func collectionSettingsClosedWithTheWindow() async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let collection = try await syncableCollection(in: window)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.press("Sync with This Folder")
+        window.window.close()
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.autoFolderSyncs == true })
+    }
+
+    @Test("コレクションの設定: Return で決めたフォルダを書き終える前にアプリを終えても、そのフォルダが残る")
+    func collectionFolderQueuedAtTermination() async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        try #require(await eventuallyHere { !store.libraries.isEmpty })
+        let group = try #require(store.libraries.first)
+        let book = try FixtureFolder.make(at: window.app.temporary.file("books/Sample Book"), pages: [.init("1.png", number: 1)])
+        store.createCollection(name: "Shelf A", in: group, items: [try #require(CollectionStore.makePendingItem(for: book))])
+        let collection = try #require(store.collections(in: group).first)
+        // 前に選んだフォルダが応答せず、列が進まない。
+        let responds = OneShotSignal()
+        store.folderChanges.add { _ = await responds.wait() }
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        let path = book.deletingLastPathComponent().path
+        let field = try await type(path, in: window)
+        // 打ったパスが下書きに入った(在ると分かったときだけ押せる)。
+        try await window.waitForScreen("打ったパスが入らない") { $0.button("Grant Access")?.isEnabled == true }
+        // 面は出たときに焦点を自分へ移すので、欄に入り直して決める。
+        try window.type(path, into: field).insertNewline(nil)
+        try #require(await eventuallyHere { store.folderChanges.tasks.count > 1 })
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == nil)
+        window.stores.records.finishWritesBeforeTermination()
+        #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
+        responds.fire()
+        await store.folderChanges.settle()
         #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
     }
 

@@ -20,11 +20,11 @@ import SwiftUI
 /// アクセス権が無いときの1行だけで、あれは飾りではなく「設定は入っているのに何も起きない」
 /// 状態を画面から読めるようにするためのもの(CollectionAutoFolderRow参照)。
 ///
-/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
+/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md)。
 struct CollectionSettingsPopover: View {
     /// **モデルの参照ではなくidで持ち、使うたびに引き直す**(監査で指摘 2026-09-13)。
     /// 開いている間に別のウインドウがこのコレクションを消すと、一覧側が組み変わってこの面が
-    /// 閉じ、`onDisappear`の書き込み(commitDraft)が走る。参照を持ったままだと、そこで
+    /// 閉じ、閉じたときの書き込み(commitDraft)が走る。参照を持ったままだと、そこで
     /// 削除済みのSwiftDataモデルに触れて落ちうる(他の画面が削除・リネームの対象をidで
     /// 持っているのと同じ理由。CollectionGridView.renamingCollectionID参照)。
     let collectionID: UUID
@@ -74,8 +74,10 @@ struct CollectionSettingsPopover: View {
         // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
-        .onDisappear { commitDraft() }
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitDraft(atTermination: true) }
+        .auxiliaryWindowPresence { isPresented in
+            if !isPresented { commitDraft() }
+        }
+        .onFinishingWrites { commitDraft(atTermination: true) }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)
@@ -95,9 +97,11 @@ struct CollectionSettingsPopover: View {
     ///
     /// - Parameter atTermination: 面を出したままアプリを終える。下の列はこの後もう進まないので、その場で書く(走査は次の起動でする)。
     private func commitDraft(atTermination: Bool = false) {
-        let chosenSyncs = draftSyncs == loadedSyncs ? nil : draftSyncs
+        // 終了では、確定済みでも列に残っている変更は書かれないので、下書きを丸ごと書く。
+        let writesAll = atTermination && !collectionStore.folderChanges.isEmpty
+        let chosenSyncs = draftSyncs == loadedSyncs && !writesAll ? nil : draftSyncs
         loadedSyncs = draftSyncs
-        let choseFolder = draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
+        let choseFolder = writesAll || draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
         loadedFolder = draftFolder
         let id = collectionID
         let folder = draftFolder

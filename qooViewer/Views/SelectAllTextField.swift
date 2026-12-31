@@ -70,37 +70,43 @@ struct SelectAllTextField: NSViewRepresentable {
         }
     }
 
+    /// 閉包を切る(ClickZoneArea.dismantleNSView のコメント参照)。
+    static func dismantleNSView(_ nsView: NSTextField, coordinator: Coordinator) {
+        nsView.delegate = nil
+        coordinator.parent = nil
+    }
+
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
-        var parent: SelectAllTextField
+        var parent: SelectAllTextField?
         private var isCancelling = false
         init(_ parent: SelectAllTextField) { self.parent = parent }
 
         func controlTextDidChange(_ obj: Notification) {
             guard let field = obj.object as? NSTextField else { return }
-            parent.text = field.stringValue
+            parent?.text = field.stringValue
         }
 
         /// Return(改行)キーで確定(Save)できるようにする。TextField(SwiftUI)の
         /// .onSubmitに相当する挙動をNSTextFieldDelegate経由で実現する。
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             let isReturn = commandSelector == #selector(NSResponder.insertNewline(_:))
-            if parent.onEndEditing != nil, isReturn || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            if parent?.onEndEditing != nil, isReturn || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
                 isCancelling = !isReturn
                 control.window?.makeFirstResponder(nil)
                 return true
             }
-            if isReturn { parent.onSubmit() }
+            if isReturn { parent?.onSubmit() }
             return isReturn
         }
 
         func controlTextDidEndEditing(_ obj: Notification) {
             let isCancelled = isCancelling
             isCancelling = false
-            parent.onEndEditing?(isCancelled)
+            parent?.onEndEditing?(isCancelled)
         }
     }
 }

@@ -34,7 +34,13 @@ extension View {
         auxiliaryWindowPresence { isPresented in
             if !isPresented { commit() }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commit() }
+        .onFinishingWrites(commit)
+    }
+
+    /// アプリの終了で、窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に呼ぶ。受けるのは**この画面の保存データの知らせ
+    /// だけ** ―― テストは 1 つのプロセスに保存データをいくつも持ち、よそのテストの終了で書いていた(2027-01-01)。
+    func onFinishingWrites(_ write: @escaping () -> Void) -> some View {
+        modifier(FinishingWrites(write: write))
     }
 
     /// 機能のスイッチが OFF の間は出しておかない補助ウインドウ(自動リネームの設定・コレクションの管理。2026-12-30 に自動リネームから
@@ -45,6 +51,15 @@ extension View {
         _ feature: KeyPath<AppPreferences, Bool>, windowID: String, dropSheet: @escaping () -> Void
     ) -> some View {
         modifier(ClosesWhileOff(feature: feature, windowID: windowID, dropSheet: dropSheet))
+    }
+}
+
+private struct FinishingWrites: ViewModifier {
+    let write: () -> Void
+    @Environment(\.records) private var records
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification, object: records)) { _ in write() }
     }
 }
 

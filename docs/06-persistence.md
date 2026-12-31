@@ -87,7 +87,7 @@
   またぐ処理は、`await` の前と後で保存が分かれる。ページ送りは 1 回ごとに保存する(デバウンスはメインで保存していた頃に画像の更新を
   遅らせないためのもので、保存はもうメインの外 ―― 1,000 回のページ送りでメインが書き込みの口に使う時間 0.0037 秒 → 0.0032 秒)。
 - 保存を待つのは、保存できたかを使う所(元を消す移行は失敗なら元を残す・表紙の分離の移行の済み印)と、終了
-  (`applicationWillTerminate` が `finishWritesBeforeTermination` で、終了の時に書く所 ―― インスペクタの書きかけのメタデータ ―― に
+  (`applicationWillTerminate` が `finishWritesBeforeTermination` で、終了の時に書く所(画面は `onFinishingWrites`。書きかけのメタデータ・タグ、コレクションの設定など)に
   `Records.willFinishWritesNotification` で書かせてから、残った仕事と保存を待つ。終了の時に書く所は `NSApplication.willTerminateNotification`
   を受けない ―― 保存を待つ AppDelegate より後に呼ばれ、書いた行の保存の予約が回らないまま終わる。2026-12-17 のレビュー)とテストだけ
   (`waitForWrites()`。保存できたか、保存するものが無ければ true)。

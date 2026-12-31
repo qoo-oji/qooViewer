@@ -61,11 +61,14 @@ struct ClickWatch: NSViewRepresentable {
     func makeNSView(context: Context) -> ClickWatchNSView { ClickWatchNSView(events: events, releases: releases) }
 
     func updateNSView(_ nsView: ClickWatchNSView, context: Context) {}
+
+    /// 閉包を切る(ClickZoneArea.dismantleNSView のコメント参照)。
+    static func dismantleNSView(_ nsView: ClickWatchNSView, coordinator: ()) { nsView.releases = nil }
 }
 
 final class ClickWatchNSView: NSView {
     private let events: NSEvent.EventTypeMask
-    private let releases: @MainActor (NSRect, NSWindow, NSEvent) -> Bool
+    fileprivate var releases: (@MainActor (NSRect, NSWindow, NSEvent) -> Bool)?
     /// ビューが外れた知らせの来ないまま手放されても、持ち主と一緒に外れる(2026-10-25 のリークの点検)。
     private let clickMonitor = EventMonitor()
 
@@ -88,7 +91,7 @@ final class ClickWatchNSView: NSView {
             if let self, let window, event.window === window, let field = window.editedField,
                !WindowActivationClickFilter.shared.isActivationClick(event) {
                 let area = convert(bounds, to: nil)
-                if area.intersects(field.convert(field.bounds, to: nil)), releases(area, window, event) {
+                if area.intersects(field.convert(field.bounds, to: nil)), releases?(area, window, event) == true {
                     if event.type == .keyDown {
                         // キーは先に欄へ届ける(確定・Esc の処理は欄がする)。
                         DispatchQueue.main.async { if window.editedField === field { window.makeFirstResponder(nil) } }
@@ -122,10 +125,13 @@ private struct TextEditingEndWatch: NSViewRepresentable {
     func makeNSView(context: Context) -> TextEditingEndWatchNSView { TextEditingEndWatchNSView(action: action) }
 
     func updateNSView(_ nsView: TextEditingEndWatchNSView, context: Context) { nsView.action = action }
+
+    /// 閉包を切る(ClickZoneArea.dismantleNSView のコメント参照)。
+    static func dismantleNSView(_ nsView: TextEditingEndWatchNSView, coordinator: ()) { nsView.action = nil }
 }
 
 private final class TextEditingEndWatchNSView: NSView {
-    var action: (NSWindow) -> Void
+    var action: ((NSWindow) -> Void)?
     private var observation: AnyCancellable?
 
     init(action: @escaping (NSWindow) -> Void) {
@@ -134,7 +140,7 @@ private final class TextEditingEndWatchNSView: NSView {
         observation = NotificationCenter.default.onMain(NSControl.textDidEndEditingNotification) { [weak self] note in
             guard let self, let window, let field = note.object as? NSTextField, field.window === window,
                   convert(bounds, to: nil).intersects(field.convert(field.bounds, to: nil)) else { return }
-            self.action(window)
+            self.action?(window)
         }
     }
 

@@ -322,7 +322,7 @@ struct FinderTagStoreTests {
     }
 
     // exFAT のテストは置かない: タグは `._名前` に入り、作業フォルダを消すときに `._` だけ残るフォルダの rmdir でカーネルが固まりうる
-    // (CLAUDE.md の FAT/exFAT の注意)。exFAT の足す・外す・全部外すは使い捨てのイメージで実測した(docs/14「インスペクタ」の「タグ」)。
+    // (.claude/rules/changing-user-files.md の FAT/exFAT の注意)。exFAT の足す・外す・全部外すは使い捨てのイメージで実測した(docs/14「インスペクタ」の「タグ」)。
 }
 
 /// 閉包から書き換える値(`var` を捕まえると `@Sendable` 扱いの閉包で CI だけ落ちる)。
@@ -638,6 +638,57 @@ struct HomeInspectorTagsModelTests {
         #expect(index("wrote a.cbz") < index("turn B a.cbz"))
         #expect(FinderTagStore.read(at: targets[0].url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
         #expect(FinderTagStore.read(at: targets[1].url) == .tags([FinderTag(rawValue: "A")]))
+    }
+
+    @Test("アプリの終了: 順番を待っている変更も、打ちかけの名前と一緒に書いてから終わる")
+    func terminationWritesQueuedEdits() async throws {
+        let folder = try TemporaryDirectory()
+        let targets = ["a.cbz", "b.cbz"].map { HomeInspectorTagTarget(url: folder.url.appendingPathComponent($0)) }
+        for target in targets { FileManager.default.createFile(atPath: target.url.path, contents: Data()) }
+        let model = HomeInspectorTagsModel()
+        for target in targets { await model.load(target) }
+        // ここから先はメインを譲らない(終了の手続きと同じく、並べた仕事は始まらない)。
+        let queued = [("A", targets[0]), ("A", targets[1]), ("B", targets[0])].map { name, target in
+            model.apply(.add(name: name), to: target) { _ in nil }
+        }
+        model.finishEditsAtTermination()
+        #expect(FinderTagStore.read(at: targets[0].url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
+        #expect(FinderTagStore.read(at: targets[1].url) == .tags([FinderTag(rawValue: "A")]))
+        for task in queued { await task?.value }
+    }
+
+    @Test("アプリの終了の書き込みは、進行中の書き込みと重ならない(どちらのタグも残る)")
+    func terminationDoesNotOverlapTheRunningWrite() async throws {
+        let folder = try TemporaryDirectory()
+        // 重なる間は短いので、ファイルを替えて繰り返す。
+        for number in 0..<60 {
+            let target = HomeInspectorTagTarget(url: folder.url.appendingPathComponent("\(number).cbz"))
+            FileManager.default.createFile(atPath: target.url.path, contents: Data())
+            let model = HomeInspectorTagsModel()
+            await model.load(target)
+            let asked = MainActorBox(0)
+            let ending = MainActorBox<Task<Void, Never>?>(nil)
+            await model.apply(.add(name: "A")) { _ in
+                asked.value += 1
+                // 順番が来た。この直後に書き始めてメインを譲るので、そこで終了の手続きが走る。
+                if asked.value == 2 {
+                    ending.value = Task {
+                        let typed = model.apply(.add(name: "B")) { _ in nil }
+                        model.finishEditsAtTermination()
+                        // 終わった時点で両方が書けている。
+                        #expect(FinderTagStore.read(at: target.url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
+                        await typed?.value
+                    }
+                }
+                return nil
+            }?.value
+            await ending.value?.value
+            guard case .tags(let tags) = FinderTagStore.read(at: target.url) else {
+                Issue.record("読めない")
+                return
+            }
+            #expect(tags.map(\.name).sorted() == ["A", "B"])
+        }
     }
 
     @Test("ネットワーク越しの読みは 1 度に 1 本。選び直しでスレッドを増やさず、返った後に読むのは最新の頼みだけ")

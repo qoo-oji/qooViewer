@@ -15,7 +15,7 @@ paths:
 **Rows** (docs/06「行の窓口」)
 - One shared `ModelContext`, owned by `RecordExecutor`. No `mainContext`, `.modelContainer`, `.modelContext` or second context.
 - Read and write value rows by `RecordID` through `Records`; never touch a table's `@Model` outside. A held row does not see later changes: re-read it.
-- Features never call a save; each write queues its own. Wait with `waitForWrites()` only in code that uses the result, at termination and in tests. Late writers use `willFinishWritesNotification`, never `willTerminateNotification`.
+- Features never call a save; each write queues its own. Wait with `waitForWrites()` only in code that uses the result, at termination and in tests. Views that write at quit use `.onFinishingWrites`, other late writers `willFinishWritesNotification` with their own `Records` as the object, never `willTerminateNotification`.
 - `OwnedRow` tables are created only with `Records.insert(_:anchors:)`. Insert many rows of one book as one array.
 - Bookmark rows are written only by `BookmarkStore`, reading-state rows only by `ReadingStates`.
 - Users of data loaded at launch wait for it (`MetadataRulesStore.waitUntilLoaded`, `CollectionCoverExtractor.waitUntilPrepared`).
