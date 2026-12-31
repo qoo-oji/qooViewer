@@ -407,7 +407,7 @@ final class AppPreferences: ObservableObject {
     /// FileBrowserImageFileOpenAction の型コメント)。
     @Setting("qooViewer.pref.fileBrowser.imageFileOpenAction", .fileBrowser)
     var fileBrowserImageFileOpenAction: FileBrowserImageFileOpenAction = .wholeFolder
-    /// アイコン表示で動画の絵を作るか(QuickLook。既定ON、段階 7b)。**よく使う項目の中の動画を裏で先に作っておくのも、
+    /// アイコン表示で動画の絵を作るか(既定ON、段階 7b)。**よく使う項目の中の動画を裏で先に作っておくのも、
     /// この 1 つで切り替える**(ユーザーの判断 2026-09-14。行を分けない)。OFF にすると動画は種類のアイコンに戻り、
     /// 先に作る掃引も止まる(作り済みの絵はディスクキャッシュに残り、刈り込み・削除は本の絵と同じ)。
     @Setting("qooViewer.pref.fileBrowser.videoThumbnailsEnabled", .fileBrowser) var fileBrowserVideoThumbnailsEnabled = true

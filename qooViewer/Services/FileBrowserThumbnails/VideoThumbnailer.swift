@@ -1,10 +1,11 @@
 import CoreGraphics
+import CoreMedia
 import Foundation
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
 
 /// 動画の絵を作る口(改善要望7 段階 7b、2026-09-14。qooLibrary の `VideoThumbnailLoading` を写したもの)。
-/// テストは作り物を差し込む(実物は入っている QuickLook 拡張と実物の動画に左右されるので、自動テストの対象にしない)。
+/// テストは作り物を差し込む(実物は入っている拡張に左右される。自動テストの対象にする実物は、OS のデコーダで直接作る絵だけ)。
 nonisolated protocol VideoThumbnailLoading: Sendable {
     /// 長辺 `maxPixelSize` 程度の絵。作れなければ nil。**呼び出し側のアクターの上で重い仕事をしないこと**
     /// (Approachable Concurrency の nonisolated async は呼び出し側のアクターで走る)。
@@ -19,7 +20,15 @@ nonisolated enum VideoThumbnailer {
     /// ディスクキャッシュの鍵に付ける、動画の絵の作り方の世代(`FileBrowserThumbnailKey.ofVideo`)。**作り方を変えたら変える。**
     /// 2: 縦横比を mkv 以外でも合わせる(2026-09-29。それまでの絵は QLMedia の入った機で正方形に伸びていた)。
     /// 本・画像の絵まで作り直させないよう、鍵全体の世代(`FileBrowserThumbnailKey.generation`)は上げない。
-    static let cacheVariant = "video:2"
+    /// 3: AVFoundation で直接作るのを先にし、採る場面を揃える(2026-12-31)。
+    static let cacheVariant = "video:3"
+
+    /// 絵にする場面: 10 秒と尺の半分の早いほう。尺が分からなければ先頭。**macOS の標準の動画サムネイルと同じ**
+    /// (2026-12-31、尺 1〜300 秒の合成の動画で実測)。冒頭は黒い画面やロゴのことが多い。
+    static func pictureTime(duration: CMTime) -> CMTime {
+        guard duration.isNumeric, duration.seconds > 0 else { return .zero }
+        return CMTime(seconds: min(10, duration.seconds / 2), preferredTimescale: 600)
+    }
 
     /// 動画の名前か。**入っているアプリに左右される**(mkv の `.movie` への準拠は、mkv を扱うアプリがあるときだけ)。
     /// ―― それで困らない: 扱うアプリが無ければ、どのみち絵は作れない。
@@ -30,10 +39,10 @@ nonisolated enum VideoThumbnailer {
     }
 }
 
-/// `QLThumbnailGenerator` で作る(qooLibrary の `QLVideoThumbnailLoader`)。mp4 / mov などは OS の標準で作れる。
+/// `QLThumbnailGenerator` で作る(qooLibrary の `QLVideoThumbnailLoader`)。`AssetVideoThumbnailLoader` が作れなかったときだけ働く。
 ///
 /// ■ mkv は入っている QuickLook 拡張しだい
-/// qooLibrary の比較(2026-08): QLVideo 3.x はサムネイルの拡張点を持たず 102 で失敗、QLCodec-mkv は同時に頼むと
+/// qooLibrary の比較(2026-08): QLVideo 3.x はサムネイルの拡張点を持たず 102 で失敗(だから直接作る ―― `AssetVideoThumbnailLoader`)、QLCodec-mkv は同時に頼むと
 /// **別のファイルの絵と入れ替わり、上下も逆**、**QLMedia(App Store)は正しい** ―― ただし要求の大きさへ引き伸ばすので、
 /// 縦横比を読んで要求の大きさを合わせる。どれも無ければ mkv は種類のアイコンのまま。
 ///
@@ -74,9 +83,10 @@ nonisolated struct QuickLookVideoThumbnailLoader: VideoThumbnailLoading {
     }
 }
 
-/// 複数の作り方を順に試し、最初にできた絵を返す。既定は **QuickLook → `hev1` の再タグ付け**。
+/// 複数の作り方を順に試し、最初にできた絵を返す。既定は **AVFoundation で直接 → QuickLook → `hev1` の再タグ付け**(2026-12-31)。
 ///
-/// QuickLook を先にするのは、フレームの選び方・縦横比・ハードウェアの復号を OS に任せられるうちは任せたいから。
+/// 直接作るのを先にするのは、QLVideo(Media Extensions)と QLMedia(QuickLook 拡張)の両方が入っていれば QLVideo を使うため(ユーザーの
+/// 判断)。どれが入っているかは調べず、作れなければ次へ進む。QLMedia が全部の動画を引き伸ばす機でも、OS が読める動画は通らずに済む。
 /// 再タグ付けは `hev1` に絞った最小限の代わりの経路で、対象外のファイルはトラックの情報を読むだけで nil を返す。
 nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
     /// private にしないのは、既定の並びをテストで確かめるため。
@@ -94,6 +104,6 @@ nonisolated struct CompositeVideoThumbnailLoader: VideoThumbnailLoading {
 
 nonisolated extension CompositeVideoThumbnailLoader {
     init() {
-        self.init(loaders: [QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
+        self.init(loaders: [AssetVideoThumbnailLoader(), QuickLookVideoThumbnailLoader(), RetaggedHEVCThumbnailLoader()])
     }
 }

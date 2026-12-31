@@ -20,15 +20,11 @@ import VideoToolbox
 /// 2. 元の format description の extensions(`hvcC` を含む)をそのまま使い、subtype だけ `hvc1` で作り直す
 /// 3. 同じデータに新しい description を付けたサンプルを組み、`VTDecompressionSession` に渡す(VideoToolbox は受け付ける)
 ///
-/// QuickLook が失敗したときだけ働く(`CompositeVideoThumbnailLoader`)。
+/// 直接作るのも QuickLook も失敗したときだけ働く(`CompositeVideoThumbnailLoader`)。
 nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
     private let timeoutSeconds: Double
     /// キーフレームを探して読むサンプルの数の上限。
     private let keyframeScanLimit: Int
-
-    /// 探し始める位置(尺に対する割合と、その上限の秒)。冒頭は黒い画面やロゴのことが多い。
-    static let seekFraction = 0.1
-    static let seekCapSeconds = 120.0
 
     init(timeoutSeconds: Double = VideoThumbnailer.timeoutSeconds, keyframeScanLimit: Int = 600) {
         self.timeoutSeconds = timeoutSeconds
@@ -66,17 +62,7 @@ nonisolated struct RetaggedHEVCThumbnailLoader: VideoThumbnailLoading {
             }
             guard let retagged = retaggedFormatDescription
             else { return nil }
-            let start: Double
-            if let duration = try? await asset.load(.duration), duration.isNumeric {
-                let seconds = CMTimeGetSeconds(duration)
-                if seconds.isFinite, seconds > 0 {
-                    start = min(seconds * Self.seekFraction, Self.seekCapSeconds)
-                } else {
-                    start = 0
-                }
-            } else {
-                start = 0
-            }
+            let start = VideoThumbnailer.pictureTime(duration: (try? await asset.load(.duration)) ?? .invalid).seconds
             // AVURLAsset / AVAssetTrack は Sendable ではない。借りたスレッド 1 本へ渡して、そこだけで触る。
             let box = AssetBox(asset: asset, track: track)
             return await FileSystem.run { (_: borrowing FileAccess) -> DecodedImage? in

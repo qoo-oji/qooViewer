@@ -1774,7 +1774,7 @@ Finder のエイリアスを作り、作ったものを選ぶ(Finder と同じ�
 アイコン表示のセルに、本・画像・画像を直接持つフォルダ・動画の**中の絵**を出す(リストとツリーは種類のアイコンのまま。ユーザーの判断。
 アプリケーションのアイコンだけはリストにも出す ―― 下の「アプリケーションのアイコン」)。
 コードは `Services/FileBrowserThumbnails/{BookThumbnailer, FileBrowserThumbnailDiskCache, FileBrowserThumbnailProvider}.swift` と
-`Views/FileBrowser/FileBrowserIconView.swift` の `FileBrowserIconItem` / `FileBrowserIconCellView`。動画(7b)は同じフォルダの `VideoThumbnailer` / `RetaggedHEVCThumbnailLoader` /
+`Views/FileBrowser/FileBrowserIconView.swift` の `FileBrowserIconItem` / `FileBrowserIconCellView`。動画(7b)は同じフォルダの `VideoThumbnailer` / `AssetVideoThumbnailLoader` / `RetaggedHEVCThumbnailLoader` /
 `MediaContainerSniffer` / `MatroskaDimensionReader` / `FileBrowserVideoThumbnailWarmer`(下の「動画」)。
 
 - **どこから持ってくるか**(決定事項 Q5): コレクションに登録済みで表紙ができている本は**その表紙**(`CollectionCoverStore` の JPEG。本は読まない)。
@@ -1954,15 +1954,25 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   提供役がこの値を `includesVideo` として写して配る ―― アイコン表示に `AppPreferences` を観測させると、どの設定が変わってもグリッド全体の
   body が作り直されるため。
 - **作り方**(`CompositeVideoThumbnailLoader`、上から順に、できたところで止まる):
-  1. `QuickLookVideoThumbnailLoader`: `QLThumbnailGenerator`(`.thumbnail`、長辺 512)。頼む手順はホームのインスペクタと共通の `QuickLookThumbnail.generate`:
+  1. `AssetVideoThumbnailLoader`(2026-12-31): **AVFoundation で直接作る**。mp4 / mov などは OS のデコーダで、mkv などは入っている
+     Media Extensions(QLVideo 3.x など)で読む。QuickLook に頼むだけでは足りない ―― macOS の動画のサムネイル拡張は、頼みに非公開の指定
+     (`thirdPartyVideoDecodersAllowed`)があるときだけ Media Extensions を使い、Finder の頼みには付くが公開の口からは付けられない(102 で失敗。
+     同じ拡張のプロセスが先に Finder の頼みを受けていれば通ることもあるが、当てにできない)。自分のプロセスで使う登録
+     (`MTRegisterProfessionalVideoWorkflowFormatReaders` / `VTRegisterProfessionalVideoWorkflowVideoDecoders`)は公開 API で、サンドボックスの中でも
+     効く。Apple のヘッダは映像制作のアプリ向けとし、通信が中心のアプリには勧めていない。
+     - **採る場面**は macOS の標準と同じ: 埋め込みのカバー画像、無ければ 10 秒と尺の半分の早いほう(`VideoThumbnailer.pictureTime`。3 とも共通)。
+     - **実体と拡張子が食い違うファイル**は、`AVAssetResourceLoader` で本当の型を伝えながら自分で読んで渡す(`MislabeledVideoSource`)。
+       AVFoundation は形式を拡張子から決め、MIME 型の指定と記号リンクは Media Extensions の形式には効かなかった(実測)。
+     - QuickLook より先にするのは、**QLVideo と QLMedia の両方があれば QLVideo を使う**ため(ユーザーの判断)。どれが入っているかは調べない。
+  2. `QuickLookVideoThumbnailLoader`(QLMedia など、QuickLook 拡張だけが読める動画のため): `QLThumbnailGenerator`(`.thumbnail`、長辺 512)。頼む手順はホームのインスペクタと共通の `QuickLookThumbnail.generate`:
      完了・8 秒の期限(`FileSystem.withDeadline`)・取り消しのうち最初の 1 つで戻り、残った頼みは `cancel` する。
      先頭 16 バイトで実体を見て(`MediaContainerSniffer`)、**拡張子と食い違うときだけ** `Request.contentType` にシステムの具体的な型を渡す
      (`.mp4` を名乗る mkv、`.mkv` を名乗る mp4。`UTType(filenameExtension:)` は未知の拡張子にも `dyn.` の型を返すので `.movie` 準拠で弾く)。
      要求の大きさは**表示の縦横比**に合わせる(下の「縦横比」)。
-  2. `RetaggedHEVCThumbnailLoader`: **`hev1` の HEVC**(AVFoundation が入口で断り、QuickLook も Finder も作れない。ffmpeg の libx265 の
+  3. `RetaggedHEVCThumbnailLoader`: **`hev1` の HEVC**(AVFoundation が入口で断り、QuickLook も Finder も作れない。Media Extensions があっても同じ。ffmpeg の libx265 の
      既定)。素通しの `AVAssetReaderTrackOutput` でキーフレームを取り出し、format description の subtype だけ `hvc1` にして
      `VTDecompressionSession` で復号する。対象外のファイルはトラックの情報を読むだけで nil。これも 8 秒の期限(`FileSystem.withDeadline`)。
-- **縦横比**(2026-09-29、ユーザー要望): QLMedia は絵を**要求した大きさへそのまま引き伸ばして**返す。QLMedia の入った機では mp4 / mov を
+- **QuickLook に頼むときの縦横比**(2026-09-29、ユーザー要望。直接作る絵は初めから表示の比になる): QLMedia は絵を**要求した大きさへそのまま引き伸ばして**返す。QLMedia の入った機では mp4 / mov を
   含む**すべての動画**の絵を QLMedia が作る(実測: 640×360 の動画 37 本 ―― mp4・mov・m4v・3gp・mkv・webm・avi・wmv・flv・ts・mpg・vob・
   ogv・rm・dv ―― に正方形を頼むと、どれも中の円が 0.56 倍の楕円になった)。以前は実体が Matroska のときだけ縦横比を合わせていたので、
   ほかの形式は正方形に伸びていた。
@@ -1992,7 +2002,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
   - **読めないもの**(正方形で頼む): MXF、HEVC の ts、`onMetaData` の無い FLV、Theora 以外の Ogg、画素の縦横比を映像のビットストリームの
     中にだけ持つもの(MPEG-4 Part 2 の AVI で `vprp` の無いものなど。画素数の比になる)。このうち MXF と H.264 / HEVC の ts は、この機では
     QLMedia が絵を作れなかった(102)。
-- **mkv**: OS の標準では作れず、**動く QuickLook 拡張があれば出る**(qooLibrary の比較で採用できたのは QLMedia。QLVideo 3.x は拡張点が無く、
+- **mkv**: OS の標準では作れず、**Media Extensions(QLVideo 3.x)か、動く QuickLook 拡張があれば出る**(qooLibrary の比較で採用できた QuickLook 拡張は QLMedia。
   QLCodec-mkv は同時に頼むと絵が入れ替わり上下も逆)。拡張が無ければ種類のアイコンのまま。
 - **提供役での扱い**: 本と同じディスクキャッシュ・同じ鍵・同じ同時 4 件。コレクションの表紙は探さない。**実体が手元に無いファイル**
   (`SF_DATALESS`。iCloud などに追い出されたもの)は作らない ―― QuickLook が読むと頼まれていないダウンロードが始まる。こちらは
@@ -2172,7 +2182,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | `FileBrowserTreeWatchPlanTests` | ツリーの見張りの表(リンクを含む根の下の行への知らせの読み替え・同じ実体を 2 つの根で出したとき・頭が文字列として重なるだけのフォルダ・解いたパスでの重なりの判定・ディスクでの根の書き方・リンクの先がネットワーク上の根には触れず見張らない・循環するリンク・調べている最中の根)、「フォルダへ移動…」のディスク上の書き方(大小文字・NFD・記号リンクは解かない・無い階層) |
 | `FileBrowserThumbnailTests` | 絵の種類の判定(パッケージ・記号リンクとエイリアスは先のアイコン・保護下の場所・ネットワーク越しのフォルダ)、記号リンクの先の字面の解決、利用者の操作の解決(場所を選ばない・無い先)、先を読んでよい場所の規則(ネットワーク越し・繋がっていないボリューム・保護下・同じ保護下の中)、エイリアスの記録されたパスと動いた先の追跡、一覧のエイリアスの印、先のアイコン+バッジの描画と提供役の段、先が本なら先と同じ絵を同じキャッシュで出すこと・表紙の指定に追従すること、台帳の全書庫で選ぶエントリが 1 ページ目と一致、zip の除外と正準順、画像の無い・壊れた書庫、フォルダの直下だけ・隠しファイル、EPUB の spine の先頭と PDF の 1 ページ目、画像の縮小、透明な地の白、鍵(名前を変えても同じ・中身が変われば別)、ディスクキャッシュの往復と OFF で消えること、提供役のメモリ・ディスクの当たり・シークレットウインドウの頼みはディスクへ書かず読むだけ・作れなかった絵を覚える・同時の要求をまとめる・取り消し、段、同じリンクを待つセルの束ねと断られたリンクの記憶(ボリュームの着脱まで)、決められないだけのリンクは覚えないこと、取り消されたセル |
 | `VideoDimensionReaderTests` | 動画の表示の縦横(2026-09-29): ffmpeg で作った実物 13 本(`Fixtures/video/`: mp4・mkv・avi・wmv・flv・ogv・rm、画素の縦横比つき・回転つき)から読めること、別の拡張子を名乗る mp4、動画でないファイル、途中で切れた・大きさの欄を細工したヘッダで落ちないこと、Matroska の `DisplayWidth` と単位、頼む大きさ、比の違う絵の縮め直し、動画の絵の鍵の世代 |
-| `FileBrowserVideoThumbnailTests` | 動画(段階 7b): コンテナの見分け方(qooLibrary の実機の先頭バイト列)・宣言し直す型と `dyn.` の型を弾くこと、Matroska の寸法と壊れた・巨大な大きさの細工で落ちないこと、作り方の並び(QuickLook → 再タグ付け)、動画の種類と環境設定、提供役(作ってディスクへ・別の提供役はディスクから・作れなければ覚える・環境設定を写す)、先に作る役(サブフォルダまで・作り済みを飛ばす・3 回失敗した拡張子を諦める/1 度でも成功したら諦めない・ネットワーク越しと途中のマウント・実体の無いファイル・隠しフォルダ・保護下の場所・入れ子の重複・OFF・止めたら残りへ進まない)。QuickLook と VideoToolbox の実物は使わない(入っている拡張と実物の動画しだい) |
+| `FileBrowserVideoThumbnailTests` | 動画(段階 7b): コンテナの見分け方(qooLibrary の実機の先頭バイト列)・宣言し直す型と `dyn.` の型を弾くこと、Matroska の寸法と壊れた・巨大な大きさの細工で落ちないこと、作り方の並び(直接 → QuickLook → 再タグ付け)、直接作る絵(合成した mp4: 場面・表示の縦横比・カバー画像・拡張子の食い違い)、動画の種類と環境設定、提供役(作ってディスクへ・別の提供役はディスクから・作れなければ覚える・環境設定を写す)、先に作る役(サブフォルダまで・作り済みを飛ばす・3 回失敗した拡張子を諦める/1 度でも成功したら諦めない・ネットワーク越しと途中のマウント・実体の無いファイル・隠しフォルダ・保護下の場所・入れ子の重複・OFF・止めたら残りへ進まない)。QuickLook・Media Extensions・再タグ付けの実物は使わない(入っている拡張と実物の動画しだい) |
 | `FileBrowserIntegrationTests` | ⌥ で入れ替わる項目(元の項目のすぐ後ろ・並びの定義に載せない)、パス名をコピー、常にこのアプリケーションで開く(書けた項目だけ開く・知らせる・読み取り専用)。段階 8: ウインドウのタイトルの決め方、画像フォルダをダブルクリックで開くときの設定との対応と、右クリックの「開く」が常に中へ移動すること・章のフォルダとボリュームを本にしないこと、右クリックの開く 4 項目が ⌥ で「本として〜」に入れ替わる条件と淡色、画像ファイルを開くときの設定(フォルダ全体をその画像から・画像だけに戻る条件・控える要求に着地を残さない)、AppKit のメニューに組んだ項目の action が NSObject のメソッドを指さないこと、「本ではありません」の説明の出し分け、「ファイルブラウザで表示」の出す場所と見せるもの、新しいウインドウへ選ぶ項目を渡す往復、出ていないときの予約と出たときの選択、本を開いていないウインドウのモード切替、右クリック 5 項目の淡色(シークレット・画像ファイル・複数選択)、サブメニューの中身、コレクションの作成(振り分けと本が無いときの報告)・登録(棚の展開と重複)、シークレットで書かないこと、メタデータの画像フォルダの判定、「このアプリケーションで開く」の候補の並べ方と覚え方の鍵、読み取り専用モードで淡色になる右クリックの項目とキーの操作 |
 | `AutoRenameTests` | 自動リネームの名前の決め方(置き換えの大文字小文字・拡張子に掛けない・拡張子の丸ごとの置き換え・テキストの追加と既に付いているとき・順番・変え続ける規則・衝突と避けた名前・使えない名前)、対象の範囲、確認の印、JSON の往復、書き終わりの判定と Finder のコピー中の印 |
 | `AutoRenameServiceTests` | 実行役を一時フォルダと本物の FSEvents で: 確認済みの対象の今ある項目、確認待ちと黙って確認済みにする場合、新しい項目と移ってきたフォルダの中身、フォルダの規則とサブフォルダの範囲、衝突、変え続ける規則を 1 回だけ記録、実行ログからの復元と除外、読み取り専用の間は復元しないこと、読み取り専用モード、よく使う項目の外、開いている本、Finder のコピー中、見つからない対象を OFF にして移動を提案・更新、ゴミ箱、別のボリューム、権限なし、保存 |
@@ -2216,7 +2226,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 
 絵とアプリの候補:
 - 書庫の中の書庫にしかページが無い本、サブフォルダにだけ画像を持つフォルダの本は絵が出ない(本を丸ごと開かないため)。
-- mkv などの動画は、それを読める QuickLook 拡張があるときだけ絵が出る。
+- mkv などの動画は、それを読める Media Extensions(QLVideo など)か QuickLook 拡張(QLMedia など)があるときだけ絵が出る。
 - 表紙に指定したページが追い出されている(iCloud)未登録の本の絵は、この起動の間は「作れなかった」と覚える(落としてきた後は次の起動で出る)。
 - rar / 7z は、書庫の順で先頭の画像の前に 256MB を超えるファイルがあると絵が出ない(非ソリッドでも)。無圧縮の BMP などは 3200 万画素まで。
 - 「このアプリケーションで開く」は種類で引くので、1 つのファイルだけに付けた既定のアプリは「(既定)」に出ず、拡張子の無いファイルは中身で見分けない。

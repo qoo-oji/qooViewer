@@ -26,8 +26,9 @@ decides move/copy in one place (`FileDropPlan` + `FileBrowserDropDecision`); the
 override `hitTest` so a name field the table would refuse never becomes the hit view (AppKit skipped that check after a SwiftUI
 context submenu closed). The icon view shows
 book/image thumbnails via `FileBrowserThumbnailProvider` (one app-wide, in `AppStores`; `BookThumbnailer` reads only the first image,
-never `BookLoader.load`; disk cache `FileBrowserThumbnailDiskCache`, on by default) and video thumbnails through QuickLook
-(`VideoThumbnailLoading`, with a `hev1` retagging fallback; `FileBrowserVideoThumbnailWarmer` pre-makes the ones under favorite
+never `BookLoader.load`; disk cache `FileBrowserThumbnailDiskCache`, on by default) and video thumbnails made directly with AVFoundation
+(`AssetVideoThumbnailLoader`: registers Media Extensions such as QLVideo, which `QLThumbnailGenerator` cannot use), then through QuickLook (QLMedia),
+then by `hev1` retagging (`VideoThumbnailLoading`; `FileBrowserVideoThumbnailWarmer` pre-makes the ones under favorite
 locations, and is not connected under tests). QLMedia stretches every video format to the requested size, and QuickLook's own cache
 answers a request with an earlier picture of the same long side, so the display aspect is read first (`VideoDimensionReader`) and a
 returned picture of another aspect is resampled (2026-09-29); a change in how video pictures are made bumps

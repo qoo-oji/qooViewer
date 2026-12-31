@@ -32,7 +32,7 @@ nonisolated extension FileAccess {
     /// 実体が手元に無い(`SF_DATALESS`。iCloud などに追い出された)か。判定できなければ false。lstat は実体を落としてこない。
     /// (2026-09-14 の監査 6 の `DatalessFiles` を段 4 で窓口へ。)
     ///
-    /// 動画の絵は QuickLook がファイルを読むので、追い出されたファイルに頼むと**頼まれていないダウンロードが始まる**
+    /// 動画の絵は枠組み(AVFoundation・QuickLook)がファイルを読むので、追い出されたファイルに頼むと**頼まれていないダウンロードが始まる**
     /// (qooLibrary 実測: 1 件ずつ実際に落としてきた)。Finder も追い出されたファイルの絵は作らない。
     /// 本・画像・フォルダの絵も同じ判定を使う(2026-09-14 の監査 6 まで動画だけが見ていた)。
     func isDataless(_ url: URL) -> Bool {

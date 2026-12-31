@@ -36,10 +36,10 @@ import UniformTypeIdentifiers
 /// ■ 作れなかった絵
 /// 画像の無い書庫・壊れたファイル・読めない場所は、この起動の間は覚えて作り直さない(`failedKeys`。鍵に更新日時と
 /// サイズを含むので、中身が変われば試し直す)。永続化しない ―― 外付けを抜いていただけ、は次の起動で直る。
-/// 動画で絵を作れる QuickLook 拡張が無かった(mkv など)も同じで、拡張を入れたら次の起動から出る。
+/// 動画を読める拡張(QLVideo・QLMedia)が無かった(mkv など)も同じで、拡張を入れたら次の起動から出る。
 ///
 /// ■ 動画(段階 7b、2026-09-14)
-/// `VideoThumbnailLoading`(既定は QuickLook → `hev1` の再タグ付け)で作り、本と同じディスクキャッシュ・同じ枠(4 件)に載せる。
+/// `VideoThumbnailLoading`(既定の並びは `CompositeVideoThumbnailLoader`)で作り、本と同じディスクキャッシュ・同じ枠(4 件)に載せる。
 /// 実体が手元に無いファイル(iCloud などに追い出されたもの)は作らない ―― 頼まれていないダウンロードを起こすので。
 /// こちらは「作れなかった」とは覚えない(落としてくれば作れる)。本・画像・フォルダも同じ(`BookThumbnailer.make` が
 /// `.notDownloaded` を返す。2026-09-14 の監査 6)。よく使う項目の中の動画を先に作っておくのは
@@ -178,7 +178,7 @@ final class FileBrowserThumbnailProvider: ObservableObject {
     ///   - diskCache: 既定は実物のキャッシュ。**テストは一時フォルダのものを渡す。**
     ///   - collectionStore / coverStore: 表紙を探す相手。nil なら表紙を見ない(テスト)。
     ///   - layoutStore: コレクション表紙の指定を探す相手。nil なら指定を見ない(テスト)。
-    ///   - videoLoader: 動画の絵の作り方。**テストは作り物を渡す**(実物は入っている QuickLook 拡張しだい)。
+    ///   - videoLoader: 動画の絵の作り方。**テストは作り物を渡す**(実物は入っている拡張しだい)。
     ///   - protectedPrefixes / categoryPrefixes: 記号リンク・エイリアスの先の規則(`protectedPrefixes` のコメント)。
     init(
         diskCache: FileBrowserThumbnailDiskCache = .shared,

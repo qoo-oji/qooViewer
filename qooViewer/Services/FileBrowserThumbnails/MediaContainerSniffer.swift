@@ -53,7 +53,7 @@ nonisolated enum MediaContainer: Sendable, Equatable, CaseIterable {
         }
     }
 
-    /// 拡張子が実体と食い違うとき、QuickLook へ宣言し直す型(`QLThumbnailGenerator.Request.contentType`)。
+    /// 拡張子が実体と食い違うとき、QuickLook(`QLThumbnailGenerator.Request.contentType`)と AVFoundation(`MislabeledVideoSource`)へ宣言し直す型。
     /// 食い違っていなければ nil(拡張子任せのまま)。
     ///
     /// - **型の識別子を決め打ちしない**: `.mkv` の UTI は入っているアプリ次第で変わる(qooLibrary の機では Infuse の

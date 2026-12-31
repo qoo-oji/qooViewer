@@ -1,0 +1,3 @@
+qooViewer/App/AppStores.swift	init(dependencies:)	call:CompositeVideoThumbnailLoader.(型), call:CompositeVideoThumbnailLoader.init()
+qooViewer/Services/FileBrowserThumbnails/FileBrowserThumbnailProvider.swift	init(diskCache:collectionStore:coverStore:layoutStore:videoLoader:memoryLimitBytes:protectedPrefixes:categoryPrefixes:)	call:CompositeVideoThumbnailLoader.(型), call:CompositeVideoThumbnailLoader.init()
+qooViewer/Services/FileBrowserThumbnails/VideoThumbnailer.swift	init()	call:QuickLookVideoThumbnailLoader.(型)
