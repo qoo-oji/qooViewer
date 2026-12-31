@@ -38,7 +38,7 @@ struct CollectionSettingsPopover: View {
     /// save() と `.collectionsDidChange` の通知と `reload()` が走り、後ろの一覧が描き直される。
     /// 打ち終わりを待って1回だけ書く。
     @State private var draftFolder: URL?
-    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
+    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return・アプリの終了で書く)。
     @State private var draftSyncs = false
     /// 下書きの元の値。この面で変えていなければ書かない ―― 「コレクションの管理」の一覧では、面を出したまま行のチェックボックスで
     /// 同期を変えられ、フォルダは名前を変える・移すと記録が付いていくので、閉じるときの古い下書きがそれを戻していた。
@@ -69,15 +69,19 @@ struct CollectionSettingsPopover: View {
             draftSyncs = collection?.autoFolderSyncs ?? false
             loadedSyncs = draftSyncs
         }
-        // 打ち終わりの合図は2つ ―― Returnと、この面が閉じたとき。`.onSubmit`は下にある
+        // 打ち終わりの合図は3つ ―― Returnと、この面が閉じたときと、出したままアプリを終えるとき。`.onSubmit`は下にある
         // TextFieldの確定を拾う(SwiftUIの確定は親へ伝わる)。パネルやドロップで選んだ場合も
-        // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
+        // 同じく閉じたとき(か終えるとき)に書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
         .auxiliaryWindowPresence { isPresented in
             if !isPresented { commitDraft() }
         }
-        .onFinishingWrites { commitDraft(atTermination: true) }
+        .onFinishingWrites {
+            commitDraft()
+            // ストアも同じ知らせで書くが、この面より先に受けることがある。
+            collectionStore.finishFolderChangesAtTermination()
+        }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)
@@ -87,68 +91,17 @@ struct CollectionSettingsPopover: View {
         .focusEffectDisabled()
     }
 
-    /// 下書きをDBへ書く。変わっていなければ何もしない。
-    ///
-    /// 書いた直後に走査を予約するのは、指定した瞬間にそのフォルダの本が入ってほしいため
-    /// (次にアプリがアクティブになるまで何も起きないと、設定が効いているのか分からない)。
+    /// 下書きをDBへ書く(書く手順と順番は `CollectionStore.changeAutoFolder`)。この面で変えたものだけを渡し、変えていなければ何もしない。
     ///
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
-    ///
-    /// - Parameter atTermination: 面を出したままアプリを終える。下の列はこの後もう進まないので、その場で書く(走査は次の起動でする)。
-    private func commitDraft(atTermination: Bool = false) {
-        // 終了では、確定済みでも列に残っている変更は書かれないので、下書きを丸ごと書く。
-        let writesAll = atTermination && !collectionStore.folderChanges.isEmpty
-        let chosenSyncs = draftSyncs == loadedSyncs && !writesAll ? nil : draftSyncs
-        loadedSyncs = draftSyncs
-        let choseFolder = writesAll || draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
+    private func commitDraft() {
+        let choseFolder = draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
+        let choseSyncs = draftSyncs != loadedSyncs
+        guard choseFolder || choseSyncs else { return }
         loadedFolder = draftFolder
-        let id = collectionID
-        let folder = draftFolder
-        let store = collectionStore
-        let scanner = autoFolderScanner
-        if atTermination {
-            var canonical: CollectionStore.AutoFolder?
-            if choseFolder, let folder {
-                canonical = FileSystem.waitAtTermination { CollectionStore.AutoFolder.canonicalBlocking(folder, access: $0) }
-                // 応答しない場所なら書かない。
-                guard canonical != nil else { return }
-            }
-            return Self.store(choseFolder ? .some(canonical) : nil, syncs: chosenSyncs, to: id, in: store)
-        }
-        // 書く順を確定した順に揃える(Return と閉じたときの 2 回が続きうる。2026-12-06 のコードレビュー ―― 以前はそれぞれが別々に実体の
-        // パスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。変わったかどうかも、前の書き込みが済んでから比べる。
-        store.folderChanges.add {
-            let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
-            await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
-        }
-    }
-
-    /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
-    ///
-    /// フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
-    /// 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。
-    /// - Parameter syncs: nil なら今のまま。
-    static func write(
-        folder: URL?, syncs: Bool?, to id: UUID, in store: CollectionStore, scanner: CollectionAutoFolderScanner
-    ) async {
-        guard let current = store.collection(withID: id) else { return }
-        let changesFolder = folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:))
-        guard changesFolder || ((syncs ?? current.autoFolderSyncs) && folder != nil) != current.autoFolderSyncs else { return }
-        var canonical: CollectionStore.AutoFolder?
-        if changesFolder, let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
-        Self.store(changesFolder ? .some(canonical) : nil, syncs: syncs, to: id, in: store)
-        scanner.scheduleScan()
-    }
-
-    /// 書く本体(アプリの終了でも使う)。
-    /// - Parameter folder: nil なら今のまま(同期だけを変えたとき。実体のパスを待つ間に変わったフォルダを、古い方へ戻さない)。
-    private static func store(
-        _ folder: CollectionStore.AutoFolder??, syncs: Bool?, to id: UUID, in store: CollectionStore
-    ) {
-        if let folder, let current = store.collection(withID: id) { store.setAutoFolder(folder, for: current) }
-        // 待つ間に一覧のチェックボックスで変えた同期を戻さないよう、引き直した値から決める。フォルダを外したら、同期も外す。
-        guard let collection = store.collection(withID: id) else { return }
-        store.setAutoFolderSyncs((syncs ?? collection.autoFolderSyncs) && collection.autoFolderPath != nil, for: collection)
+        loadedSyncs = draftSyncs
+        collectionStore.changeAutoFolder(
+            of: collectionID, to: choseFolder ? .some(draftFolder) : nil, syncs: choseSyncs ? draftSyncs : nil, scanner: autoFolderScanner)
     }
 }

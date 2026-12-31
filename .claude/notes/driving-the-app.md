@@ -2,7 +2,7 @@
 
 `.claude/skills/drive-app/references/driving.md` にあった記録の全文(2027-01-01 に移した)。守る手順は `.claude/skills/`、アプリの仕様は `docs/` が正。
 
-手順と制御口の頼みの一覧は `docs/12`「実物のアプリを外から操作する」。ここには、そこに無い癖だけを置く。
+手順と制御口の頼みの一覧は `.claude/skills/drive-app/references/app-control.md`。ここには、そこに無い癖だけを置く。
 
 ## スリープとロック
 - `caffeinate` 1本では足りない(動いていたのにロックされた)。`caffeinate -d -i -t 1800 &` に加え、`while …; do caffeinate -u -t 2; sleep 20; done` を裏に置く。最初に張り、最後の実機作業の後に両方止める。

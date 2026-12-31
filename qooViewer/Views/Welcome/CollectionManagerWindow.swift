@@ -181,11 +181,10 @@ struct CollectionManagerWindow: View {
                     }
                     Spacer(minLength: 0)
                     ListRowButton(title: "Change…") {
-                        CollectionAutoFolderRow.choose(
-                            from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess, in: collectionStore.folderChanges
-                        ) { folder, _ in
-                            await CollectionSettingsPopover.write(
-                                folder: folder, syncs: nil, to: collection.id, in: collectionStore, scanner: autoFolderScanner)
+                        CollectionAutoFolderRow.choose(from: collection.autoFolderURL, locale: locale) { folder, _ in
+                            collectionStore.changeAutoFolder(of: collection.id, to: folder, scanner: autoFolderScanner) {
+                                await folderAccess.add(url: folder)
+                            }
                         }
                     }
                         .fixedSize()

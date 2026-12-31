@@ -74,9 +74,12 @@ struct CollectionAutoFolderRow: View {
             HStack(spacing: 8) {
                 pathField
                 Button("Choose…") {
-                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale, folderAccess: folderAccess, in: choices) {
-                        folder = $0
-                        lastChoice = $1
+                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale) { chosen, place in
+                        choices.add {
+                            await folderAccess.add(url: chosen)
+                            folder = chosen
+                            lastChoice = place
+                        }
                     }
                 }
                     .fixedSize()
@@ -179,15 +182,15 @@ struct CollectionAutoFolderRow: View {
         }
     }
 
-    /// フォルダを選ぶパネルを出し、選んだフォルダの許可を預けてから渡す(この欄の「選択…」と、「コレクションの管理」の一覧の「変更…」)。
+    /// フォルダを選ぶパネルを出す(この欄の「選択…」と、「コレクションの管理」の一覧の「変更…」)。
     ///
     /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
     /// よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、いまのフォルダが直前にパネルで選んだままなら
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
-    /// - Parameter queue: 選んだ順に渡すための、呼ぶ側の列(許可を預ける待ちから並べる)。
+    /// - Parameter onChoose: 選んだフォルダ。パネルで選んだ時点で権限は付いているので、呼ぶ側はそのまま `FolderAccessStore.add` へ預ける
+    ///   (自前で startAccessing… しない。FolderAccessStore 参照)。預ける待ちから、選んだ順に列へ並べる。
     static func choose(
-        from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, folderAccess: FolderAccessStore,
-        in queue: SerialWork, onChoose: @escaping (URL, PanelPlace) async -> Void
+        from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, onChoose: @escaping (URL, PanelPlace) -> Void
     ) {
         let panel = ChoosingPanel.open(
             .folders,
@@ -197,13 +200,7 @@ struct CollectionAutoFolderRow: View {
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let chosen = urls?.first else { return }
-            // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
-            // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-            let place = PanelPlace(chosen: chosen, seen: panel.directoryURL)
-            queue.add {
-                await folderAccess.add(url: chosen)
-                await onChoose(chosen, place)
-            }
+            onChoose(chosen, PanelPlace(chosen: chosen, seen: panel.directoryURL))
         }
     }
 

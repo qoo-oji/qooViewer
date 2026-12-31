@@ -670,8 +670,7 @@ struct ToolSurfaceTests {
         store.setAutoFolderSyncs(true, for: collection)
         let second = window.app.temporary.file("second")
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
-        await CollectionSettingsPopover.write(
-            folder: second, syncs: nil, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
+        await store.changeAutoFolder(of: collection.id, to: second, scanner: window.stores.collectionAutoFolderScanner).value
         let changed = try #require(store.collection(withID: collection.id))
         #expect(changed.autoFolderPath == (await CollectionStore.AutoFolder.canonical(second)).url.path)
         #expect(changed.isSynced)
@@ -689,10 +688,8 @@ struct ToolSurfaceTests {
         let second = window.app.temporary.file("second")
         try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
         var hasStarted = false
-        let writing = Task {
+        let writing = store.changeAutoFolder(of: collection.id, to: second, scanner: window.stores.collectionAutoFolderScanner) {
             hasStarted = true
-            await CollectionSettingsPopover.write(
-                folder: second, syncs: nil, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
         }
         // 待ち: 書き込みが、実体のパスを確かめる最初の待ちに入った直後を捉える(eventuallyHere の間隔では、その待ちが終わってしまう)
         while !hasStarted { await Task.yield() }
@@ -716,16 +713,9 @@ struct ToolSurfaceTests {
         let folder = window.app.temporary.file("second")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let second = await CollectionStore.AutoFolder.canonical(folder)
-        var hasStarted = false
-        let writing = Task {
-            hasStarted = true
-            await CollectionSettingsPopover.write(
-                folder: first.url, syncs: true, to: collection.id, in: store, scanner: window.stores.collectionAutoFolderScanner)
-        }
-        // 待ち: 書き込みが始まった直後を捉える(eventuallyHere の間隔では、途中の待ちがあっても終わってしまう)
-        while !hasStarted { await Task.yield() }
-        store.setAutoFolder(second, for: collection)
-        await writing.value
+        await store.changeAutoFolder(of: collection.id, syncs: true, scanner: window.stores.collectionAutoFolderScanner) {
+            store.setAutoFolder(second, for: collection)
+        }.value
         let changed = try #require(store.collection(withID: collection.id))
         #expect(changed.autoFolderPath == second.url.path)
         #expect(changed.isSynced)
@@ -751,6 +741,55 @@ struct ToolSurfaceTests {
         try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みがフォルダと同期を戻す)を見る
         #expect(store.collection(withID: collection.id)?.autoFolderPath == moved.url.path)
         #expect(store.collection(withID: collection.id)?.isSynced == true)
+    }
+
+    @Test("コレクションの設定: ほかのコレクションの変更が残っている間に終えても、外で変わったフォルダと同期を戻さない")
+    func quittingWithTheSettingsOpenKeepsWhatChangedOutside() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
+        window.show(CollectionSettingsPopover(collectionID: collection.id))
+        try await window.waitForScreen("設定が出ない") { $0.button("Sync with This Folder")?.isEnabled == true }
+        let second = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let moved = await CollectionStore.AutoFolder.canonical(second)
+        store.setAutoFolder(moved, for: collection)
+        store.setAutoFolderSyncs(true, for: collection)
+        let earlier = Gate()
+        store.folderChanges.add { await earlier.wait() }
+        window.stores.records.finishWritesBeforeTermination()
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == moved.url.path)
+        #expect(store.collection(withID: collection.id)?.isSynced == true)
+        earlier.open()
+        await store.folderChanges.settle()
+    }
+
+    @Test("コレクションの管理: 「変更…」で選んだフォルダを書き終える前にアプリを終えても、そのフォルダが残る")
+    func quittingKeepsTheFolderChosenInTheCollectionManager() async throws {
+        let (window, _) = try makeWindow()
+        defer { window.close() }
+        let store = window.stores.collectionStore
+        let group = try #require(store.libraries.first)
+        let collection = try #require(store.collections(in: group).first)
+        let folder = window.app.temporary.file("second")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let expected = await CollectionStore.AutoFolder.canonical(folder).url.path
+        let earlier = Gate()
+        store.folderChanges.add { await earlier.wait() }
+        window.show(CollectionManagerWindow())
+        try await SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([folder])])) {
+            try await window.press("Change…")
+        }
+        try #require(await eventuallyHere { store.folderChanges.tasks.count == 2 })
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == nil)
+        window.stores.records.finishWritesBeforeTermination()
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == expected)
+        earlier.open()
+        await store.folderChanges.settle()
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == expected)
     }
 
     @Test("同期を選んで作るコレクションは、フォルダが空でもでき、同期が入っている。選ばなければ、空では作らない")

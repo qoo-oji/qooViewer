@@ -17,6 +17,13 @@ struct TextEditingEndTests {
         return target
     }
 
+    /// ウインドウを閉じる。閉じたことを受ける部品は、載っているウインドウをメインの順番が 1 回回ってから覚える(`WindowAccessor`)。利用者の操作は
+    /// その後にしか届かないので、テストも 1 回回してから閉じる(回さずに閉じると、必ず取りこぼした。2027-01-01)。
+    private func close(_ window: WindowHarness) async {
+        await withCheckedContinuation { turned in DispatchQueue.main.async { turned.resume() } }
+        window.window.close()
+    }
+
     private struct Number: View {
         @State var value = 3
         let received: (Int) -> Void
@@ -65,10 +72,10 @@ struct TextEditingEndTests {
         _ = try await type("Zed", in: window)
         switch leaving {
         case .focus: window.window.makeFirstResponder(nil)
-        case .closing: window.window.close()
+        case .closing: await close(window)
         case .quitting, .closingThenQuitting:
             // 「すべてのウインドウを閉じたら終了」では、閉じたときの書き込みがまだ並んだだけの間に終わりうる。
-            if leaving == .closingThenQuitting { window.window.close() }
+            if leaving == .closingThenQuitting { await close(window) }
             window.stores.records.finishWritesBeforeTermination()
             // この後アプリは終わるので、知らせから戻った時点で書けている。
             #expect(tags() == ["Zed"])
@@ -111,7 +118,7 @@ struct TextEditingEndTests {
         let collection = try await syncableCollection(in: window)
         window.show(CollectionSettingsPopover(collectionID: collection.id))
         try await window.press("Sync with This Folder")
-        window.window.close()
+        await close(window)
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.autoFolderSyncs == true })
     }
 

@@ -79,6 +79,9 @@ final class CollectionStore: ObservableObject {
     /// 画面で選んだ自動登録フォルダと同期の書き込み。どの入り口(設定の面・「コレクションの管理」の「変更…」)からも、選んだ順にここへ並べる
     /// ―― 画面ごとに列を持つと、応答の遅いフォルダが、別の入り口で後から選んだものを上書きする。
     let folderChanges = SerialWork()
+    /// `folderChanges` に並んだ、まだ書き終えていない変更(頼まれた順)。アプリの終了で書く(`finishFolderChangesAtTermination`)。
+    private var unfinishedFolderChanges: [FolderChange] = []
+    private var terminationObserver: AnyCancellable?
 
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は**実体の存在確認を走らせない**
     /// ―― 登録した全冊のブックマーク解決と stat で、契機(起動・アクティブ化・ボリュームの着脱)のたびに走る、このストアでいちばん
@@ -107,6 +110,9 @@ final class CollectionStore: ObservableObject {
         }
         volumeObservation = FileSystem.volumeChanges().sink { [weak self] _ in
             self?.scheduleExistenceRefresh()
+        }
+        terminationObserver = NotificationCenter.default.onMain(Records.willFinishWritesNotification, object: rows) { [weak self] _ in
+            self?.finishFolderChangesAtTermination()
         }
     }
 
@@ -1187,6 +1193,69 @@ final class CollectionStore: ObservableObject {
         // 同期を始めたら確かめ直す(フォルダの外の本・見つからない本を確認の一覧に載せる ―― syncReviewSweep)。
         forgetSyncAttention(of: collection)
         if syncs { scheduleExistenceRefresh() }
+    }
+
+    /// 画面で選んだ、自動登録フォルダと同期の変更。変えたものだけを持つ。
+    private struct FolderChange {
+        let collectionID: UUID
+        /// nil なら今のまま。`.some(nil)` は外す。
+        let folder: URL??
+        /// nil なら今のまま。
+        let syncs: Bool?
+    }
+
+    /// 画面で選んだ自動登録フォルダと同期を、選んだ順に書き、走査を予約する(設定の面と「コレクションの管理」の「変更…」)。変わっていなければ
+    /// 何もしない。
+    ///
+    /// フォルダは実体のパスにしてから書く(`AutoFolder`。リンクを解くのでメインの外で)。同期の印は同じ回に書く ―― 実体のパスになる前の
+    /// フォルダで同期を始めない。走査を直後に予約するのは、指定した瞬間にそのフォルダの本が入ってほしいため(次にアプリがアクティブになるまで
+    /// 何も起きないと、設定が効いているのか分からない)。
+    /// - Parameters:
+    ///   - folder: nil なら今のまま。`.some(nil)` は外す。
+    ///   - syncs: nil なら今のまま。
+    ///   - prepare: 順番が来てから、書く前にすること(選んだフォルダの許可を預ける)。
+    @discardableResult
+    func changeAutoFolder(
+        of id: UUID, to folder: URL?? = nil, syncs: Bool? = nil, scanner: CollectionAutoFolderScanner,
+        after prepare: @escaping @MainActor () async -> Void = {}
+    ) -> Task<Void, Never> {
+        let change = FolderChange(collectionID: id, folder: folder, syncs: syncs)
+        unfinishedFolderChanges.append(change)
+        return folderChanges.add {
+            defer { self.unfinishedFolderChanges.removeFirst() }
+            await prepare()
+            var canonical: AutoFolder?
+            if let folder = self.newFolder(in: change) { canonical = await .canonical(folder) }
+            if self.write(change, canonical: canonical) { scanner.scheduleScan() }
+        }
+    }
+
+    /// 書き終えていない変更を、頼まれた順にその場で書く(アプリの終了。この後はメインの Task が走らず、列は進まない。走査は次の起動でする)。
+    /// 書いている途中のものも、もう一度書く(済んでいれば何も変えない)。
+    func finishFolderChangesAtTermination() {
+        for change in unfinishedFolderChanges {
+            write(change, canonical: newFolder(in: change).map { .canonicalAtTermination($0) })
+        }
+    }
+
+    /// `change` が選んだ、今と違うフォルダ(外す・今のままなら nil)。
+    private func newFolder(in change: FolderChange) -> URL? {
+        guard let folder = change.folder ?? nil, let current = collection(withID: change.collectionID),
+              PlaceKey(folder) != current.autoFolderPath.map(PlaceKey.init(path:)) else { return nil }
+        return folder
+    }
+
+    /// - Parameter canonical: `newFolder` の実体のパス。
+    /// - Returns: 何かが変わったか。待つ間にコレクションが消えていれば何もしない。
+    @discardableResult
+    private func write(_ change: FolderChange, canonical: AutoFolder?) -> Bool {
+        guard let before = collection(withID: change.collectionID) else { return false }
+        // 変えないフォルダは書かない ―― 実体のパスを待つ間に変わったフォルダを、古い方へ戻さない。
+        if canonical != nil || change.folder == .some(nil) { setAutoFolder(canonical, for: before) }
+        // 待つ間に一覧のスイッチで変えた同期を戻さないよう、引き直した値から決める。フォルダを外したら、同期も外す。
+        guard let current = collection(withID: change.collectionID) else { return false }
+        setAutoFolderSyncs((change.syncs ?? current.autoFolderSyncs) && current.autoFolderPath != nil, for: current)
+        return collection(withID: change.collectionID) != before
     }
 
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
