@@ -1232,9 +1232,14 @@ final class CollectionStore: ObservableObject {
 
     /// 書き終えていない変更を、頼まれた順にその場で書く(アプリの終了。この後はメインの Task が走らず、列は進まない。走査は次の起動でする)。
     /// 書いている途中のものも、もう一度書く(済んでいれば何も変えない)。
+    ///
+    /// 読む許可の無いフォルダは書かず、前の設定を残す(2027-01-01、利用者の決定)。パネルで選んだ許可はアプリと一緒に消えるので、保存が
+    /// 済んでいなければ、動いていた設定を動かない設定で上書きすることになる。後に並んだ変更も、選んだフォルダが前提でありうるので書かない。
     func finishFolderChangesAtTermination() {
         for change in unfinishedFolderChanges {
-            write(change, canonical: newFolder(in: change).map { .canonicalAtTermination($0) })
+            let canonical = newFolder(in: change).map { AutoFolder.canonicalAtTermination($0) }
+            if let canonical, !syncFolderIsAccessible(canonical.url.path) { return }
+            write(change, canonical: canonical)
         }
     }
 
@@ -1559,7 +1564,7 @@ final class CollectionStore: ObservableObject {
     /// 同期フォルダの設定の控えのブックマーク(パス → ブックマーク。AppStores が `FolderSettingBookmarks` から渡す)。
     /// 無ければ、そのフォルダが見つからなくても、動いたのか消えたのかを見分けられない(SyncFolderStatus.unknown)。
     var syncFolderBookmark: (String) -> Data? = { _ in nil }
-    /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
+    /// 自動登録フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
     var syncFolderIsAccessible: (String) -> Bool = { _ in true }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。

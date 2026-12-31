@@ -767,16 +767,23 @@ struct ToolSurfaceTests {
         await store.folderChanges.settle()
     }
 
-    @Test("コレクションの管理: 「変更…」で選んだフォルダを書き終える前にアプリを終えても、そのフォルダが残る")
-    func quittingKeepsTheFolderChosenInTheCollectionManager() async throws {
-        let (window, _) = try makeWindow()
+    @Test("コレクションの管理: 「変更…」で選んだフォルダを書き終える前にアプリを終えると、読む許可があれば選んだフォルダが、無ければ前のフォルダが残る",
+          arguments: [true, false])
+    func quittingAfterChoosingAFolderInTheCollectionManager(hasAccess: Bool) async throws {
+        let (window, book) = try makeWindow()
         defer { window.close() }
         let store = window.stores.collectionStore
         let group = try #require(store.libraries.first)
         let collection = try #require(store.collections(in: group).first)
         let folder = window.app.temporary.file("second")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let expected = await CollectionStore.AutoFolder.canonical(folder).url.path
+        let chosen = await CollectionStore.AutoFolder.canonical(folder).url.path
+        let before = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+        store.setAutoFolder(before, for: collection)
+        // 本番と同じ問い合わせ(テストでは動かさない起動の仕事の中でつながれる ―― AppStores)。
+        let folderAccess = window.stores.folderAccess
+        store.syncFolderIsAccessible = { folderAccess.isPathCovered(URL(filePath: $0, directoryHint: .isDirectory)) }
+        if hasAccess { #expect(await window.stores.folderAccess.add(url: folder)) }
         let earlier = Gate()
         store.folderChanges.add { await earlier.wait() }
         window.show(CollectionManagerWindow())
@@ -784,12 +791,11 @@ struct ToolSurfaceTests {
             try await window.press("Change…")
         }
         try #require(await eventuallyHere { store.folderChanges.tasks.count == 2 })
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == nil)
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == before.url.path)
         window.stores.records.finishWritesBeforeTermination()
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == expected)
+        #expect(store.collection(withID: collection.id)?.autoFolderPath == (hasAccess ? chosen : before.url.path))
         earlier.open()
         await store.folderChanges.settle()
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == expected)
     }
 
     @Test("同期を選んで作るコレクションは、フォルダが空でもでき、同期が入っている。選ばなければ、空では作らない")
