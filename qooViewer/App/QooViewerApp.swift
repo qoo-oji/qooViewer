@@ -994,6 +994,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ホストのメニューを並べ替える理由が無いので付けない。
         if !RuntimeEnvironment.isRunningTests {
             _ = WindowsMenuGrouper.shared
+            sleepingDisplayWindowAnimations = SleepingDisplayWindowAnimations()
             // タブがあるときに AppKit が足す「ウインドウを閉じる」⇧⌘W を、複数タブの確認を通す閉じ方へつなぐ
             // (TabbedWindowCloseMenuRouter の型コメント)。
             _ = TabbedWindowCloseMenuRouter.shared
@@ -1358,6 +1359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 本を渡されての起動で、透明にしてある主ウインドウ(applicationWillFinishLaunching)。
     private var hiddenLaunchWindow: NSWindow?
     private var launchWindowObserverTokens: NotificationObserverTokens?
+    /// ディスプレイが消えている間のウインドウの動きを止める役(型コメント)。
+    private var sleepingDisplayWindowAnimations: SleepingDisplayWindowAnimations?
 
     /// applicationWillFinishLaunching で透明にした主ウインドウを見えるように戻す(まだ透明にしていなければ、見張りをやめる)。
     private func revealLaunchWindow() {

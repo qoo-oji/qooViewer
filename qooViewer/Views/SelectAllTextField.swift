@@ -18,19 +18,33 @@ import SwiftUI
 /// アプリ側で分ける必要は無い(自動操作で試すときは、変換が残っていて1回目のReturnが
 /// 効かないように見えることがある)。
 ///
+/// ■ 一覧の中で打ち直す欄(`onEndEditing` を渡したとき。2026-12-31)
+/// 枠も最初の焦点も無く、押すと編集に入る。編集が終わったこと(Return・Esc・焦点が外れた)は AppKit から直に受ける。SwiftUI の
+/// `TextField` と `@FocusState` では、メインが込み合って焦点がまだ伝わっていない間に離れると、`onExitCommand` も焦点の変化も
+/// 届かず、Esc で捨てた名前が欄に残り、外した焦点では書かれなかった(実測)。
+///
 /// 使う場所: ブックマークのリネームシート(BookmarkListView)、ライブラリ/コレクションの
-/// 名前入力シート(CollectionNameSheet)。
+/// 名前入力シート(CollectionNameSheet)、「コレクションの管理」の一覧の名前(CollectionManagerWindow)。
 struct SelectAllTextField: NSViewRepresentable {
     @Binding var text: String
-    var onSubmit: () -> Void
+    var onSubmit: () -> Void = {}
+    /// 編集が終わった(Esc なら `isCancelled`)。
+    var onEndEditing: ((_ isCancelled: Bool) -> Void)?
 
     func makeNSView(context: Context) -> NSTextField {
         let field = NSTextField(string: text)
         field.delegate = context.coordinator
+        field.lineBreakMode = .byTruncatingTail
+        guard onEndEditing == nil else {
+            field.isBordered = false
+            field.drawsBackground = false
+            field.focusRingType = .none
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            return field
+        }
         field.isBordered = true
         field.bezelStyle = .roundedBezel
         field.focusRingType = .default
-        field.lineBreakMode = .byTruncatingTail
         // WindowAccessor(ViewerView.swift)と同じ理由: このNSViewがまだウインドウに
         // 追加される前のタイミングではfield.windowがnilなので、次のランループまで待ってから
         // ファーストレスポンダにする。selectAll(nil)は「テキスト編集中の選択範囲」を操作する
@@ -62,6 +76,7 @@ struct SelectAllTextField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: SelectAllTextField
+        private var isCancelling = false
         init(_ parent: SelectAllTextField) { self.parent = parent }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -72,11 +87,20 @@ struct SelectAllTextField: NSViewRepresentable {
         /// Return(改行)キーで確定(Save)できるようにする。TextField(SwiftUI)の
         /// .onSubmitに相当する挙動をNSTextFieldDelegate経由で実現する。
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-                parent.onSubmit()
+            let isReturn = commandSelector == #selector(NSResponder.insertNewline(_:))
+            if parent.onEndEditing != nil, isReturn || commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                isCancelling = !isReturn
+                control.window?.makeFirstResponder(nil)
                 return true
             }
-            return false
+            if isReturn { parent.onSubmit() }
+            return isReturn
+        }
+
+        func controlTextDidEndEditing(_ obj: Notification) {
+            let isCancelled = isCancelling
+            isCancelling = false
+            parent.onEndEditing?(isCancelled)
         }
     }
 }

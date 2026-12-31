@@ -566,43 +566,28 @@ struct ToolSurfaceTests {
         store.createCollection(name: "Shelf B", in: group, items: [item])
         window.show(CollectionManagerWindow())
         func field(_ name: String) -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == name } }
-        func type(_ text: String, into target: NSTextField) {
-            // 焦点は、外されたら入れ直す。macOS 26 では、ウインドウを出した直後などに SwiftUI の側の更新が遅れて届き、入れた焦点が
-            // ウインドウへ戻された(2026-12-31、CI の記録)。
-            if target.currentEditor() == nil { window.window.makeFirstResponder(target) }
-            guard let editor = target.currentEditor() as? NSTextView else { return }
-            editor.selectAll(nil)
-            editor.insertText(text, replacementRange: editor.selectedRange())
-        }
+        /// 欄に焦点を入れて打ち、`leave` で離れるまでを **1 回のうちに** 済ませる。SwiftUI へはまだ焦点が伝わっていない ―― メインが
+        /// 込み合うと、人の操作の間でも伝わらない(2026-12-31、メインを塞いで実測)。それでも書く・戻すこと。
         func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
             try #require(await eventuallyHere { field(name).map { $0.currentEditor() == nil } == true }, "\(name) → \(text)")
             let target = try #require(field(name))
-            // 焦点を入れるのと打つのは、別の回にする(同じ回に済ませる人はいない。焦点が SwiftUI へ伝わる前に Return まで進んでしまう)。
-            try #require(await eventuallyHere {
-                if target.currentEditor() == nil {
-                    window.window.makeFirstResponder(target)
-                    return false
-                }
-                type(text, into: target)
-                return target.stringValue == text
-            }, "\(name) → \(text)")
-            leave(try #require(target.currentEditor() as? NSTextView))
+            window.window.makeFirstResponder(target)
+            let editor = try #require(target.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+            leave(editor)
         }
-        // 焦点を外して書くには、入れた焦点が SwiftUI へ伝わっていること。外からは見えないので、書かれるまで、打つのと外すのを交互にする。
-        try #require(await eventuallyHere { field("Shelf A") != nil })
-        let first = try #require(field("Shelf A"))
-        #expect(await eventuallyHere {
-            if store.collection(withID: collection.id)?.name == "Shelf D" { return true }
-            if first.currentEditor() == nil { type("Shelf D", into: first) } else { window.window.makeFirstResponder(nil) }
-            return false
-        })
+        try await type("Shelf D", over: "Shelf A") { _ in window.window.makeFirstResponder(nil) }
+        #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf D" })
         // 一覧の何も無い所を押しても、焦点が外れて書かれる。
+        try #require(await eventuallyHere { field("Shelf D") != nil })
+        let first = try #require(field("Shelf D"))
         let table = try #require(window.views(NSTableView.self).first { first.isDescendant(of: $0) })
-        try await type("Shelf F", over: "Shelf D") { _ in }
         let blank = table.convert(NSPoint(x: table.bounds.midX, y: table.rect(ofRow: 1).maxY + 60), to: nil)
-        NSApp.sendEvent(try #require(NSEvent.mouseEvent(
+        let click = try #require(NSEvent.mouseEvent(
             with: .leftMouseDown, location: blank, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        try await type("Shelf F", over: "Shelf D") { _ in NSApp.sendEvent(click) }
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf F" })
         try await type("Shelf D", over: "Shelf F") { $0.insertNewline(nil) }
         try await type("Shelf C", over: "Shelf D") { $0.insertNewline(nil) }

@@ -240,7 +240,6 @@ private struct CollectionNameField: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @Environment(\.locale) private var locale
     @State private var text: String
-    @FocusState private var isFocused: Bool
 
     init(collection: CollectionRow, notify: @escaping (String) -> Void) {
         self.collection = collection
@@ -249,23 +248,11 @@ private struct CollectionNameField: View {
     }
 
     var body: some View {
-        TextField("", text: $text)
-            .textFieldStyle(.plain)
-            .lineLimit(1)
+        SelectAllTextField(text: $text, onEndEditing: { isCancelled in
+            if isCancelled { text = collection.name } else { commit() }
+        })
             .toolTip(text)
             .accessibilityLabel(Text("Collection"))
-            .focused($isFocused)
-            .onSubmit {
-                commit()
-                isFocused = false
-            }
-            .onExitCommand {
-                text = collection.name
-                isFocused = false
-            }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
-            }
             .onChange(of: collection.name) { _, name in text = name }
             .commitsBeforeClosing { commit() }
     }

@@ -16,6 +16,8 @@ import AppKit
 /// - クリックを受けない(`ignoresMouseEvents`)。透明な窓が利用者のクリックを横取りしないように。テストは実物のクリックを使わない。
 /// - 画面の外に置くだけでは足りなかった: タイトルバーのあるウインドウは作った時点で AppKit が画面の中へ移し(`constrainFrameRect`
 ///   を止めても)、シートは親が画面の外にあっても画面の左下に出た。
+/// - 開け閉めの動きを付けない(`animationBehavior`)。ディスプレイが消えている間、AppKit の動きは進まず、1 回ごとに GCD のスレッドを
+///   1 本握ったまま終わらない。64 本の上限まで溜まると、「開く」パネルを作る所が 60 秒待って失敗し、テストのアプリが落ちた(2026-12-31)。
 enum TestWindows {
     /// ウインドウ。`isReleasedWhenClosed` は false(テストが持ち主)。
     /// - Parameter isShown: 出しておく(`orderFront`。シートを付けるテスト ―― 見えていないウインドウにはシートが付かない)。
@@ -61,5 +63,6 @@ enum TestWindows {
         window.isReleasedWhenClosed = false
         window.alphaValue = 0
         window.ignoresMouseEvents = true
+        window.animationBehavior = .none
     }
 }
