@@ -33,6 +33,7 @@ qooViewer/
 ├── scripts/ledger/               資源アクセス台帳(手元だけ。→ 16)
 ├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「CI」)
 ├── docs/                         この仕様書
+├── .claude/                      AI アシスタント向け: skills/(作業の手順)・rules/(領域ごとの決まり)・plans/(計画と記録)
 ├── README.md / MANUAL.md / CHANGELOG.md / LICENSE(MIT) / CLAUDE.md
 ├── .gitattributes                pbxproj と xcstrings は `-text merge=binary`、MANUAL/CHANGELOG は linguist-documentation
 └── .gitignore                    Local.xcconfig、DerivedData など
@@ -63,8 +64,11 @@ Xcode 27 は macOS 26.6 以降・Apple シリコンで動き、最低動作 macO
 ```sh
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug build
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Release build
+# テスト。計測の組は分けて、後から 1 本ずつ流す(下の「テストの待ち方」)
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug \
-  -destination 'platform=macOS' test
+  -destination 'platform=macOS' $(scripts/test/timing-suites.sh skip) test
+xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug \
+  -destination 'platform=macOS' -parallel-testing-enabled NO $(scripts/test/timing-suites.sh only) test-without-building
 ```
 
 依存パッケージは SwiftPM で自動解決されます(→ [11](11-forked-dependencies.md))。
@@ -560,8 +564,8 @@ ComicInfo v2.0 の XSD(anansi-project/comicinfo、MIT)は CI の検品ツール(
 しまう)、CP949 は Shift-JIS / GB18030 に倒れます**(2026-09-05 に発見。言語の手がかり
 (`likelyLanguageKey`)は渡していないので判定はロケール寄りで、Big5 は日本語ロケールでは当たる)。→ [13](13-history-and-known-limitations.md)
 
-`MARKETING_VERSION` はこのターゲットには置いていません。アプリ側の Debug / Release の2か所だけで
-持ち、`scripts/ci/check-version.sh` がその2つの一致を見ています。
+`MARKETING_VERSION` はこのターゲットには置いていません。アプリと 2 つの XPC サービスの Debug / Release(計 6 か所)に
+持ち、`scripts/ci/check-version.sh` が全部の一致を見ています。
 
 #### 既知のビルド警告(直さない。2026-10-24)
 
@@ -682,7 +686,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | `PRODUCT_BUNDLE_IDENTIFIER` | Release: com.qooProject.qooViewer / **Debug: com.qooProject.qooViewer.debug** | 変えると SwiftData のストア・UserDefaults・キャッシュの場所が変わる。Debug を分けた理由は下 |
 | `INFOPLIST_KEY_CFBundleDisplayName` | Debug だけ「qooViewer Debug」 | Dock・Finder で普段使いのアプリと見分ける |
 | `QOO_DOCUMENT_HANDLER_RANK` | Release: Default / Debug: Alternate | `Info.plist` の本の書類型の `LSHandlerRank`。Debug ビルドが Finder のダブルクリックの既定候補を奪わない |
-| `MARKETING_VERSION` | 1.92(2026-12-24 時点) | アプリのバージョン。Debug/Release 両方にある |
+| `MARKETING_VERSION` | 1.96(2026-12-31 時点) | アプリのバージョン。アプリと 2 つの XPC サービスの Debug/Release にある |
 | `CURRENT_PROJECT_VERSION` | `$(MARKETING_VERSION)`(2026-10-10 から。以前は 1 固定) | `CFBundleVersion`。Sparkle はこれで新旧を比べるので、版と同じにした。版は小数点以下 2 桁で書き続ける(`1.9` と `1.10` は 1.9 < 1.10 と読まれる) |
 
 アプリ本体にネットワークの entitlement はありません。通信するのは自動アップデートの Sparkle の Downloader.xpc
@@ -794,7 +798,7 @@ Info.plist の中のコメントに書いてある要点:
 (公開すると、自動アップデートで利用者のアプリへそのまま届くため)。手で行うときも同じ順番です。
 
 1. **版と変更履歴**: CHANGELOG の `## [Unreleased]` を `## [X.YY] - YYYY-MM-DD` にして空の `## [Unreleased]` を上に戻し、`MARKETING_VERSION`
-   (Debug / Release の 2 か所)を `X.YY` にする。版は小数点以下 2 桁(Sparkle の版の比べ方。→ [10](10-sandbox-and-security.md#版番号))。
+   (アプリと 2 つの XPC サービスの Debug / Release、計 6 か所)を `X.YY` にする。版は小数点以下 2 桁(Sparkle の版の比べ方。→ [10](10-sandbox-and-security.md#版番号))。
    `scripts/ci/check-all.sh vX.YY` を通してコミットする。**この CHANGELOG の節がアプリの更新のウインドウのリリースノートになる**ので、ここで書き終える。
 2. **ビルド**: 作者が手でしていたこと(Xcode の Archive → Organizer の「Finder で表示」→ .xcarchive の「パッケージの内容を表示」→
    `Products/Applications/qooViewer.app` をコピー → Finder の「圧縮」)と同じことをコマンドで行う。2026-10-10 に、v1.82 の配布物と
@@ -866,7 +870,7 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
   改行しません(`Views/Settings/SettingsControls.swift` 冒頭参照)。
 - 拡張子(CBZ/ZIP など)や固有名詞は翻訳対象にせず `Text(verbatim:)` で出します。
 
-## 運用の約束(CLAUDE.md の要約)
+## 運用の約束(CLAUDE.md とスキルの要約)
 
 - **README.md / MANUAL.md / CHANGELOG.md は、その変更について明示的に指示されたときだけ更新する。
   `git commit` とリリースタグ(`vX.YY`)も同様。**
@@ -881,7 +885,7 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
 
 ## CLAUDE.md との関係
 
-CLAUDE.md は AI アシスタント向けの作業指針で、依存関係・規約の要約を持ちます。2026-09-05 に
-UniversalCharsetDetection の記述を削除し、フォークのピン方法と本仕様書への参照を追記して
-現状に揃えました。設計上の判断を変えたときは、CLAUDE.md とこの `docs/` の両方を更新してください
+CLAUDE.md は AI アシスタント向けの入口で、どの場面でどのスキルを使うかの表と、要点だけを持ちます。作業の手順は
+`.claude/skills/`、領域ごとの細かい決まりは `.claude/rules/` にあります。設計上の判断を変えたときは、該当する
+`.claude/rules/` とこの `docs/` の両方を更新してください
 (どちらも README/MANUAL/CHANGELOG の「勝手に更新しない」規則の対象外です)。

@@ -112,7 +112,7 @@ legacy_zip "$OUT/zip/zip-mixed-utf8-cp932.zip" \
 legacy_zip "$OUT/zip/zip-mixed-cp932-cp949.zip" \
     "cp932:第1巻/001.png=$SRC/legacy/001.png" \
     "cp949:제1권/001.png=$SRC/legacy/002.png"
-# 既知の限界: NFC と NFD で同名のエントリは後勝ちで 1 ページになる(zip-filename-unicode-normalization)
+# 既知の限界: NFC と NFD で同名のエントリは後勝ちで 1 ページになる(スキル platform-facts の archives-export.md)
 legacy_zip "$OUT/zip/zip-nfc-nfd-same-name.zip" \
     "utf8flag:001.png=$SRC/legacy/001.png" \
     $'utf8flag:\xe3\x81\x8c.png='"$SRC/legacy/002.png" \

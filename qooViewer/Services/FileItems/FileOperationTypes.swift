@@ -152,7 +152,7 @@ nonisolated enum ItemChange: Sendable {
 ///
 /// ■ 何で見分けるか
 /// デバイス番号 + inode + 作成日時。**履歴はメモリの中だけ**(アプリを閉じれば消える)なので、同じセッションの中で
-/// 比べられればよい。デバイス番号はマウントし直すと変わる(メモ st-dev-changes-with-mount-order)が、そのときは
+/// 比べられればよい。デバイス番号はマウントし直すと変わる(docs/06「移動・リネームへの追従」)が、そのときは
 /// 「別の項目」と見なして断る側に倒れるだけ。inode だけにしないのは、exFAT/FAT の inode が場所から作られ、
 /// 同じ場所に置き直した別のファイルが同じ番号になるため。
 nonisolated struct FileIdentity: Sendable, Hashable, Codable {
