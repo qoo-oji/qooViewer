@@ -100,6 +100,22 @@ nonisolated enum FileSystem {
         enqueue(urgency: urgency, reach: .anyVolume) { body(FileAccess(Grant())) }
     }
 
+    /// アプリの終了の手続きの中で、終わるまでその場で待つ(終了の手続きは同期で、この後はメインの Task が走らない)。**終了のほかでは使わない。**
+    /// - Returns: `limit` を過ぎたら nil(応答しない場所で終了を止めない)。
+    @MainActor
+    static func waitAtTermination<T: Sendable>(
+        limit: Duration = .seconds(2), _ body: @escaping @Sendable (borrowing FileAccess) -> T
+    ) -> T? {
+        // 書くのは合図の前、読むのは合図の後だけ。
+        nonisolated(unsafe) var result: T?
+        let done = DispatchSemaphore(value: 0)
+        submit { access in
+            result = body(access)
+            done.signal()
+        }
+        return done.wait(timeout: .now() + limit.fileIOSeconds) == .success ? result : nil
+    }
+
     /// いまのスレッドで同期に行う。**使ってよいのは、それをしないと画面を出せない起動の手順だけ**(ファイルの先頭の「例外」)。
     /// メインの上で、この中から文書の窓口を呼んでも止めない(`isInsideOnCurrentThreadOnMain`)。
     static func onCurrentThread<T>(_ body: (borrowing FileAccess) throws -> T) rethrows -> T {

@@ -181,11 +181,12 @@ final class HomeInspectorTagsModel: ObservableObject {
     /// それで判定すると前の項目への変更を黙って捨てていた。
     /// - Parameters:
     ///   - to: 変更する相手(nil なら画面が見せている相手)。
+    ///   - waits: 書き終わるまでその場で待つ(アプリの終了。`FileSystem.waitAtTermination`)。
     ///   - onLateFailure: 別の項目を選んだ後に失敗したとき(その項目の欄はもう無いので、呼ぶ側が別の形で知らせる)。
     /// - Returns: 書き終わるまでの Task(テストが待つ)。断ったら nil。
     @discardableResult
     func apply(
-        _ edit: FinderTagEdit, to explicitTarget: HomeInspectorTagTarget? = nil,
+        _ edit: FinderTagEdit, to explicitTarget: HomeInspectorTagTarget? = nil, waits: Bool = false,
         refusal: @escaping @MainActor (FinderTagStore.Location?) -> EditRefusal?,
         onLateFailure: @escaping @MainActor (HomeInspectorTagTarget) -> Void = { _ in }
     ) -> Task<Void, Never>? {
@@ -200,6 +201,12 @@ final class HomeInspectorTagsModel: ObservableObject {
         guard refusal(location) == nil else {
             // 古い画面から押された(描き直しの前に切り替わった)。何も起きないまま黙らない。
             UserFeedback.beep()
+            return nil
+        }
+        if waits {
+            _ = FileSystem.waitAtTermination { access in
+                try? Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
+            }
             return nil
         }
         // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
@@ -290,7 +297,6 @@ struct HomeInspectorTagsSection: View {
     @Environment(\.locale) private var locale
     @StateObject private var model = HomeInspectorTagsModel()
     @State private var newTagName = ""
-    @FocusState private var isFieldFocused: Bool
 
     private var refusal: HomeInspectorTagsModel.EditRefusal? {
         HomeInspectorTagsModel.refusal(
@@ -339,8 +345,8 @@ struct HomeInspectorTagsSection: View {
                         TextField("", text: $newTagName, prompt: Text("Add Tag"))
                             .textFieldStyle(.roundedBorder)
                             .font(.callout)
-                            .focused($isFieldFocused)
                             .onSubmit { commitNewTag() }
+                            .onTextEditingEnd { _ in commitNewTag() }
                         // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(CLAUDE.md)。名前はタグの実体なので Finder の言語で出す。
                         let localization = model.finderLocalization
                         Menu {
@@ -392,32 +398,34 @@ struct HomeInspectorTagsSection: View {
             guard let target, notification.object as? PlaceKey == PlaceKey(target.url) else { return }
             Task { await model.reload() }
         }
-        .onChange(of: isFieldFocused) { _, focused in
-            if !focused { commitNewTag() }
-        }
         // 打ちかけの名前を、選び直し・ウインドウを閉じるときに黙って捨てない(メタデータの欄と同じ)。次の項目へは持ち越さず、**打っていた項目へ**確定する
         // (SwiftUI の一覧では、別の本を選んでも欄から焦点が外れるとは限らない)。同じ項目のブックマークが更新されただけなら打ち続けられる。
         .onChange(of: target) { old, new in
             // nil → 相手(手がかりを読み終えた)は同じ項目の続き。相手 → nil は節が作り直されるときだけ(本の画面は項目ごとに作り直す)。
             if let old, let new, !old.isSameItem(as: new) { commitNewTag(to: old) }
         }
-        .onDisappear { commitNewTag() }
+        .auxiliaryWindowPresence { isPresented in
+            if !isPresented { commitNewTag() }
+        }
+        // アプリの終了。この後はメインの Task が走らないので、書き終わるのをその場で待つ。
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitNewTag(waits: true) }
     }
 
     // MARK: - 足す
 
     /// - Parameter target: 確定する相手(nil なら画面が見せている相手。焦点が外れるのと選び直しが同じ更新で届いても、`self.target` はもう次の項目なので使わない)。
-    private func commitNewTag(to target: HomeInspectorTagTarget? = nil) {
+    /// - Parameter waits: 書き終わるまで待つか(アプリの終了)。
+    private func commitNewTag(to target: HomeInspectorTagTarget? = nil, waits: Bool = false) {
         let name = newTagName
         newTagName = ""
         guard name.nonBlank != nil else { return }
-        apply(.add(name: name), to: target)
+        apply(.add(name: name), to: target, waits: waits)
     }
 
-    private func apply(_ edit: FinderTagEdit, to target: HomeInspectorTagTarget? = nil) {
+    private func apply(_ edit: FinderTagEdit, to target: HomeInspectorTagTarget? = nil, waits: Bool = false) {
         // この節が消えた後(窓を閉じるときの確定)にも走る。節(View)は捕まえない。
         let (allowsEditing, preferences, locale, appState) = (allowsEditing, preferences, locale, appState)
-        model.apply(edit, to: target) { location in
+        model.apply(edit, to: target, waits: waits) { location in
             HomeInspectorTagsModel.refusal(
                 allowsEditing: allowsEditing, refusesFileChanges: preferences.refusesFileChanges,
                 fileBrowserEnabled: preferences.fileBrowserFeatureEnabled, location: location

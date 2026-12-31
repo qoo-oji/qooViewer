@@ -891,6 +891,10 @@ Return、`.destructive` のボタンは赤く Return が付かない、役の無
 
 ## その他の小さな約束
 
+- **離れたときに書く欄は、`@FocusState` の変化だけに頼らない**(2026-12-31)。メインが込み合って、焦点が入ったことがまだ SwiftUI に
+  伝わっていない間に離れると、変化は届かず、打った値が書かれない(実測)。AppKit の編集の終わりを直に受ける(`onTextEditingEnd`・
+  `SelectAllTextField(onEndEditing:)`)。画面が消えるときに書く所は、アプリの終了でも書く(`Records.willFinishWritesNotification`)。ファイルに
+  触る書き込みは `FileSystem.waitAtTermination` で、上限付きで終わりを待つ。
 - **ディスプレイが消えている間は、ウインドウの開け閉めの動きを止める**(2026-12-31、`SleepingDisplayWindowAnimations`)。消えている間は
   AppKit のこの動きが進まず、開いたウインドウ 1 枚につき GCD のスレッドを 1 本握ったまま終わらない(点くと数秒で戻る)。上限まで溜まると
   GCD を使う仕事が進まず、`NSOpenPanel` も作れない。スクリプトやほかのアプリから本を次々に開かれると、留守中に溜まる(実測: 25 枚で

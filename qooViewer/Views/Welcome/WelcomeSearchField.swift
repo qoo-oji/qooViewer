@@ -48,7 +48,7 @@ struct SearchFieldContent: View {
             .focusedIfBound(focus)
             .onExitCommand(perform: onEscape)
             // 欄の外のクリック・Return・Escでフォーカスを外す(文字は残す。FocusReleasingField参照)。
-            .modifier(FocusReleasingField())
+            .modifier(FocusReleasingField(onEscape: onEscape))
         if showsClearButton { ClearTextButton(text: $text, iconSize: iconSize) }
     }
 }

@@ -321,7 +321,7 @@ struct QooViewerApp: App {
 
     /// 終了の時の片付け: この起動が作った一時ファイル(`TemporaryFileStore` のセッションのフォルダ)と、予約した全削除のファイル。
     ///
-    /// ファイルに触るのはメインの外(`FileSystem.submit`)で、メインはその終わりを上限付きで待つだけ(要求 Q41。2026-12-17 まではメインで
+    /// ファイルに触るのはメインの外(`FileSystem.waitAtTermination`)で、メインはその終わりを上限付きで待つだけ(要求 Q41。2026-12-17 まではメインで
     /// 同期に消していた ―― 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく
     /// 実行先の終わりを待つ(Task.detached へ逃がすと、終了のほうが先に進んで走らないことがある)。上限を過ぎたら全削除の予約を
     /// 取り下げずに終わる ―― 次の起動のストアを開く前にもう一度消す(`performPendingStoreResetIfNeeded`。消すのは同じ置き場なので、
@@ -334,13 +334,11 @@ struct QooViewerApp: App {
         sessionDirectory: URL = TemporaryFileStore.sessionDirectory, limit: Duration = terminationCleanupLimit
     ) {
         let reset = PendingStoreReset(defaults: defaults, storeURL: storeURL, folders: folders, replaceBackups: replaceBackups)
-        let done = DispatchSemaphore(value: 0)
-        FileSystem.submit { access in
+        let finished: Void? = FileSystem.waitAtTermination(limit: limit) { access in
             access.removeTemporaryItemsOfThisLaunch(sessionDirectory)
             reset?.removeFiles(access)
-            done.signal()
         }
-        guard done.wait(timeout: .now() + limit.fileIOSeconds) == .success else {
+        guard finished != nil else {
             NSLog("qooViewer: the cleanup at termination did not finish within %.0f seconds", limit.fileIOSeconds)
             return
         }

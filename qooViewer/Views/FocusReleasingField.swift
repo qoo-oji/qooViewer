@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// 検索欄・絞り込み欄のキーボードフォーカスを、**欄の外のクリック・Return・Esc**で外す。
 ///
@@ -22,6 +23,8 @@ import AppKit
 /// 消したければ各欄の×ボタン。フォーカスを外すだけなら絞り込み結果はそのまま残り、
 /// 「絞り込んでおいて矢印キーで選ぶ」という使い方ができる。
 struct FocusReleasingField: ViewModifier {
+    /// Esc を押したとき。2 度呼ばれることがある。
+    var onEscape: (() -> Void)?
     @FocusState private var isFocused: Bool
 
     func body(content: Content) -> some View {
@@ -29,8 +32,15 @@ struct FocusReleasingField: ViewModifier {
             .focused($isFocused)
             .onSubmit { isFocused = false }
             .onExitCommand { isFocused = false }
-            .background(ClickWatch(events: [.leftMouseDown, .rightMouseDown]) { area, _, event in
-                !area.contains(event.locationInWindow)
+            // Return・Esc も見張る。メインが込み合って、焦点が入ったことがまだ SwiftUI に伝わっていないと、上の 2 つは届かない・何も
+            // しない(2026-12-31 に実測)。
+            .background(ClickWatch(events: [.leftMouseDown, .rightMouseDown, .keyDown]) { area, window, event in
+                guard event.type == .keyDown else { return !area.contains(event.locationInWindow) }
+                // 変換中のキーは変換のもの。
+                guard ["\r", "\u{3}", "\u{1b}"].contains(event.charactersIgnoringModifiers),
+                      (window.firstResponder as? NSTextView)?.hasMarkedText() == false else { return false }
+                if event.charactersIgnoringModifiers == "\u{1b}", let onEscape { DispatchQueue.main.async { onEscape() } }
+                return true
             })
     }
 }
@@ -78,7 +88,12 @@ final class ClickWatchNSView: NSView {
                !WindowActivationClickFilter.shared.isActivationClick(event) {
                 let area = convert(bounds, to: nil)
                 if area.intersects(field.convert(field.bounds, to: nil)), releases(area, window, event) {
-                    window.makeFirstResponder(nil)
+                    if event.type == .keyDown {
+                        // キーは先に欄へ届ける(確定・Esc の処理は欄がする)。
+                        DispatchQueue.main.async { if window.editedField === field { window.makeFirstResponder(nil) } }
+                    } else {
+                        window.makeFirstResponder(nil)
+                    }
                 }
             }
             return event
@@ -87,5 +102,43 @@ final class ClickWatchNSView: NSView {
 
     /// 背景として敷くだけのビューなので、クリックなどの操作は一切受け取らない
     /// (WindowMouseExitAccessorのhitTestと同じ理由)。
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+extension View {
+    /// このビューの範囲にある欄の編集が終わった(Return・焦点が外れた)ことを、AppKit から直に受ける。
+    ///
+    /// `@FocusState` の変化は、メインが込み合って焦点が入ったことがまだ伝わっていない間に離れると**届かない**(2026-12-31 に実測。
+    /// 打った値が書かれないまま欄に残る)。離れたときに書く欄は、これも受ける。両方届くこともあるので、2 度呼ばれてよい処理を渡す(渡るのは欄のウインドウ)。
+    func onTextEditingEnd(_ action: @escaping (NSWindow) -> Void) -> some View {
+        background(TextEditingEndWatch(action: action))
+    }
+}
+
+private struct TextEditingEndWatch: NSViewRepresentable {
+    let action: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> TextEditingEndWatchNSView { TextEditingEndWatchNSView(action: action) }
+
+    func updateNSView(_ nsView: TextEditingEndWatchNSView, context: Context) { nsView.action = action }
+}
+
+private final class TextEditingEndWatchNSView: NSView {
+    var action: (NSWindow) -> Void
+    private var observation: AnyCancellable?
+
+    init(action: @escaping (NSWindow) -> Void) {
+        self.action = action
+        super.init(frame: .zero)
+        observation = NotificationCenter.default.onMain(NSControl.textDidEndEditingNotification) { [weak self] note in
+            guard let self, let window, let field = note.object as? NSTextField, field.window === window,
+                  convert(bounds, to: nil).intersects(field.convert(field.bounds, to: nil)) else { return }
+            self.action(window)
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("コードで組み立てる") }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

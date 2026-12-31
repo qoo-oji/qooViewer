@@ -75,6 +75,7 @@ struct CollectionSettingsPopover: View {
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
         .onDisappear { commitDraft() }
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitDraftBeforeTermination() }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)
@@ -106,6 +107,25 @@ struct CollectionSettingsPopover: View {
             let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
             await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
         }
+    }
+
+    /// 面を出したままアプリを終える。`commitDraft` の列はこの後もう進まないので、その場で書く(走査は次の起動でする)。
+    /// 変えたほうだけを書く(出している間にほかの画面で変わったほうを戻さない)。
+    private func commitDraftBeforeTermination() {
+        if draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init) {
+            var canonical: CollectionStore.AutoFolder?
+            if let draftFolder {
+                canonical = FileSystem.waitAtTermination { CollectionStore.AutoFolder.canonicalBlocking(draftFolder, access: $0) }
+                // 応答しない場所なら書かない。
+                guard canonical != nil else { return }
+            }
+            guard let current = collectionStore.collection(withID: collectionID) else { return }
+            collectionStore.setAutoFolder(canonical, for: current)
+        }
+        guard let current = collectionStore.collection(withID: collectionID) else { return }
+        // フォルダを外したら、同期も外す。
+        let syncs = draftSyncs == loadedSyncs ? current.autoFolderSyncs : draftSyncs
+        collectionStore.setAutoFolderSyncs(syncs && current.autoFolderURL != nil, for: current)
     }
 
     /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
