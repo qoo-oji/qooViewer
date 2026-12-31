@@ -98,6 +98,10 @@ protocol ArchiveReading {
     /// 書庫の中の全項目(フォルダ・リンクを含む)を**書庫の中の順番で**返す(ファイルブラウザの展開。段階 6)。
     nonisolated func entriesInArchiveOrder() throws -> [ArchiveEntryDescriptor]
 
+    /// `entriesInArchiveOrder()` が書庫の項目を**最後まで**並べているか。zip は暗号化・破損した項目で一覧が止まる(ページのキーを
+    /// 変えないため、本を読む側はそこまでを出す)。展開は、偽なら断る。
+    nonisolated var listsAllEntries: Bool { get }
+
     /// ファイルの中身を、メモリへ丸ごと載せずにチャンクごとに `body` へ渡す(展開の書き込み)。
     /// `body` が投げたら伸長を打ち切ってその失敗を投げ直す(中止・書き込みの失敗・上限)。
     nonisolated func readEntry(at path: String, _ body: (Data) throws -> Void) throws
@@ -167,6 +171,9 @@ extension ArchiveReading {
             try readEntry(at: entry.path, consumer)
         }
     }
+
+    /// listsAllEntries の既定実装(rar・7z は、最後まで並べられなければ一覧そのものが投げる)。
+    nonisolated var listsAllEntries: Bool { true }
 
     /// residentDecompressionBufferBytesの既定実装。バッファを抱えない形式は0。
     nonisolated var residentDecompressionBufferBytes: Int { 0 }

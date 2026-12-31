@@ -256,6 +256,31 @@ struct ArchiveExtractorTests {
         #expect(names(in: destination).isEmpty)
     }
 
+    /// 途中から暗号化された zip は、暗号化された項目で一覧が止まる。以前は、そこまでの項目だけ(`zip -er` ならフォルダだけ)を展開して
+    /// 成功と報告した ―― 展開できたと思って書庫を捨てると、中身を失う(2026-12-31 の監査)。
+    @Test("一覧が途中で終わる zip(暗号化・壊れた中央ディレクトリ)は断り、何も書かない", arguments: [
+        (record: UInt8(1), offset: 8, value: UInt8(1)),  // 最後の項目の汎用フラグの暗号化ビット
+        (record: 1, offset: 0, value: 0),  // 最後の項目の署名
+        (record: 5, offset: 10, value: 1),  // 終端の記録の項目の数(65,536 件以上で数があふれた zip と同じく、実際より少ない)
+    ])
+    func partiallyListedZipIsRefused(damage: (record: UInt8, offset: Int, value: UInt8)) async throws {
+        var builder = ZipFixtureBuilder()
+        builder.addDirectory("folder")
+        builder.add("folder/1.txt", text: "one")
+        let archive = temporary.file("partial.zip")
+        try builder.write(to: archive)
+        var bytes = try Data(contentsOf: archive)
+        let lastRecord = try #require(bytes.range(of: Data([0x50, 0x4B, damage.record, damage.record + 1]), options: .backwards))
+        bytes[lastRecord.lowerBound + damage.offset] = damage.value
+        try bytes.write(to: archive)
+        let destination = try temporary.directory("dest")
+
+        await #expect(throws: ArchiveOperationError.unreadable(archive: archive)) {
+            _ = try await extract([archive], into: destination)
+        }
+        #expect(names(in: destination).isEmpty)
+    }
+
     @Test("限度を超える書庫は書き始める前に断る")
     func limitsAreCheckedBeforeWriting() async throws {
         var builder = ZipFixtureBuilder()

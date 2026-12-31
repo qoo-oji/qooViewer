@@ -205,12 +205,12 @@ nonisolated extension FileSystem {
         [EPERM, EBUSY].contains(ItemProblem.posixCode(of: error))
     }
 
-    /// フォルダの中の名前を `readdir` で(`.` と `..` を除き、**`._*` も含めて**)。開けなければ errno で投げる。窓口の中の手順だけが使う
+    /// フォルダの中の名前を `readdir` で(`.` と `..` を除き、**`._*` も含めて**)。開けない・読み切れなければ errno で投げる。窓口の中の手順だけが使う
     /// (部品は `FileAccess.list` の `includesSystemCompanions`)。
     static func entryNames(inFolderAt path: String) throws(ItemProblem) -> [String] {
         let entries = try DirectoryEntries(path)
         var names: [String] = []
-        while let (name, _) = entries.next() { names.append(name) }
+        while let (name, _) = try entries.next() { names.append(name) }
         return names
     }
 }

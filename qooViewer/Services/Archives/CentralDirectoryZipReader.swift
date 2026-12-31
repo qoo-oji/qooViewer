@@ -83,6 +83,7 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
     private var recordIndexByCorrectedPath: [String: Int] = [:]
     private var nameDecoder: EntryNameDecoder?
     private var descriptors: [ArchiveEntryDescriptor]?
+    private(set) var listsAllEntries = true
 
     /// 最初にまとめて読む末尾の大きさ。EOCD(22)+コメント(最大 65535)+ZIP64 の locator(20)と record(56)+余裕。
     /// 型を決めた定数にしてある(`min(fileSize, 65_535 + 22 + …)` と書くと、Xcode 26.6 の型推論が時間切れで失敗した。CI、2026-09-25)。
@@ -274,6 +275,11 @@ nonisolated final class CentralDirectoryZipReader: ArchiveReading {
             cursor = nameStart + nameLength + extraLength + fileCommentLength
             index += 1
         }
+
+        // 止まった所に次の項目の署名があれば続きがある(暗号化・途中で切れた項目・65,536 件以上で数があふれた zip)。無ければ、数の
+        // とおりに並べたか、中央ディレクトリの終わりまで読んだときだけ揃っている(数だけを多く書く作り手の zip は断らない)。
+        let hasNextRecord = cursor + 4 <= cd.count && cd.le32(cursor) == 0x0201_4b50
+        listsAllEntries = !hasNextRecord && (index >= totalEntries || UInt64(cursor) >= cdSize)
 
         // ここから下はテストの ZipArchiveReader.indexEntries と同じ(判定の標本はファイルだけ、補正後に同じパスなら先のもの)。
         let fileIndices = all.indices.filter { all[$0].kind == .file }

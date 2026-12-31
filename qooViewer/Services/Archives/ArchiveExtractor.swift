@@ -42,6 +42,9 @@ nonisolated enum ArchiveExtractor {
         } catch {
             throw classify(error, archive: archive)
         }
+        // 途中までしか並ばない書庫は断る(2026-12-31 の監査)。以前は、途中から暗号化された zip でそこまでの項目だけを置いて成功と
+        // 報告した ―― 利用者が展開できたと思って書庫を捨てると、残りの中身を失う。
+        guard reader.listsAllEntries else { throw ArchiveOperationError.unreadable(archive: archive) }
         let plan = ArchiveExtractionPlan(entries: entries)
         if plan.hasEncryptedEntries { throw ArchiveOperationError.encrypted(archive: archive) }
         let archiveSize = Self.archiveSize(archive, access: access)

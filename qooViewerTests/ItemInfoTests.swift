@@ -250,6 +250,37 @@ struct ItemInfoTests {
         }
     }
 
+    /// `readdir` は途中の失敗(ボリュームが外れた・入出力エラー)でも、終わりと同じ nil を返す。以前は `errno` を見ず、途中までの一覧を
+    /// 全部として返していた(3,000 件のフォルダを読む間に外すと 205 件で終わった。2026-12-31 の監査)。
+    @Test("readdir の一覧は、途中で読めなくなったら短い一覧を返さずに投げる")
+    func interruptedListingThrows() throws {
+        let temp = try TemporaryDirectory("item-interrupted")
+        for index in 0..<2000 { try Data().write(to: temp.file("f\(index)")) }
+        var visits = 0
+        #expect(throws: ItemProblem.self) {
+            try FileSystem.onCurrentThread { access in
+                try access.forEachItem(in: temp.url, ListOptions(includesSystemCompanions: true)) { _ in
+                    visits += 1
+                    if visits == 1 { try Self.breakOpenDescriptor(of: temp.url) }
+                    return .continue
+                }
+            }
+        }
+        #expect(visits > 0 && visits < 2000)
+    }
+
+    /// このテストだけのフォルダ `folder` を開いている記述子を、フォルダではないものに差し替える(次の `readdir` が失敗する)。
+    private static func breakOpenDescriptor(of folder: URL) throws {
+        var target = stat(), info = stat()
+        try #require(stat(folder.path, &target) == 0)
+        let descriptor = try #require((0..<getdtablesize()).first {
+            fstat($0, &info) == 0 && info.st_ino == target.st_ino && info.st_dev == target.st_dev
+        })
+        let null = open("/dev/null", O_RDONLY)
+        defer { close(null) }
+        try #require(dup2(null, descriptor) == descriptor)
+    }
+
     @Test("一覧は 256 件ごとに中止を見て、そこで投げる")
     func forEachItemStopsOnCancellation() throws {
         let temp = try TemporaryDirectory("item-cancel")
