@@ -49,7 +49,7 @@
   - 表 6 の「テスト」: テストの関数名で始め、説明は直後の「(」の中に入れる(`oneRecordPerItem(…)`)。`・` で並べると先頭しか読まれない。
     自動のテストが無い行は、その理由を書いて表 7 に「根拠を求められた判断」として残す。
   - 期待値が消えた・消した既存のテストは、表 2 の番号を対象に持つ表 6 の行に関数名で書く。
-  - 表 7 の外へ節を足さない(上の 4)。例外は最後の「## 引き継ぎ」(箇条書きだけ。CLAUDE.md の約束の置き場)。
+  - 表 7 の外へ節を足さない(上の 4)。例外は最後の「## 引き継ぎ」(箇条書きだけ。後でやることの置き場 ―― スキル plan-work)。
 """
 import collections
 import os
@@ -146,7 +146,7 @@ def parse(path):
 def check(path):
     sections, prose = parse(path)
     problems = [f"{n}: 表と箇条書きの外の文章" for n in prose]
-    # 最後の「## 引き継ぎ」(箇条書き)だけは許す ―― CLAUDE.md の「do it now or write it under the plan's「## 引き継ぎ」」。
+    # 最後の「## 引き継ぎ」(箇条書き)だけは許す ―― 後でやることの置き場(スキル plan-work)。
     if list(sections) not in ([n for n, _ in TABLES], [n for n, _ in TABLES] + ["引き継ぎ"]):
         problems.append(f"表の並びが決まりと違う: {list(sections)}")
     body = {}
