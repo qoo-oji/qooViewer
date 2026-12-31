@@ -22,7 +22,12 @@ final class SleepingDisplayWindowAnimations {
     ) {
         observers = [
             workspaceCenter.onMain(NSWorkspace.screensDidSleepNotification) { [weak self] _ in self?.pause() },
-            workspaceCenter.onMain(NSWorkspace.screensDidWakeNotification) { [weak self] _ in self?.resume() }
+            workspaceCenter.onMain(NSWorkspace.screensDidWakeNotification) { [weak self] _ in
+                guard let self else { return }
+                placements = []
+                for (box, behavior) in paused { box.window?.animationBehavior = behavior }
+                paused = []
+            }
         ]
         if isAsleep { pause() }
     }
@@ -40,11 +45,5 @@ final class SleepingDisplayWindowAnimations {
         guard window.animationBehavior != .none else { return }
         paused.append((WeakWindowBox(window: window), window.animationBehavior))
         window.animationBehavior = .none
-    }
-
-    private func resume() {
-        placements = []
-        for (box, behavior) in paused { box.window?.animationBehavior = behavior }
-        paused = []
     }
 }

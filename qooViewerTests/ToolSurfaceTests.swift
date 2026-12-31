@@ -570,12 +570,7 @@ struct ToolSurfaceTests {
         /// 込み合うと、人の操作の間でも伝わらない(2026-12-31、メインを塞いで実測)。それでも書く・戻すこと。
         func type(_ text: String, over name: String, leavingBy leave: (NSTextView) -> Void) async throws {
             try #require(await eventuallyHere { field(name).map { $0.currentEditor() == nil } == true }, "\(name) → \(text)")
-            let target = try #require(field(name))
-            window.window.makeFirstResponder(target)
-            let editor = try #require(target.currentEditor() as? NSTextView)
-            editor.selectAll(nil)
-            editor.insertText(text, replacementRange: editor.selectedRange())
-            leave(editor)
+            leave(try window.type(text, into: #require(field(name))))
         }
         try await type("Shelf D", over: "Shelf A") { _ in window.window.makeFirstResponder(nil) }
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.name == "Shelf D" })

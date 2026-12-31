@@ -175,9 +175,9 @@ struct FileBrowserVideoThumbnailTests {
         #expect(abs(image.width - shownW) <= 1)
         #expect(abs(image.height - shownH) <= 1)
         // 左上の 4 分の 1 だけ赤い絵。
-        #expect(try Self.isRed(image, x: 0.1, y: 0.1))
-        #expect(try !Self.isRed(image, x: 0.9, y: 0.1))
-        #expect(try !Self.isRed(image, x: 0.1, y: 0.9))
+        #expect(Self.isRed(image, x: 0.1, y: 0.1))
+        #expect(!Self.isRed(image, x: 0.9, y: 0.1))
+        #expect(!Self.isRed(image, x: 0.1, y: 0.9))
     }
 
     @Test("埋め込みのカバー画像があれば、場面ではなくそれを使う")
@@ -199,7 +199,7 @@ struct FileBrowserVideoThumbnailTests {
         let image = try #require(await AssetVideoThumbnailLoader().makeThumbnail(for: url, maxPixelSize: 128))
         #expect(image.width == 128)
         #expect(image.height == 72)
-        #expect(try Self.isRed(image, x: 0.1, y: 0.1))
+        #expect(Self.isRed(image, x: 0.1, y: 0.1))
 
         let broken = temporary.file("broken.mkv")
         try Data(Self.realISOBMFFHeader).write(to: broken)
@@ -254,16 +254,9 @@ struct FileBrowserVideoThumbnailTests {
     }
 
     /// 絵の中の位置(左上が原点、0〜1)が赤いか。
-    private static func isRed(_ image: CGImage, x: Double, y: Double) throws -> Bool {
-        let pixel = try #require(image.cropping(to: CGRect(
-            x: Int(Double(image.width) * x), y: Int(Double(image.height) * y), width: 1, height: 1
-        )))
-        var bytes = [UInt8](repeating: 0, count: 4)
-        try #require(CGContext(
-            data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )).draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return bytes[0] > 150 && bytes[2] < 100
+    private static func isRed(_ image: CGImage, x: Double, y: Double) -> Bool {
+        let pixel = PixelGrid.pixels(of: image).rgb(Int(Double(image.width) * x), Int(Double(image.height) * y))
+        return pixel.0 > 150 && pixel.2 < 100
     }
 
     // MARK: - 種類

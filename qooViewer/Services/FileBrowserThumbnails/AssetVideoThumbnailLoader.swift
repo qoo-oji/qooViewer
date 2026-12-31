@@ -76,35 +76,27 @@ private nonisolated final class MislabeledVideoSource: NSObject, AVAssetResource
     }
 
     func resourceLoader(
-        _ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+        _ resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource request: AVAssetResourceLoadingRequest
     ) -> Bool {
-        if let information = loadingRequest.contentInformationRequest {
+        if let information = request.contentInformationRequest {
             information.contentType = contentType.identifier
             information.contentLength = file.size
             information.isByteRangeAccessSupported = true
         }
-        let request = LoadingRequest(value: loadingRequest)
-        FileSystem.submit(urgency: .soon) { _ in self.respond(to: request.value) }
-        return true
-    }
-
-    /// 頼まれた範囲を少しずつ返す(ブロックする。窓口の実行先の上で)。「終わりまで」の頼みは、要らなくなると取り消しで止まる。
-    private func respond(to request: AVAssetResourceLoadingRequest) {
-        guard let wanted = request.dataRequest else { return request.finishLoading() }
-        let end = wanted.requestsAllDataToEndOfResource
-            ? file.size : min(file.size, wanted.requestedOffset + Int64(wanted.requestedLength))
-        while wanted.currentOffset < end {
-            guard !request.isCancelled else { return }
-            var data = Data(count: Int(min(Int64(Self.chunkBytes), end - wanted.currentOffset)))
-            let count = data.withUnsafeMutableBytes { file.read(at: wanted.currentOffset, into: $0) }
-            guard count > 0 else { return request.finishLoading(with: ItemProblem.ioError) }
-            wanted.respond(with: data.prefix(count))
+        // 頼まれた範囲を少しずつ返す(ブロックする)。「終わりまで」の頼みは、要らなくなると取り消しで止まる。
+        FileSystem.submit(urgency: .soon) { [file] _ in
+            guard let wanted = request.dataRequest else { return request.finishLoading() }
+            let end = wanted.requestsAllDataToEndOfResource
+                ? file.size : min(file.size, wanted.requestedOffset + Int64(wanted.requestedLength))
+            while wanted.currentOffset < end {
+                guard !request.isCancelled else { return }
+                var data = Data(count: Int(min(Int64(Self.chunkBytes), end - wanted.currentOffset)))
+                let count = data.withUnsafeMutableBytes { file.read(at: wanted.currentOffset, into: $0) }
+                guard count > 0 else { return request.finishLoading(with: ItemProblem.ioError) }
+                wanted.respond(with: data.prefix(count))
+            }
+            request.finishLoading()
         }
-        request.finishLoading()
-    }
-
-    /// `AVAssetResourceLoadingRequest` は Sendable ではない。渡した先のスレッド 1 本だけで触る。
-    private struct LoadingRequest: @unchecked Sendable {
-        let value: AVAssetResourceLoadingRequest
+        return true
     }
 }

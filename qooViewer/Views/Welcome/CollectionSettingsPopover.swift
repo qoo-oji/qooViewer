@@ -75,7 +75,7 @@ struct CollectionSettingsPopover: View {
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
         .onDisappear { commitDraft() }
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitDraftBeforeTermination() }
+        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commitDraft(atTermination: true) }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)
@@ -92,7 +92,9 @@ struct CollectionSettingsPopover: View {
     ///
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
-    private func commitDraft() {
+    ///
+    /// - Parameter atTermination: 面を出したままアプリを終える。下の列はこの後もう進まないので、その場で書く(走査は次の起動でする)。
+    private func commitDraft(atTermination: Bool = false) {
         let chosenSyncs = draftSyncs == loadedSyncs ? nil : draftSyncs
         loadedSyncs = draftSyncs
         let choseFolder = draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
@@ -101,31 +103,21 @@ struct CollectionSettingsPopover: View {
         let folder = draftFolder
         let store = collectionStore
         let scanner = autoFolderScanner
+        if atTermination {
+            var canonical: CollectionStore.AutoFolder?
+            if choseFolder, let folder {
+                canonical = FileSystem.waitAtTermination { CollectionStore.AutoFolder.canonicalBlocking(folder, access: $0) }
+                // 応答しない場所なら書かない。
+                guard canonical != nil else { return }
+            }
+            return Self.store(choseFolder ? .some(canonical) : nil, syncs: chosenSyncs, to: id, in: store)
+        }
         // 書く順を確定した順に揃える(Return と閉じたときの 2 回が続きうる。2026-12-06 のコードレビュー ―― 以前はそれぞれが別々に実体の
         // パスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。変わったかどうかも、前の書き込みが済んでから比べる。
         store.folderChanges.add {
             let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
             await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
         }
-    }
-
-    /// 面を出したままアプリを終える。`commitDraft` の列はこの後もう進まないので、その場で書く(走査は次の起動でする)。
-    /// 変えたほうだけを書く(出している間にほかの画面で変わったほうを戻さない)。
-    private func commitDraftBeforeTermination() {
-        if draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init) {
-            var canonical: CollectionStore.AutoFolder?
-            if let draftFolder {
-                canonical = FileSystem.waitAtTermination { CollectionStore.AutoFolder.canonicalBlocking(draftFolder, access: $0) }
-                // 応答しない場所なら書かない。
-                guard canonical != nil else { return }
-            }
-            guard let current = collectionStore.collection(withID: collectionID) else { return }
-            collectionStore.setAutoFolder(canonical, for: current)
-        }
-        guard let current = collectionStore.collection(withID: collectionID) else { return }
-        // フォルダを外したら、同期も外す。
-        let syncs = draftSyncs == loadedSyncs ? current.autoFolderSyncs : draftSyncs
-        collectionStore.setAutoFolderSyncs(syncs && current.autoFolderURL != nil, for: current)
     }
 
     /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
@@ -137,19 +129,22 @@ struct CollectionSettingsPopover: View {
         folder: URL?, syncs: Bool?, to id: UUID, in store: CollectionStore, scanner: CollectionAutoFolderScanner
     ) async {
         guard let current = store.collection(withID: id) else { return }
-        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
-        func newSyncs(_ collection: CollectionRow) -> Bool { (syncs ?? collection.autoFolderSyncs) && folder != nil }
         let changesFolder = folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:))
-        guard changesFolder || newSyncs(current) != current.autoFolderSyncs else { return }
-        // 同期だけを変えたときはフォルダを書かない(実体のパスを待つ間に変わったフォルダを、古い方へ戻さないように)。
-        if changesFolder {
-            var canonical: CollectionStore.AutoFolder?
-            if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
-            store.setAutoFolder(canonical, for: current)
-        }
-        guard let collection = store.collection(withID: id) else { return }
-        // 待つ間に一覧のチェックボックスで変えた同期を戻さないよう、引き直した値から決める。
-        store.setAutoFolderSyncs(newSyncs(collection), for: collection)
+        guard changesFolder || ((syncs ?? current.autoFolderSyncs) && folder != nil) != current.autoFolderSyncs else { return }
+        var canonical: CollectionStore.AutoFolder?
+        if changesFolder, let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
+        Self.store(changesFolder ? .some(canonical) : nil, syncs: syncs, to: id, in: store)
         scanner.scheduleScan()
+    }
+
+    /// 書く本体(アプリの終了でも使う)。
+    /// - Parameter folder: nil なら今のまま(同期だけを変えたとき。実体のパスを待つ間に変わったフォルダを、古い方へ戻さない)。
+    private static func store(
+        _ folder: CollectionStore.AutoFolder??, syncs: Bool?, to id: UUID, in store: CollectionStore
+    ) {
+        if let folder, let current = store.collection(withID: id) { store.setAutoFolder(folder, for: current) }
+        // 待つ間に一覧のチェックボックスで変えた同期を戻さないよう、引き直した値から決める。フォルダを外したら、同期も外す。
+        guard let collection = store.collection(withID: id) else { return }
+        store.setAutoFolderSyncs((syncs ?? collection.autoFolderSyncs) && collection.autoFolderPath != nil, for: collection)
     }
 }

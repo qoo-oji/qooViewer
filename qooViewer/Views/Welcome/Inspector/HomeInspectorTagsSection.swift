@@ -203,10 +203,12 @@ final class HomeInspectorTagsModel: ObservableObject {
             UserFeedback.beep()
             return nil
         }
+        // **ブロッキングする。**
+        let write: @Sendable (borrowing FileAccess) throws -> [FinderTag] = { access in
+            try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
+        }
         if waits {
-            _ = FileSystem.waitAtTermination { access in
-                try? Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
-            }
+            _ = FileSystem.waitAtTermination { access in try? write(access) }
             return nil
         }
         // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
@@ -218,8 +220,7 @@ final class HomeInspectorTagsModel: ObservableObject {
                 return
             }
             do {
-                // **ブロッキングする。**
-                let tags = try await FileSystem.run { access in try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) } }
+                let tags = try await FileSystem.run(write)
                 NotificationCenter.default.post(name: .finderTagsDidChange, object: PlaceKey(target.url))
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1

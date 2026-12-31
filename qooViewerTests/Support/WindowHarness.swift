@@ -128,6 +128,16 @@ final class WindowHarness {
         try #require(button.element.responds(to: #selector(NSView.accessibilityPerformPress)), "「\(label)」を押せない", sourceLocation: sourceLocation)
         button.element.perform(#selector(NSView.accessibilityPerformPress))
     }
+
+    /// 欄に焦点を入れ、中身を `text` に打ち替える(焦点は入ったまま)。返すのは打っているエディタ。
+    @discardableResult
+    func type(_ text: String, into field: NSTextField) throws -> NSTextView {
+        window.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        return editor
+    }
 }
 
 @MainActor

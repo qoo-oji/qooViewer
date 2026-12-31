@@ -37,9 +37,10 @@ struct FocusReleasingField: ViewModifier {
             .background(ClickWatch(events: [.leftMouseDown, .rightMouseDown, .keyDown]) { area, window, event in
                 guard event.type == .keyDown else { return !area.contains(event.locationInWindow) }
                 // 変換中のキーは変換のもの。
-                guard ["\r", "\u{3}", "\u{1b}"].contains(event.charactersIgnoringModifiers),
+                let isEscape = event.keyCode == 53
+                guard isEscape || event.isReturnKey,
                       (window.firstResponder as? NSTextView)?.hasMarkedText() == false else { return false }
-                if event.charactersIgnoringModifiers == "\u{1b}", let onEscape { DispatchQueue.main.async { onEscape() } }
+                if isEscape, let onEscape { DispatchQueue.main.async { onEscape() } }
                 return true
             })
     }

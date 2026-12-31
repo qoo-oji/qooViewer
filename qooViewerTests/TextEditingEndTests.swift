@@ -13,10 +13,7 @@ struct TextEditingEndTests {
         func field() -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.isEnabled } }
         try #require(await eventuallyHere { field() != nil })
         let target = try #require(field())
-        window.window.makeFirstResponder(target)
-        let editor = try #require(target.currentEditor() as? NSTextView)
-        editor.selectAll(nil)
-        editor.insertText(text, replacementRange: editor.selectedRange())
+        try window.type(text, into: target)
         return target
     }
 
