@@ -448,6 +448,7 @@ struct QooViewerApp: App {
         // 終わると待たなかった(2026-12-17 のレビュー)。ここで渡した値が AppKit の呼ぶ delegate に届くことは、テストのホストで
         // onAppear の代入を外して確かめた(SwiftUI の delegate の中の AppDelegate を見て records が入っていた)。
         appDelegate.records = stores.records
+        appDelegate.metadataRulesStore = stores.metadataRulesStore
         // メニューバーの言語を起動時の値で決めておく(AppLanguage.menuBarLocale のコメント。監査 M-7)。
         _ = AppLanguage.menuBarLocale
         #if DEBUG
@@ -874,6 +875,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var launchCoordinator: LaunchCoordinator?
     /// 保存データの行の窓口(終了の前に、実行者へ送った書き込みの保存を待つ ―― applicationWillTerminate)。
     weak var records: Records?
+    /// メタデータの規則(終了の前に、ファイルへの保存を待つ ―― applicationWillTerminate)。
+    weak var metadataRulesStore: MetadataRulesStore?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
     /// ウインドウ/タブを開くためのクロージャ(`BookWindowOpener.open` への橋渡し。AppDelegate自身はSwiftUIのopenWindow環境値を
@@ -1585,6 +1588,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
         // 終了の時に書く所(`onFinishingWrites` の画面。書きかけのメタデータ・タグなど)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
         records?.finishWritesBeforeTermination()
+        // 規則は行ではなくファイルなので、上の待ちに入らない。片付け(「すべて削除」の予約)より先に待つ ―― 消した後で書き戻さない。
+        metadataRulesStore?.waitForSavesAtTermination()
         // この起動の一時ファイルと、環境設定「リセット」の「すべて削除」の予約があれば実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKey・cleanUpAtTermination のコメント参照)。
         QooViewerApp.cleanUpAtTermination()

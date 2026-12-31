@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import QooMetaKit
 import Testing
@@ -98,6 +99,29 @@ struct LaunchAndTerminationFileWorkTests {
         // 読み終えた後は変えられる。
         #expect(store.setRulesDiff("").isEmpty)
         #expect(store.rulesDiff.isEmpty)
+    }
+
+    @Test("終了の知らせで変えた規則は、保存を待ち終えた時点でファイルに書けている")
+    func rulesChangedAtTerminationAreSaved() async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("termination-rules")
+        let folder = DocumentFolder(testRoot: temporary.file("rules"))
+        let store = await MetadataRulesStore.loaded(document: DocumentRef(folder: folder, name: "settings.json"), legacyDefaults: nil)
+        // 規則の窓の打ちかけの数は、この知らせで当たる(`IntField`)。ここでは知らせのたびに、変えた規則と既定を入れ替える。
+        let observer = NotificationCenter.default.onMain(Records.willFinishWritesNotification, object: library.records) { _ in
+            _ = store.rulesDiff.isEmpty ? store.update { $0.setPolicy("ownSeries", for: "compilations") } : store.setRulesDiff("")
+        }
+        defer { observer.cancel() }
+        var missed = 0
+        for round in 1...60 {
+            library.records.finishWritesBeforeTermination()
+            store.waitForSavesAtTermination()
+            #expect(store.rulesDiff.isEmpty == round.isMultiple(of: 2))
+            let saved = folder.read("settings.json").map { String(decoding: $0, as: UTF8.self) } ?? ""
+            if saved.contains("compilations") == store.rulesDiff.isEmpty { missed += 1 }
+        }
+        #expect(missed == 0)
     }
 
     @Test("終了の片付けはメインの外で済み、上限で待つのをやめる")
