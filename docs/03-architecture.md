@@ -122,8 +122,9 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 `ViewerViewModel` は `@StateObject`、`PageLoader` はその中の `let` です。
 
 **ビューモデルはビューより先に作る**(`ViewerHandoff`、2026-09-27、表示の切り替えの監査)。`AppState.currentBook` が別の本に
-なると、`ContentView` がその本の `ViewerViewModel` を先に作って最初の見開きを読ませ、揃うまで(長くて 300ms)前の中身
-(前の本のビューア・ホーム)を出したままにし、揃ったらそのビューモデルを `ViewerView(viewModel:…)` に渡す。以前は新しい
+なると、`ContentView` がその本の `ViewerViewModel` を先に作って最初の見開きを読ませ、新しい本に見せるものができるまで前の中身
+(前の本のビューア・ホーム)を出したままにし、できたらそのビューモデルを `ViewerView(viewModel:…)` に渡す。見せるものは、最初の見開きの絵・
+読めなかったという知らせ・待っている印(`WaitIndicator`)のどれかで、受け渡しの側では時間を決めない。以前は新しい
 `ViewerView` が空の `currentImages` から始まり、本を替えるたびにページ領域が 1〜3 フレーム地だけになっていた。ビューモデルは
 ビューの大きさを知らなくても最初の見開きを読めるので、先に作ってよい。使われなかったもの(待つ間にさらに別の本・ホームへ
 替わった)は `releaseResources()` で手放す。同じ本(同じ id)に替わったときは、今までどおり同じビューモデルのまま。
@@ -322,8 +323,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
   1 ファイルの破損でも返る `EIO` などは、その 1 件だけを nil にする。フォルダを頼んだときに、その中の
   1 つが失敗しただけなら(開けない子フォルダ、中にある別の共有のマウント先)、読めた答えをそのまま返す(`ReadProgress.note`)。
 - **時間は「1 件も進まない間」で数える。** 進んだ印は `FileAccess` の読み取りが返るたびに付く。`FileSystem.run` の外で読む仕事
-  (`PageLoader` は書庫のページを actor の上で読む)の印も同じに付く(2026-12-29)。待つ合計を決めている所(ページ送りの絵の待ち)は
-  `countsProgress: false` で数えない。遅くても進んでいる間は切らない。30 秒は macOS の
+  (`PageLoader` は書庫のページを actor の上で読む)の印も同じに付く(2026-12-29)。遅くても進んでいる間は切らない。30 秒は macOS の
   SMB が「サーバーから何の返事も無い」とみなす時間(`man nsmb.conf` の `max_resp_timeout` の既定)。
 - **止まった読み取りが残っている場所を、裏の仕事(`urgency: .soon`)は読み直さない。** 応答が戻るか、ボリュームの着脱で忘れる。見切った
   読み取りが**失敗ではない答えで**初めて戻ったときに 1 回だけ、付いたのと同じ知らせ(`volumeChanges` の `.mounted`)が流れ、待っていた画面が
@@ -332,7 +332,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
   保存データの読み込み・編集ウインドウなど。包まないと、読む途中で止まった 1 冊のために残りの本も中止も止まる)。ビューアで開くときは包まない ――
   札の「中止」で利用者が止める。途中で放せない reader を使う仕事も見切らない(サイドパネルの本の中身。→ [09](09-ui-and-windows.md))。
 - **30 秒で見切らないもの**: 待つ相手が場所の応答ではないもの ―― ゴミ箱への移動の完了の知らせ(120 秒)・動画の絵(作り方ごとに 8 秒)・
-  リソースモニタの集計(1.5 秒)・StackNest(15 秒)・ページ送りの絵の待ち。
+  リソースモニタの集計(1.5 秒)・StackNest(15 秒)。
 - **ネットワーク上では調べないままにするもの**: ツリーの三角・サイドパネルの章フォルダの印・「フォルダへ移動…」の候補・フォルダの大きさ・見張り
   (応答の有無ではなく、行や 1 文字ごとの往復で遅くなるのを避けるため)。
 - テストは `FileSystem.$stalling` に `StallTesting`(qooViewerTests/Support)を差し込み、止まる場所と時計を作る。
@@ -368,7 +368,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
    `BookLoader.load(from:progress:)` の走査を `FileSystem` の上で走らせる(→ [04](04-book-loading.md))。
 3. 返ってきた `MangaBook` について、4つのストアで bookID の追従(inode による移動検知)、
    履歴の記録、`LastActiveBookStore` の更新、隣の本の一覧の再読み込みを行う。
-4. `ContentView`(`ViewerHandoff`)が `ViewerViewModel` を作って最初の見開きを待ち、揃ったら `ViewerView(...).id(book.id)` を
+4. `ContentView`(`ViewerHandoff`)が `ViewerViewModel` を作って最初の見開き(読めなかった知らせ・待っている印も)を待ち、`ViewerView(...).id(book.id)` を
    作り直す。`ViewerViewModel.init` が
    レイアウト設定の適用・鍵の解決・読書位置の復元・`PageLoader` の生成を行う
    (→ [07](07-page-order-layout-bookmarks.md))。

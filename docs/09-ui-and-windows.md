@@ -713,8 +713,8 @@ AppState を参照しない作り(参照するとページ送りのたびに本�
   数える(`isCurrentSpreadBookmarked`。監査 V-3)。サイドパネルの「+」は足しうるページ(「見開きでブックマークを追加するとき」で
   決まる)がどれも登録済みなら淡色で、押したときと同じ式(`SpreadBookmarkTargetBehavior.canAddBookmark`。SP-5、レビュー R5-1 ――
   起点のページだけで決めていた頃は、「毎回尋ねる」で相方へ足せなかった)。サイドパネルは保留の無い自分の一覧から決める。
-- **本についての値はビューアに出ている本から**(`MenuCheckmarkState.shownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは最長 300ms
-  前の中身とビューアの登録が残るので、`currentBook` から作るとメニューの淡色と操作の相手が別の本を指した。ホームが出ているか
+- **本についての値はビューアに出ている本から**(`MenuCheckmarkState.shownBook` ← `ViewerHandoff.shown`。監査 M-6)。本を替えるときは、新しい本に
+  見せるものができるまで前の中身とビューアの登録が残るので、`currentBook` から作るとメニューの淡色と操作の相手が別の本を指した。ホームが出ているか
   (`HomeMenuState.isShown`)・ファイルブラウザが出ているかも同じ。ウインドウの題は `currentBook` に従う(secret-folder-plan の決定)。
   **押したときの分岐も同じ写しで**(レビュー R5-3): 「Finder で表示」「ファイルブラウザで表示」は `shownBook.sourceURL` の本を示し、
   「検索」は `home.isShown` で断り、書き出し・「メタデータの編集…」の「ホームの選択を相手にするか」は `shownBook.hasBook` で

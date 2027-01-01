@@ -725,7 +725,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
         ///
         /// 開き直しは子を 1 段ずつ非同期で読むので、以前は行が上から順に開いていく様子が見え、開き終えてから位置へ跳んでいた。
         /// 隠しておき、戻し終えたら見せる(位置は `restoreScrollOrigin` が戻し、戻した時点で見せる)。子を読むのが遅い場所
-        /// (共有など)で待たせすぎないよう、`maximumConcealment` 秒経ったら途中でも見せる(残りは今までどおり見えながら開く)。
+        /// (共有など)では、待っている印を出す時刻(`WaitIndicator`)になったら途中でも見せる(残りは見えながら開き、読んでいる行には
+        /// 回転表示が付く)。
         /// 子の一覧を控えから同期で組み立てる案は採らなかった ―― ボリュームの一覧もその都度 `FileSystem` で読んでおり、控えた
         /// 子が古いまま一度描かれると、読み直した時点で行が入れ替わるのが見える(隠す時間はローカルなら数十ミリ秒)。
         func concealUntilRestored() {
@@ -734,11 +735,9 @@ struct FileBrowserTreeView: NSViewRepresentable {
             else { return }
             scrollView.alphaValue = 0
             concealment?.cancel()
-            concealment = Task.after(Self.maximumConcealment) { [weak self] in self?.revealTree() }
+            concealment = WaitIndicator.afterDelay { [weak self] in self?.revealTree() }
         }
 
-        /// 隠しておく上限。
-        private static let maximumConcealment: Duration = .milliseconds(500)
         private var concealment: Task<Void, Never>?
 
         /// 隠していたツリーを見せる(位置を戻している途中なら、戻した時点で `HomeWheelScrollView` が見せる)。

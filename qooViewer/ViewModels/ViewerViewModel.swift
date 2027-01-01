@@ -1631,23 +1631,21 @@ final class ViewerViewModel: ObservableObject {
             // ときだけ、通過するページも(見開き表示中はその見た目のまま)1ページずつ一瞬表示する。
             if let self {
                 defer { pageFlipTask = nil }
-                // この本の通過コマの絵の取り方。ネットワークボリュームかどうかはマウント表だけで決める(共有そのものには触らない。
-                // 読み込み層の隠し設定とは関わらせない)。
-                let transitSource: TransitFrameSource
-                if book.fetchesPagesOnDemand {
-                    transitSource = .cachedOnly
-                } else {
-                    transitSource = FileSystem.volumes().traits(of: book.sourceURL).mayStall ? .decodesBriefly : .decodes
-                }
-                while !pageFlipQueue.isEmpty {
-                    if pageFlipQueue.count == 1 {
-                        let target = pageFlipQueue.removeFirst()
+                // この本の通過コマの絵の取り方。
+                let transitSource: TransitFrameSource = book.fetchesPagesOnDemand ? .cachedOnly : .decodes
+                // ネットワークボリュームの上の本は、通過するページを読まない。1 つ表示し終えるたびに、その間に積まれた最後の目的地へ進む:
+                // 速い共有なら見開きが続けて出て、遅い共有でもキーを離した後は読んでいる分と目的地の 2 回で着く。通過するページを 1 枚ずつ
+                // 待つと、遅い共有ではキーを離した後も長く走った(2026-10-25 のハング・クラッシュの監査 #14)。
+                let skipsTransitFrames = !book.fetchesPagesOnDemand && NetworkVolumeReading.isOnNetworkVolume(book.sourceURL)
+                while let lastTarget = pageFlipQueue.last {
+                    if pageFlipQueue.count == 1 || skipsTransitFrames {
+                        pageFlipQueue.removeAll()
                         // 目的地は積んだ時点ではページ数の範囲内だが、そこから実際に処理するまでの間に
                         // レイアウト変更(除外ページの追加)でbook.pagesが縮んでいることがある。
                         // 範囲内へ収め直してから代入する(範囲外のcurrentIndexは、そのまま
                         // persistState()で読書位置として保存されてしまう)。
                         guard !book.pages.isEmpty else { break }
-                        currentIndex = (0...(book.pages.count - 1)).clamping(target)
+                        currentIndex = (0...(book.pages.count - 1)).clamping(lastTarget)
                         persistState()
                         await loadCurrentSpread(prefetch: true)
                         continue
@@ -1737,11 +1735,6 @@ final class ViewerViewModel: ObservableObject {
         // 実測: 1 ページの往復に 300 ms かかる StackNest でキーを 30 回続けて押すと、通過する 60 ページを 1 枚ずつ待ったので、着地まで
         // 最後のキーから 12.6 秒(60 回で 33 秒)かかった。相方が届いていないコマも出さない ―― 1 枚だけの見開きがちらつくうえ、出ている
         // 枚数は次の歩幅の手がかりにもなる(SpreadPairing.forwardStepSize の fallback)。
-        //
-        // ネットワークボリュームの上の本(`.decodesBriefly`)は、手元に無い絵を `transitDecodeBudget` まで待つ(2026-10-25 の
-        // ハング・クラッシュの監査 #14)。以前は 1 枚ずつ伸長し終えるまで待ったので、応答の遅い共有ではキーを離した後も長く走った。
-        // 速い共有・取り寄せ終えた本では予算の中で伸長が終わるので、通過コマは今までどおり出る。
-        let remote = source != .decodes
         let loader = pageLoader
         func transitImage(at page: Int) async -> CGImage? {
             switch source {
@@ -1749,11 +1742,6 @@ final class ViewerViewModel: ObservableObject {
                 return await loader.pageImage(at: page)
             case .cachedOnly:
                 return await loader.cachedPageImage(at: page)
-            case .decodesBriefly:
-                if let cached = await loader.cachedPageImage(at: page) { return cached }
-                return try? await FileSystem.withDeadline(Self.transitDecodeBudget, countsProgress: false) {
-                    await loader.pageImage(at: page)
-                }
             }
         }
         let loadedFirst = await transitImage(at: index)
@@ -1765,7 +1753,7 @@ final class ViewerViewModel: ObservableObject {
                 images.append(secondImage)
                 // loadCurrentSpreadと同じ理由でwideImageCacheへ記録しておく(コメント参照)。
                 _ = isWideImage(width: secondImage.width, height: secondImage.height, pageIndex: index + 1)
-            } else if remote {
+            } else if source == .cachedOnly {
                 // 相方がまだ届いていない。1 枚だけの見開きは出さない(上のコメント)。
                 return
             }
@@ -1775,16 +1763,11 @@ final class ViewerViewModel: ObservableObject {
 
     /// ページ送りの通過コマの絵の取り方(loadTransitFrame)。
     enum TransitFrameSource {
-        /// 伸長し終えるまで待つ(ローカルの本)。
+        /// 伸長し終えるまで待つ(ローカルの本。ネットワークボリュームの上の本は通過コマを出さない ―― `enqueuePageFlip`)。
         case decodes
         /// 手元にある絵だけ(StackNest の本)。
         case cachedOnly
-        /// 手元に無ければ `transitDecodeBudget` まで待つ(ネットワークボリュームの上の本。2026-10-25 の監査 #14)。
-        case decodesBriefly
     }
-
-    /// 通過コマ 1 枚の伸長を待つ上限(`.decodesBriefly`)。
-    static let transitDecodeBudget: Duration = .milliseconds(100)
 
     /// プログレスバーでのジャンプなど、通過ページの表示が不要な「即座に移動する」操作の前に呼び、
     /// 進行中のページめくりアニメーションの残りをキャンセルする。
