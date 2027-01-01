@@ -664,8 +664,11 @@ struct SidePanelView: View {
             #if DEBUG
             folderScrollTracker.debugScrollTo = { [position = $folderScrollPosition] y in position.wrappedValue.scrollTo(y: y) }
             // 上段の行から本を開くのと同じ処理(openFromList)。この一覧自身(`self`)は捕まえない ―― 中身を持つ `debugActions` を
-            // 一覧が持っているので、捕まえると互いに放さなくなる。
-            let open = open
+            // 一覧が持っているので、捕まえると互いに放さなくなる(メソッドを値にした `let open = open` も `self` を捕まえる)。
+            let open = { [appState, dismiss] (url: URL) in
+                dismiss()
+                appState.opening.open(url: url)
+            }
             // 状態はウインドウ(ContentView)が持つので強く持ってよい(中身は一覧の `debugActions` が持ち、一覧と一緒に消える)。
             let browser = folderState
             DebugScrollProbes.registerAction("sidePanelFolder.openFromList", in: debugActions) { value in
@@ -1066,7 +1069,10 @@ private struct BookContentsSectionView: View {
             #if DEBUG
             scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
             // 画像の行のクリックと同じ処理(row のページへ飛ぶ場合)。この一覧自身(`self`)は捕まえない(上段と同じ理由)。
-            let jump = jumpToPage
+            let jump = { [appState, dismiss] (index: Int) in
+                appState.viewer?.jumpToPageIndex(index)
+                dismiss()
+            }
             let pages = bookPages
             let contents = state
             let tracker = scrollTracker
@@ -1638,8 +1644,11 @@ private struct SidePanelPagesSectionView: View {
     private func registerDebugProbe() {
         let rows = [currentPageIndex]
         DebugScrollProbes.register("sidePanelPages") { [weak scrollTracker] in scrollTracker?.debugGeometry(highlightedRows: rows) }
-        // 行のクリックと同じ処理(onTap)。
-        let jump = jumpToPage
+        // 行のクリックと同じ処理(onTap)。一覧自身は捕まえない(上段と同じ理由)。
+        let jump = { [appState, dismiss] (index: Int) in
+            appState.viewer?.jumpToPageIndex(index)
+            dismiss()
+        }
         scrollTracker.debugScrollTo = { [position = $scrollPosition] y in position.wrappedValue.scrollTo(y: y) }
         DebugScrollProbes.registerAction("sidePanelPages.scrollTo", in: debugActions) { [weak scrollTracker] value in
             guard let y = value as? Double else { return }

@@ -67,9 +67,9 @@ final class AppStoresHarness {
         changeCenter.flush()
     }
 
-    /// 購読と裏の仕事を畳む。借りた suite は**ここでは返さない**(ストアはまだ suite を持っていて、畳んだ後に残った書き込み ――
-    /// 待ち行列の Task・deinit の中の didSet ―― が、返した後に別のテストへ貸された suite に落ちうる。2026-10-11 のレビュー)。
-    /// 返すのはハーネスが手放されるとき(deinit)。
+    /// 購読と裏の仕事を畳む。借りた suite は**ここでは返さない**(畳んだ後に残った書き込み ―― 待ち行列の
+    /// Task・deinit の中の didSet ―― が、中身を消した後に落ちうる)。返すのはハーネスが手放されるとき(deinit)。別のテストへ混ざらない
+    /// ことは置き場が守る(TestDefaultsPool「番号が空くのは」)。
     func close() {
         stores.releaseResources()
     }

@@ -56,6 +56,8 @@ final class WindowHarness {
 
     func close() {
         window.close()
+        // ツールバーの項目は、ウインドウを閉じても中身(ボタンの閉包)を持ち続け、画面とストアが解放されない(実測 2027-01-01)。
+        window.toolbar = nil
         window.contentView = nil
         app.close()
     }
