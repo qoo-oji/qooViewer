@@ -467,8 +467,8 @@ struct StalledPlacesTests {
         defer { library.close() }
         let places = try Places("stalled-bookmark")
         let records = library.bookmarks.itemRecords
-        #expect(await StoredBookLocator.fileNodeIdentifier(forBookID: places.plain.path, records: records) != nil)
-        #expect(await places.run { await StoredBookLocator.fileNodeIdentifier(forBookID: places.stalled.path, records: records) } == nil)
+        #expect(await LibraryImportExportService.identify([places.plain.path], records: records)[0]?.identifier != nil)
+        #expect(await places.run { await LibraryImportExportService.identify([places.stalled.path], records: records)[0] } == nil)
     }
 
     @Test("コレクションへの登録: 待つ間は札が出て中止できる。応答しない本は入らずに知らせ、ほかの本は入る")
@@ -627,7 +627,7 @@ struct StalledPlacesTests {
             metadataStore: library.metadata, rulesStore: library.metadataRules, corpusStore: MetadataCorpusStore(records: library.records),
             knownBooks: { Set(books) },
             probe: { ids in
-                await AppStores.probeExistence(BookExistenceProbe.make(bookIDs: ids, records: library.metadata.records, folderAccess: access))
+                await AppStores.probeExistence(await BookExistenceProbe.make(bookIDs: ids, records: library.metadata.records, folderAccess: access))
             })
         await places.run { await generator.update() }
         #expect(generator.listedBookIDs == [places.plain.path])

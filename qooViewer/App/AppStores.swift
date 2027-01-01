@@ -278,13 +278,8 @@ final class AppStores: ObservableObject {
             probe: { bookIDs in
                 // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。.claude/rules/feature-switches.md)。
                 let (metadata, access) = probeStores
-                // 繋がっていないボリュームの本は確かめない(ブックマークの解決が秒単位で止まる)。付けたら確かめ直す
-                // (MetadataGenerator がボリュームを付けた知らせで「無かった本」を忘れる)。
-                let mounts = FileSystem.volumes()
-                let probes = BookExistenceProbe.make(
-                    bookIDs: bookIDs.filter { !mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
-                    records: metadata.records, folderAccess: access)
-                return await Self.probeExistence(probes)
+                // 繋がっていないボリュームの本は「無かった本」になり、付けたら確かめ直す(MetadataGenerator がボリュームを付けた知らせで忘れる)。
+                return await Self.probeExistence(await BookExistenceProbe.make(bookIDs: bookIDs, records: metadata.records, folderAccess: access))
             })
         smartLibraryCatalog = SmartLibraryCatalog(
             metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
@@ -326,6 +321,7 @@ final class AppStores: ObservableObject {
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             metadataStore: metadataStore, collectionStore: collectionStore, records: records
         )
+        recentFiles.folderAccess = folderAccess
         // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。
         recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.current] in
             guard work?.isRunning(.operation) == true || !bookRecordRelocator.pending.isEmpty else { return nil }
@@ -699,8 +695,9 @@ final class AppStores: ObservableObject {
     }
 
     /// メタデータ生成の「行の無い本は記録どおりの場所にあるか」(`MetadataGenerator` の `probe`)。応答しなかった本は答えに入れない。
-    nonisolated static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
-        await BookExistenceProbe.evaluateAtRecordedPaths(probes).mapValues { $0 == .exists }
+    static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
+        Dictionary(await BookExistenceProbe.check(probes) { $0.evaluateAtRecordedPath($1, access: $2) == .exists }.map { ($0.bookID, $0.value) },
+                   uniquingKeysWith: { $1 })
     }
 
     /// 窓口 C の知らせ(`FoundMoves`)の受け手。見つけた所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの

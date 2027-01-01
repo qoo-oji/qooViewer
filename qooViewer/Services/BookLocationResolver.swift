@@ -35,30 +35,8 @@ nonisolated enum BookLocation: Equatable, Sendable {
     }
 }
 
-/// 保存してあるブックマーク・パス・ボリュームUUIDから`BookLocation`を割り出す。
-///
-/// `nonisolated`: 実体確認はメインアクターの外(`Task.detached`)で何百件も回すため
-/// (`CollectionStore.scheduleExistenceRefresh`)。
+/// 確かめの答え(`StoredBookLocator.check`)を`BookLocation`へ写す。
 nonisolated enum BookLocationResolver {
-    /// 1冊ぶんの材料。SwiftDataのモデルはアクターを跨げないので、メインアクターにいるうちに
-    /// この値へ写し取ってから渡す(`CollectionStore`が行っている写し取りと同じ理由)。
-    struct Probe: Sendable, Equatable {
-        let itemID: UUID
-        /// 記録のブックマーク。持たない本は nil(記録したパスで見る ―― 空のデータを「使えない」として渡していた 2026-12-13 の見直し前は、
-        /// そこに在る本も開けず「場所を確定できない」のままだった)。
-        let bookmark: Data?
-        /// 登録時に記録したパス(`CollectionItem.bookID`)。
-        let recordedPath: String
-        /// 登録時に記録したボリュームUUID(持たない古い行ではnil)。
-        let volumeUUID: String?
-    }
-
-    /// 窓口 C の判定そのもの。**ブロッキングする**。
-    static func status(of probe: Probe, volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> ItemStatus {
-        ItemStatus.judge(.init(recordedPath: probe.recordedPath, bookmark: probe.bookmark, volumeUUID: probe.volumeUUID),
-                         volumes: volumes, access: access)
-    }
-
     /// 窓口 C(`ItemStatus.judge`)の答えを、コレクションの扱いへ写す。**迷ったら消せない側に倒す**(`.missing`を返すのは、実体が無いと積極的に言えるときだけ)。
     /// - ゴミ箱の中まで追ったものは「ある」に数えない(2026-09-19 の監査の H2、ユーザー決定)。捨てた本は「見つからない」として淡く出し、
     ///   ゴミ箱から戻せば(取り消しでも)また見つかる。

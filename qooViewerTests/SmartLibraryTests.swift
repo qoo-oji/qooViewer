@@ -1411,7 +1411,7 @@ struct SmartLibraryTests {
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
 
         let checked = await StoredBookLocator.check(
-            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background)
+            [present.path, gone.path, offline].map { .init(bookID: $0) }).map(\.status)
         #expect(checked.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
     }
 
@@ -1420,7 +1420,7 @@ struct SmartLibraryTests {
         let temporary = try TemporaryDirectory("smart-open-trash")
         let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
         try Data().write(to: book)
-        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)[0]
+        let status = await StoredBookLocator.check([.init(bookID: book.path)])[0].status
         #expect(BookOpenFailure(status) == .inTrash)
     }
 }

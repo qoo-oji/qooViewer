@@ -123,7 +123,7 @@ struct SidePanelLibraryTreeSection: View {
                                 Divider()
                                 RevealMenuItems { reveal in
                                     guard let item = collectionStore?.item(withID: itemID) else { return UserFeedback.beep() }
-                                    withResolvedURL(item) { reveal($0, nil) }
+                                    withResolvedURL(item, purpose: .revealing) { reveal($0, nil) }
                                 }
                             }
                         case .empty:
@@ -197,12 +197,16 @@ struct SidePanelLibraryTreeSection: View {
 
     /// 開く直前に本の場所を確かめる(BookOpening.locate)。
     private func withResolvedURL(
-        _ item: CollectionItemRow, purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
+        _ item: CollectionItemRow, purpose: BookOpening.Wait.Purpose, intent: BookOpening.Intent? = nil,
         perform body: @escaping @MainActor (URL) -> Void
     ) {
         guard let records = collectionStore?.records else { return UserFeedback.beep() }
-        BookOpening.locate(
-            [(item.bookID, item.title)], records: records, for: appState, purpose: purpose, intent: intent,
-            isEnabled: { [preferences] in preferences.libraryFeatureEnabled }, perform: { body($0[0]) })
+        let book = (bookID: item.bookID, name: item.title)
+        Task { [weak appState] in
+            let urls = await BookOpening.locate(
+                [book], records: records, grants: appState?.folderAccess, in: appState?.opening, purpose: purpose, intent: intent,
+                isEnabled: { preferences.libraryFeatureEnabled }, notify: BookOpenFailure.notice(in: appState))
+            if let url = urls.first { body(url) }
+        }
     }
 }

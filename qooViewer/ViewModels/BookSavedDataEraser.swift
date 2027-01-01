@@ -13,41 +13,38 @@ nonisolated struct BookExistenceProbe: Sendable {
         case unknown
     }
 
-    let bookID: String
-    /// この本を指すセキュリティスコープ付きブックマークの候補(項目ごとの記録 ―― 窓口 C ―― のもの。以前は 4 つのストアの行の写し)。
-    let bookmarkCandidates: [Data]
+    /// 記録の手がかり。記録したボリュームが繋がっていなければ「分からない」と答え、記録したパスに触らない(2026-12-13 のレビューの M3。以前は
+    /// 渡しておらず、繋がっていない外付けの本も、同じパスに今ある別のボリュームを見た ―― 別のディスクが同じ名前で付いていると、そこにある
+    /// 別の物を「ある」と答ええた)。
+    let material: StoredBookLocator.Material
     /// 環境設定「フォルダのアクセス権」で許可済みのフォルダ配下かどうか。
     let isPathCovered: Bool
-    /// 記録したボリューム(記録のファイルノード識別子の UUID)。そのボリュームが繋がっていなければ「分からない」と答え、記録したパスに
-    /// 触らない(2026-12-13 のレビューの M3。以前は渡しておらず、繋がっていない外付けの本も、同じパスに今ある別のボリュームを見た ――
-    /// 別のディスクが同じ名前で付いていると、そこにある別の物を「ある」と答ええた)。ネットワークボリュームの本は UUID を照らさない
-    /// (`ItemStatus.isVolumeConnected`)。
-    var volumeUUID: String? = nil
 
-    /// メインアクターで、記録(窓口 C)から材料を集める(何冊でも 1 回の問い合わせ)。
+    var bookID: String { material.bookID }
+
+    /// 記録(窓口 C)から材料を集める(`StoredBookLocator.materials`)。
     @MainActor
     static func make(
         bookIDs: some Sequence<String>, records: ItemRecords, folderAccess: FolderAccessStore
-    ) -> [BookExistenceProbe] {
-        let bookIDs = Array(bookIDs)
-        let anchors = records.anchorsNow(for: bookIDs)
-        return bookIDs.map { bookID in
-            BookExistenceProbe(
-                bookID: bookID,
-                bookmarkCandidates: [anchors[bookID]?.bookmarkData].compactMap { $0 },
-                isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: bookID, isDirectory: false)),
-                volumeUUID: anchors[bookID]?.fileNodeIdentifier?.volumeUUID
-            )
+    ) async -> [BookExistenceProbe] {
+        await StoredBookLocator.materials(forBookIDs: Array(bookIDs), records: records).map {
+            BookExistenceProbe(material: $0, isPathCovered: folderAccess.isPathCovered(URL(fileURLWithPath: $0.bookID, isDirectory: false)))
         }
     }
 
-    /// 窓口 C の判定(**ブロッキングする**)。手がかりは記録のブックマーク 1 つと、記録したパス。
-    private func status(_ volumes: ItemStatus.Volumes, access: borrowing FileAccess) -> ItemStatus {
-        ItemStatus.judge(.init(recordedPath: bookID, bookmark: bookmarkCandidates.first, volumeUUID: volumeUUID), volumes: volumes,
-                         access: access)
+    /// 何冊でも、メインの外で確かめる(`StoredBookLocator.check`)。`read` には下の 4 つの問いのどれかを渡す。応答しなかった本は入らない。
+    @MainActor
+    static func check<Value: Sendable>(
+        _ probes: [Self], _ read: @escaping @Sendable (Self, ItemStatus, borrowing FileAccess) -> Value
+    ) async -> [(bookID: String, value: Value)] {
+        let probeByBookID = Dictionary(probes.map { ($0.bookID, $0) }, uniquingKeysWith: { first, _ in first })
+        let answers = await StoredBookLocator.check(probes.map(\.material), urgency: .soon) { material, status, access in
+            probeByBookID[material.bookID].map { read($0, status, access) }
+        }
+        return zip(probes, answers).compactMap { probe, answer in answer.value.map { (probe.bookID, $0) } }
     }
 
-    private var hasBookmark: Bool { !bookmarkCandidates.isEmpty }
+    private var hasBookmark: Bool { !material.bookmarks.isEmpty }
 
     /// ブックマークが届いた先(ゴミ箱の外で在る)のスコープを開いたまま `body` を回す。
     private static func withinScope<T>(of url: URL, _ body: () -> T) -> T {
@@ -58,30 +55,20 @@ nonisolated struct BookExistenceProbe: Sendable {
 
     /// **記録したパス(`bookID`)に今**、本があるか。メタデータの編集ウインドウが使う(本をパスで並べ、パスで登録するため)。
     ///
-    /// **ブロッキングする**(ブックマークの解決は、未接続のボリュームを指していると秒単位で止まる)ので、メインアクターの外で呼ぶ。
-    /// 何冊も続けて確かめるときは `volumes` を 1 つ作って渡す(マウント表とボリュームの UUID を 1 冊ごとに読み直さない)。
+    /// **ブロッキングする**ので、メインアクターの外で呼ぶ(`check`)。`status` は `StoredBookLocator` の答え。
     ///
     /// - ブックマークはアプリの外での移動・改名を追うので、解決した場所が `bookID` と違えば「無い」(古いパスには無い)。
     ///   以前は「ある」と答え、改名した本の古いパスがメタデータの編集に並び続けた(2026-09-22、利用者の報告)。
     /// - フォルダは、それ自体で 1 冊のとき(画像フォルダ。`ShelfFolderResolver.isSingleBookFolder`)だけ「ある」。棚(本が
     ///   並んでいるだけのフォルダ)や中間フォルダは本ではないので「無い」にする(棚を 1 冊として開いていた頃の古い読書位置が残っている)。
-    func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> Result {
-        locateAtRecordedPath(volumes: volumes, access: access).result
-    }
-
-    /// 何冊もまとめて(メインの外で。取り消せる)。応答しなかった本は入らない。
-    nonisolated static func evaluateAtRecordedPaths(_ probes: [Self]) async -> [String: Result] {
-        let volumes = ItemStatus.Volumes.current()
-        let results = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
-            probe.evaluateAtRecordedPath(volumes: volumes, access: access)
-        }
-        return Dictionary(zip(probes, results).compactMap { probe, result in result.map { (probe.bookID, $0) } }, uniquingKeysWith: { $1 })
+    func evaluateAtRecordedPath(_ status: ItemStatus, access: borrowing FileAccess) -> Result {
+        locateAtRecordedPath(status, access: access).result
     }
 
     /// `evaluateAtRecordedPath` に加えて、ブックマークが別の場所(アプリの外での移動・改名の先)を指し、そこに本があれば
     /// そのパス(`movedTo`)。呼び出し側は保存データをそこへ付け替える(`BookRecordRelocator`)。
-    func locateAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> (result: Result, movedTo: String?) {
-        switch status(volumes, access: access) {
+    func locateAtRecordedPath(_ status: ItemStatus, access: borrowing FileAccess) -> (result: Result, movedTo: String?) {
+        switch status {
         case .present(let url):
             return Self.withinScope(of: url) {
                 let result = Self.bookResult(at: url.path, access: access)
@@ -109,10 +96,8 @@ nonisolated struct BookExistenceProbe: Sendable {
         if result != .missing { return (result, nil) }
         // 見えないのが「無い」からか「アクセス権が無い」からかは、許可済みのフォルダの中でしか区別できない(区別できなければ `.unknown`
         // ―― 誤って「消えた」と表示して削除を促さない)。
-        // 記録したパスが、いま繋がっていないボリュームの上か。そこでは許可済みのフォルダの中でも「無い」と言えない ――
-        // ブックマークは繋ぎに行かずに失敗する(窓口の `resolveBookmark`)し、以前は繋ぎに行って失敗していた(NAS の電源が落ちて
-        // いると、許可済みの共有の本が「実体の無い本」に数えられた)。マウントの一覧だけを見て、パスには触らない。
-        return (access.exists(URL(filePath: bookID), followingLinks: true) || (isPathCovered && !volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: bookID, isDirectory: false))) ? .missing : .unknown, nil)
+        // 繋がっていないボリュームの上の本は、上で `.volumeNotConnected` として抜けている。
+        return (access.exists(URL(filePath: bookID), followingLinks: true) || isPathCovered ? .missing : .unknown, nil)
     }
 
     /// `locateAtRecordedPath().movedTo` だけを求める(起動後のアプリの外での移動の追従。ExternalMoveSweeper)。
@@ -120,9 +105,9 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 答えは同じだが、ブックマークが**記録どおりの場所**を指す本(動いていない本 ―― ほとんど全部)では、そこに本があるかの
     /// 確かめ(`bookResult`。フォルダなら中を読み、子フォルダも読む)をしない(2026-09-25 の監査)。`movedTo` はその答えに
     /// 関わらず nil なのに、以前は起動のたびに知っている本の全冊ぶん、フォルダの本の中を読んでいた。
-    func movedDestination(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> String? {
+    func movedDestination(_ status: ItemStatus, access: borrowing FileAccess) -> String? {
         // ゴミ箱の中へ移った本は付け替えない(locateAtRecordedPath と同じ)。在るかの判定は窓口 C。
-        guard hasBookmark, case .present(let url) = status(volumes, access: access) else { return nil }
+        guard hasBookmark, case .present(let url) = status else { return nil }
         guard !Self.isSamePlace(recorded: bookID, resolved: url, access: access) else { return nil }
         return Self.withinScope(of: url) { Self.bookResult(at: url.path, access: access) == .exists ? url.path : nil }
     }
@@ -130,8 +115,8 @@ nonisolated struct BookExistenceProbe: Sendable {
     /// 記録したパスにあるのが**本ではないフォルダ**(棚・中間のフォルダ・空のフォルダ)だと確かめられたか。起動時の掃除
     /// (`NonBookFolderSweeper`)が、これが true の本の保存データを消す。**確かめられないとき(無い・読めない・ブックマークが
     /// 別の場所を指す)は false** ―― 消すのは、その場所にあって中を読めて、本ではないと分かったフォルダだけ。
-    func isNonBookFolderAtRecordedPath(volumes: ItemStatus.Volumes = .current(), access: borrowing FileAccess) -> Bool {
-        switch status(volumes, access: access) {
+    func isNonBookFolderAtRecordedPath(_ status: ItemStatus, access: borrowing FileAccess) -> Bool {
+        switch status {
         case .present(let url):
             guard Self.isSamePlace(recorded: bookID, resolved: url, access: access) else { return false }
             return Self.withinScope(of: url) { Self.isNonBookFolder(at: url.path, access: access) }

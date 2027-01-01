@@ -940,11 +940,13 @@ final class AppState: ObservableObject {
         // 開いている本の種別は、開いたときにメインの外で求めてある(`MangaBook.sourceFacts`)。それ以外は FinderReveal が FileSystem の上で
         // 確かめる(2026-10-11 の規約監査 ―― 以前はここでメインで stat していた)。
         let isDirectory = currentBook.flatMap { $0.sourceURL == url ? $0.sourceFacts?.isDirectory : nil }
-        BookOpening.locate([(url.path, url.lastPathComponent)], records: ItemRecords(records: records), for: self, missing: { [weak self] _, failure in
-            guard failure != .unreadable else { return reveal(url, isDirectory) }
-            self?.postViewerNotice(failure.toast(
-                name: url.lastPathComponent, locale: self?.preferences?.effectiveLocale ?? AppLanguage.currentLocale))
-        }, perform: { reveal($0[0], isDirectory) })
+        let items = ItemRecords(records: records)
+        Task { [weak self] in
+            let found = await BookOpening.locate(
+                [(url.path, url.lastPathComponent)], records: items, grants: self?.folderAccess, in: self?.opening, purpose: .revealing,
+                notify: BookOpenFailure.notice(in: self))
+            if let found = found.first { reveal(found, isDirectory) }
+        }
     }
 }
 

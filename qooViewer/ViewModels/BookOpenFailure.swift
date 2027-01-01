@@ -3,7 +3,7 @@ import AppKit
 /// 本を開けなかった理由(2026-12-20。履歴・コレクション・スマートライブラリ・編集ウインドウが同じ理由で言う。2026-12-21 に「渡したアプリから開く」を足して 6 つ。以前は画面ごとに
 /// 型と写し方が違い、外しているだけのボリュームの本を「見つかりません」と言う画面があった)。
 ///
-/// 元になるのは開く前の確かめの答え(`StoredBookLocator.check`)。
+/// 元になるのは開く前の確かめの答え(`StoredBookLocator.check`)。画面が受け取るのは `BookOpening.locate` の `notify` から。
 nonisolated enum BookOpenFailure: Error, Equatable {
     /// その本があったボリュームが繋がっていない(外しているだけ。消えたと読ませない)。
     case volumeNotConnected
@@ -58,6 +58,18 @@ nonisolated enum BookOpenFailure: Error, Equatable {
 
     /// `message` をトーストの括りで。
     func toast(name: String, locale: Locale) -> String { message(name: name, locale: locale).quotedForToast(locale: locale) }
+
+    /// 本のウインドウの知らせ方(`BookOpening.locate` の `notify`): 最初の 1 冊の理由を窓の下に短く。1 冊も無く `missing` があれば、応答しない
+    /// ときのほかはその本の番号と理由をそちらへ渡す(ダイアログ)。
+    @MainActor
+    static func notice(
+        in appState: AppState?, missing: ((Int, BookOpenFailure) -> Void)? = nil
+    ) -> (_ index: Int, _ name: String, _ failure: BookOpenFailure, _ noneFound: Bool) -> Void {
+        { [weak appState] index, name, failure, noneFound in
+            if noneFound, failure != .timedOut, let missing { return missing(index, failure) }
+            appState?.postViewerNotice(failure.toast(name: name, locale: appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale))
+        }
+    }
 
     /// 場所が応答しなかったもの(いくつかをまとめて足す・開くときの知らせ)。無ければ nil。出し先はトーストと画面の中の文なので、括りは「」。
     static func notRespondingMessage(_ urls: [URL], locale: Locale) -> String? {

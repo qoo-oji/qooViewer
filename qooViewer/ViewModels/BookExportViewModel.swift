@@ -474,7 +474,7 @@ class BookExportViewModel: ObservableObject {
             // 手がかりは記録(窓口 C)から。
             let candidates = Array(bookIDs)
             let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
-            let statuses = await StoredBookLocator.check(materials, purpose: .background)
+            let statuses = await StoredBookLocator.check(materials).map(\.status)
             let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
             // reload()の絞り込み結果を反映して、一覧を組み立てる。
             // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
@@ -584,18 +584,26 @@ class BookExportViewModel: ObservableObject {
     /// 手がかり(ブックマーク)はメインで値へ写し取り(`ItemStatus.Material`)、解決と列挙は `FileSystem` の上で行う。
     /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
-        of materials: [(direct: URL?, material: ItemStatus.Material)], access: borrowing FileAccess
+        of materials: [(direct: URL?, material: StoredBookLocator.Material)], access: borrowing FileAccess
     ) -> Int64 {
         var total: Int64 = 0
         let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? ItemStatus.judge(material, volumes: volumes, access: access).usableURL else { continue }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            let source = ItemFacts.resolvingLinks(url, access: access).reached
-            total += ProgressTracker.walk([source], PlaceLoad(folder: source), access: access).bytes ?? 0
+            func size(at url: URL, access: borrowing FileAccess) -> Int64? {
+                let source = ItemFacts.resolvingLinks(url, access: access).reached
+                return ProgressTracker.walk([source], PlaceLoad(folder: source), access: access).bytes
+            }
+            if let direct {
+                let scope = FileSystem.beginAccess(direct)
+                defer { scope.end() }
+                total += size(at: direct, access: access) ?? 0
+            } else {
+                total += StoredBookLocator.answer(material, volumes: volumes, access: access) { _, status, access in
+                    status.usableURL.flatMap { size(at: $0, access: access) }
+                }.value ?? 0
+            }
         }
         return total
     }
@@ -660,7 +668,8 @@ class BookExportViewModel: ObservableObject {
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
-        return await StoredBookLocator.status(forBookID: bookID, records: layoutStore.records, purpose: .background).usableURL
+        let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: layoutStore.records)
+        return await StoredBookLocator.check(materials)[0].status.usableURL
     }
 
     /// 上のdirect分。exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる。

@@ -40,9 +40,8 @@ final class CoverOverrideController: ObservableObject {
     private let layoutStore: LayoutStore
     private let preferences: AppPreferences
 
-    /// bookIDから元ファイル/フォルダのURLを解決する手立て。呼び出し元ごとに手がかり
-    /// (どのストアのブックマークを見るか)が違うため、閉包で受け取る
-    /// (BookExportViewModel.resolveSourceURL / MetadataEditorModel.locateBooks)。
+    /// bookIDから元ファイル/フォルダのURLを解決する手立て。書き出しは開いている本のURLをそのまま使うので、閉包で受け取る
+    /// (BookExportViewModel.resolveSourceURL / MetadataEditorModel.init)。
     ///
     /// **非同期**(2026-10-11 の規約監査)。以前は同期の閉包で、書き出しウインドウ・メタデータの編集ウインドウのカバー列が、見えている
     /// 行ごとにメインでブックマークを解いて存在を確かめていた(ネットワークの本では行ごとに往復を待った)。渡す側は解決を `FileSystem` の

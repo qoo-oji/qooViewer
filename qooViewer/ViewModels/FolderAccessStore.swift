@@ -460,10 +460,17 @@ final class FolderAccessStore: ObservableObject {
     /// 起動直後に「同じフォルダの本」を開こうとした・フォルダの許可を確かめた、というときに、裏の解決がまだ済んでいない
     /// だけのフォルダを「許可が無い」としてパネルを出さないために使う(AppState.ensureAccess)。
     func waitForPendingResolutions(covering url: URL) async {
+        while let task = pendingResolution(covering: url) { await task.value }
+    }
+
+    /// `url` を覆いうる許可の裏の解決がまだ済んでいないか。
+    func isResolving(covering url: URL) -> Bool { pendingResolution(covering: url) != nil }
+
+    private func pendingResolution(covering url: URL) -> Task<Void, Never>? {
         // 空の鍵 = 記録したパスを読めないブックマーク(どこを覆うか分からないので待つ。`reloadInBackground`)。
-        while let task = pendingResolutions.first(where: { key, _ in
+        pendingResolutions.first { key, _ in
             key.isEmpty || isAncestor(URL(fileURLWithPath: key, isDirectory: true), of: url)
-        })?.value { await task.value }
+        }?.value
     }
 
     /// 裏の解決がすべて済むまで待つ(起動時の掃除など、許可の一覧を材料にする裏の仕事の前に。AppStores)。

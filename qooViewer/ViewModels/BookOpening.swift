@@ -1028,21 +1028,20 @@ final class BookOpening: ObservableObject {
     }
 
     /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、応答しない
-    /// 本で止まる。繋がっていないボリューム上のパスは触らずに飛ばす。openSibling と、開いた本が画像の本でない EPUB だったときの
+    /// 本で止まる。openSibling と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
-        let mounts = FileSystem.volumes()
         while !steps.remaining.isEmpty {
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             let position = steps.remaining.removeFirst()
             let entry = steps.sequence.entries[position]
-            if case .file(let path) = entry, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
             // コレクションの本は、開いた後にアプリの中で移していれば項目の今のパスで。
             var bookID = entry.path
             if case .collectionItem(let id, _) = entry, let item = appState?.collectionStore?.item(withID: id) { bookID = item.bookID }
             guard let records = appState?.records else { return .abandoned }
             // 裏の解決 ―― 飛ばす本の共有へ繋ぎに行かない。
-            let status = await StoredBookLocator.status(forBookID: bookID, records: ItemRecords(records: records), purpose: .background)
+            let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: ItemRecords(records: records))
+            let status = await StoredBookLocator.check(materials)[0].status
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             if status == .notResponding { return .timedOut(name: URL(filePath: entry.path).lastPathComponent) }
             if let url = status.usableURL { return .found(position: position, url: url) }
@@ -1169,10 +1168,13 @@ final class BookOpening: ObservableObject {
         /// nil は新しいタブ・ウインドウへ開く入口(この窓の本と競わない)。
         fileprivate let intentSerial: UInt64?
 
-        /// 札の文言を分ける(開く入口か、本の場所を確かめるだけの入口 ―― スマートライブラリの「Finder に表示」「コピー」など ―― か)。
+        /// 何のために待つか(開く入口か、本の場所を確かめるだけの入口 ―― 「コピー」など ―― か)。札の文言を分ける。
         enum Purpose: Sendable {
             case opening
             case locating
+            /// 場所を示すだけ(Finder・ファイルブラウザ・情報を見る)。札の文は `locating` と同じで、`locate` は場所を読めない本を記録した
+            /// パスで答える(Finder へ頼むのに読む許可は要らない)。
+            case revealing
             /// コレクションへ本を足している(ホームへのドロップの振り分けとブックマークの作成)。
             case adding
             /// フォルダの許可・決めてある保存先を確かめている。
@@ -1193,7 +1195,7 @@ final class BookOpening: ObservableObject {
     var openWaitPurpose: Wait.Purpose? {
         guard !activeOpenWaits.isEmpty else { return nil }
         if activeOpenWaits.contains(where: { $0.purpose == .opening }) { return .opening }
-        if activeOpenWaits.contains(where: { $0.purpose == .locating }) { return .locating }
+        if activeOpenWaits.contains(where: { $0.purpose == .locating || $0.purpose == .revealing }) { return .locating }
         return activeOpenWaits.contains { $0.purpose == .adding } ? .adding : .checking
     }
 
@@ -1248,48 +1250,41 @@ final class BookOpening: ObservableObject {
         return isEnabled() && isWanted() ? result : nil
     }
 
-    /// 記録している本の場所を確かめて `perform` へ渡す(コレクション・スマートライブラリ・サイドパネルのツリー・開いている本を示すとき)。
+    /// 記録している本の今の場所を探す。**どの画面もここを通る**(コレクション・スマートライブラリ・サイドパネルのツリー・履歴・開いている本・
+    /// ブックマークとレイアウトの編集・メタデータの編集。2027-01-01)。画面ごとに違うのは渡す値だけ。
+    ///
     /// 記録のブックマークで今の場所を探し、繋がっていない共有へは繋ぎに行く。記録の無い本は記録したパスで見る。
     ///
     /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はメインのまま `.userOpen` で解決していて、
     /// 眠っている・応答しない NAS の本だと、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった(StoredBookLocator の型コメント)。
-    /// 待つ間の札と、待つ間に機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ばれた時点で写し取って渡す(待つ間に
+    /// 待つ間の札と、待つ間に機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ぶ前に写し取って渡す(待つ間に
     /// 外されていることがある)。
     ///
-    /// 見つかった本だけを渡し、見つからない本があれば最初の 1 冊の理由を窓の下に短く知らせる(2026-12-27。以前はスマートライブラリが黙って
-    /// 落とした)。1 冊も無く `missing` があれば、期限切れのほかはその本の番号と理由をそちらへ渡す。
+    /// - Parameter grants: フォルダの許可(`StoredBookLocator.check`)。
+    /// - Parameter opening: 札を出す窓(`waitToOpen`)。道具のウインドウは nil で、`PendingBookOpens` の中から呼ぶ。
+    /// - Parameter purpose: `.revealing` なら、場所を読めない本は記録したパスで答える。
+    /// - Parameter notify: 答えられない本があれば、最初の 1 冊の番号・名前・理由と、1 冊も答えられなかったか。
+    /// - Returns: 見つかった場所。要らなくなった(`waitToOpen`)・取り消されたら空で、`notify` も呼ばない ―― 利用者はもう別のことをしている。
     static func locate(
-        _ books: [(bookID: String, name: String)], records: ItemRecords, for appState: AppState?,
-        purpose: Wait.Purpose = .locating, intent: Intent? = nil, isEnabled: @escaping @MainActor () -> Bool = { true },
-        missing: (@MainActor (Int, BookOpenFailure) -> Void)? = nil, perform: @escaping @MainActor ([URL]) -> Void
-    ) {
-        Task { @MainActor [weak appState] in
-            let folderAccess = appState?.folderAccess
-            let answer = await waitToOpen(in: appState?.opening, purpose, intent: intent, isEnabled: isEnabled) {
-                let materials = await StoredBookLocator.materials(forBookIDs: books.map(\.bookID), records: records)
-                // ブックマークの無い本はフォルダの許可で見るので、起動直後はその裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
-                let unmarked = materials.filter { $0.bookmark == nil }.compactMap(\.recordedPath)
-                var grants: (@Sendable () async -> Void)?
-                if !unmarked.isEmpty {
-                    grants = {
-                        if unmarked.count == 1 {
-                            await folderAccess?.waitForPendingResolutions(covering: URL(filePath: unmarked[0]))
-                        } else {
-                            await folderAccess?.waitForPendingResolutions()
-                        }
-                    }
-                }
-                return await StoredBookLocator.check(materials, purpose: .userOpen, after: grants)
-            }
-            guard let answer else { return }
-            let urls = answer.compactMap(\.usableURL)
-            if let index = answer.firstIndex(where: { $0.usableURL == nil }), let failure = BookOpenFailure(answer[index]) {
-                if urls.isEmpty, failure != .timedOut, let missing { return missing(index, failure) }
-                let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-                appState?.postViewerNotice(failure.toast(name: books[index].name, locale: locale))
-            }
-            if !urls.isEmpty { perform(urls) }
+        _ books: [(bookID: String, name: String)], records: ItemRecords, grants: FolderAccessStore?,
+        in opening: @autoclosure () -> BookOpening?, purpose: Wait.Purpose, intent: Intent? = nil,
+        isEnabled: () -> Bool = { true }, asksItsApp: Bool = false, opensPrivately: Bool = false,
+        notify: (_ index: Int, _ name: String, _ failure: BookOpenFailure, _ noneFound: Bool) -> Void
+    ) async -> [URL] {
+        let answers = await waitToOpen(in: opening(), purpose, intent: intent, isEnabled: isEnabled) {
+            await StoredBookLocator.check(
+                await StoredBookLocator.materials(forBookIDs: books.map(\.bookID), records: records), purpose: .userOpen, grants: grants,
+                asksItsApp: asksItsApp, opensPrivately: opensPrivately).map(\.status)
         }
+        guard let answers, !Task.isCancelled else { return [] }
+        let urls = zip(books, answers).map { book, status in
+            status.usableURL ?? (purpose == .revealing && BookOpenFailure(status) == .unreadable ? URL(filePath: book.bookID) : nil)
+        }
+        let found = urls.compactMap(\.self)
+        if let index = urls.firstIndex(where: { $0 == nil }), let failure = BookOpenFailure(answers[index]) {
+            notify(index, books[index].name, failure, found.isEmpty)
+        }
+        return found
     }
 
     /// 開く意図が先へ進んだ(この窓で別の本が頼まれた・中止した)ので、それより前の意図の札を下ろす。今の意図の札(読み込みへ移る

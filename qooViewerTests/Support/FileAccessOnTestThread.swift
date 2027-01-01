@@ -30,25 +30,33 @@ nonisolated extension CollectionStore {
     }
 }
 
+nonisolated extension StoredBookLocator {
+    /// 1 冊を裏の解決で確かめる。
+    static func status(
+        of material: Material, volumes: ItemStatus.Volumes = .current(), reading: (ItemStatus) -> Void? = { _ in () }
+    ) -> ItemStatus {
+        FileSystem.onCurrentThread { answer(material, volumes: volumes, access: $0) { _, status, _ in reading(status) }.status }
+    }
+}
+
 nonisolated extension BookLocationResolver {
-    static func resolve(
-        _ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: VolumeTable = FileSystem.volumes()
-    ) -> BookLocation {
-        FileSystem.onCurrentThread { resolve(probe, mountedVolumeUUIDs: mountedVolumeUUIDs, mounts: mounts, access: $0) }
+    static func resolve(_ material: StoredBookLocator.Material, mountedVolumeUUIDs: Set<String>) -> BookLocation {
+        location(for: StoredBookLocator.status(
+            of: material, volumes: .init(mounts: FileSystem.volumes(), mountedVolumeUUIDs: mountedVolumeUUIDs)))
     }
 }
 
 nonisolated extension BookExistenceProbe {
-    func evaluateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Result {
-        FileSystem.onCurrentThread { evaluateAtRecordedPath(volumes: volumes, access: $0) }
+    func evaluateAtRecordedPath() -> Result {
+        FileSystem.onCurrentThread { evaluateAtRecordedPath(StoredBookLocator.status(of: material), access: $0) }
     }
 
-    func locateAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> (result: Result, movedTo: String?) {
-        FileSystem.onCurrentThread { locateAtRecordedPath(volumes: volumes, access: $0) }
+    func locateAtRecordedPath() -> (result: Result, movedTo: String?) {
+        FileSystem.onCurrentThread { locateAtRecordedPath(StoredBookLocator.status(of: material), access: $0) }
     }
 
-    func isNonBookFolderAtRecordedPath(volumes: ItemStatus.Volumes = .current()) -> Bool {
-        FileSystem.onCurrentThread { isNonBookFolderAtRecordedPath(volumes: volumes, access: $0) }
+    func isNonBookFolderAtRecordedPath() -> Bool {
+        FileSystem.onCurrentThread { isNonBookFolderAtRecordedPath(StoredBookLocator.status(of: material), access: $0) }
     }
 }
 
@@ -59,7 +67,7 @@ nonisolated extension AutoRenameService {
 }
 
 nonisolated extension BookExportViewModel {
-    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: ItemStatus.Material)]) -> Int64 {
+    nonisolated static func totalSourceSize(of materials: [(direct: URL?, material: StoredBookLocator.Material)]) -> Int64 {
         FileSystem.onCurrentThread { totalSourceSize(of: materials, access: $0) }
     }
 }

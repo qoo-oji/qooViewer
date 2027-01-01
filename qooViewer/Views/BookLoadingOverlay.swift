@@ -86,7 +86,7 @@ struct BookLoadingOverlay: View {
 
     private var title: LocalizedStringKey {
         switch purpose {
-        case .locating: "Looking for the book…"
+        case .locating, .revealing: "Looking for the book…"
         case .adding: "Adding books…"
         case .checking: "Checking…"
         case .opening, nil: "Opening the book…"

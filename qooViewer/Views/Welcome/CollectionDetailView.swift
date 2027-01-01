@@ -195,7 +195,7 @@ struct CollectionDetailView: View {
     /// 本の実体のURLを解決して渡す。見つからなければ「本が見つかりません」を出す(右クリックの各項目と同じ)。
     private func withExistingURL(ofItemWithID id: UUID, perform: @escaping @MainActor (URL) -> Void) {
         guard let item = collectionStore.item(withID: id) else { return }
-        withExistingURL(of: item, perform: perform)
+        withExistingURL(of: item, purpose: .revealing, perform: perform)
     }
 
     /// 本の実体のURLを解決して渡す。見つからなければ「本が見つかりません」を出す(開く・右クリックの各項目の共通の入口)。
@@ -214,11 +214,13 @@ struct CollectionDetailView: View {
         perform: @escaping @MainActor ([URL]) -> Void
     ) {
         let books = targets.map { (id: $0.id, bookID: $0.bookID, title: $0.title) }
-        BookOpening.locate(
-            books.map { ($0.bookID, $0.title) }, records: collectionStore.records, for: appState, purpose: purpose, intent: intent,
-            isEnabled: { [preferences] in preferences.libraryFeatureEnabled },
-            missing: { missingBook = MissingBook(id: books[$0].id, title: books[$0].title, reason: $1) }, perform: perform
-        )
+        Task { [weak appState] in
+            let urls = await BookOpening.locate(
+                books.map { ($0.bookID, $0.title) }, records: collectionStore.records, grants: appState?.folderAccess, in: appState?.opening,
+                purpose: purpose, intent: intent, isEnabled: { preferences.libraryFeatureEnabled },
+                notify: BookOpenFailure.notice(in: appState) { missingBook = MissingBook(id: books[$0].id, title: books[$0].title, reason: $1) })
+            if !urls.isEmpty { perform(urls) }
+        }
     }
 
     private var header: some View {
@@ -532,7 +534,7 @@ struct CollectionDetailView: View {
             // そのまま渡せば`FinderReveal`の既定の経路が種別を判定できる
             // (FinderReveal.reveal(_:isDirectory:)のコメント参照)。
             RevealMenuItems(isEnabled: isSingle) { reveal in
-                withExistingURL(of: item) { reveal($0, nil) }
+                withExistingURL(of: item, purpose: .revealing) { reveal($0, nil) }
             }
 
             // 「メタデータの編集」は**編集モードを条件にしない**(ユーザー指摘 2026-09-09)。

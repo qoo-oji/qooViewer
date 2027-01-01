@@ -412,7 +412,7 @@ struct ExternalMoveTests {
         let trash = try temporary.directory(".Trash")
         try FileManager.default.moveItem(at: old, to: trash.appendingPathComponent("before.cbz"))
 
-        let located = BookExistenceProbe(bookID: old.path, bookmarkCandidates: [bookmark], isPathCovered: true)
+        let located = BookExistenceProbe(material: .init(bookID: old.path, bookmarks: [bookmark]), isPathCovered: true)
             .locateAtRecordedPath()
         #expect(located.result == .missing)
         #expect(located.movedTo == nil)

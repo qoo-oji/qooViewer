@@ -189,8 +189,7 @@ struct BookRecordRelocatorTests {
         // ブックマークが記録に付いていること自体を確かめる(無いと記録したパスで判定され、移った先を追えない)。
         #expect(anchors.bookmarkData != nil)
         let location = BookLocationResolver.resolve(
-            .init(itemID: item.id, bookmark: anchors.bookmarkData, recordedPath: item.bookID,
-                  volumeUUID: after.volumeUUID),
+            .init(bookID: item.bookID, bookmarks: [anchors.bookmarkData].compactMap(\.self), identifier: after),
             mountedVolumeUUIDs: ItemStatus.Volumes.current().mountedVolumeUUIDs)
         #expect(location.exists, "移した先の本が棚で見つからない扱いになった")
         #expect(library.collections.records.anchorsNow(for: [book.path]).isEmpty, "古いパスの記録が残った")

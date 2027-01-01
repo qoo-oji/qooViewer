@@ -1,4 +1,5 @@
 import Foundation
+import StackNestViewerKit
 
 /// 記録している本(保存データ・コレクション・履歴・スマートライブラリ・並びの「次の本」)が今どこにあるかを、**メインの外で**確かめる。
 /// 本を開く前の確かめはすべてここを通る(2026-12-20。.claude/plans/book-opening-plan-2026-12-20.md)。
@@ -9,89 +10,120 @@ import Foundation
 /// (2026-10-04 の監査 O-12・BE-12)。2026-12-20 までは、コレクション・スマートライブラリ・履歴・編集ウインドウ・次の本が、同じ材料の型・期限・
 /// 問い合わせをそれぞれに書いていた。
 ///
-/// ■ 形
-/// 材料(`ItemStatus.Material`)はメインで値へ写し取り、判定(窓口 C の `ItemStatus.judge`)は `FileSystem.each` の上で(応答しない場所の本だけが `.notResponding`)。手がかりは
-/// 項目ごとの記録のブックマーク、無ければ記録したパスそのもの。開ける場所は `ItemStatus.usableURL`(ゴミ箱の中は開けない ―― 以前は
-/// 編集ウインドウの「開く」だけがゴミ箱の中の本を開き、保存データがゴミ箱の中のパスへ移った。監査 O-11)、開けない理由は `BookOpenFailure`。
+/// ■ 形(2027-01-01 に 1 つへまとめた。.claude/plans/book-check-plan-2027-01-01.md)
+/// 材料を集める(`materials`)→ 確かめる(`check`。1 冊の確かめ方は `answer`)。**どの機能もこの組だけを使う** ―― それまでは履歴・
+/// コレクション・保存データの読み込みと書き出し・「記録したパスに今あるか」・インスペクタが、材料の型と判定の呼び方をそれぞれに持ち、
+/// 1 か所の直しがほかへ届かなかった。本ごとに続けて読むもの(日付・識別子・登録の材料)は `reading` に渡す。
+/// 開ける場所は `ItemStatus.usableURL`(ゴミ箱の中は開けない ―― 以前は編集ウインドウの「開く」だけがゴミ箱の中の本を開き、保存データが
+/// ゴミ箱の中のパスへ移った。監査 O-11)、開けない理由は `BookOpenFailure`。
 nonisolated enum StoredBookLocator {
+    /// 1 冊ぶんの材料。値だけ(メインで写し取ってから `FileSystem` へ渡す)。
+    struct Material: Sendable, Equatable {
+        /// 記録したパス(機能の鍵)。
+        var bookID: String
+        /// 試す順に並べたセキュリティスコープ付きブックマーク。記録から作った材料では多くて 1 つ。
+        var bookmarks: [Data] = []
+        /// 記録しているファイルノード識別子。その UUID のボリュームが繋がっていなければ、記録したパスには触らない。
+        var identifier: FileNodeIdentifier?
+        /// 渡された本を渡し直してもらう券(StackNest)。
+        var reopenTicket: StackNestReopenTicket?
+    }
+
+    /// 1 冊ぶんの答え。`value` は `reading` が返したもの。
+    struct Answer<Value: Sendable>: Sendable {
+        let status: ItemStatus
+        var value: Value?
+    }
+
     /// 何冊ぶんも(1 回の問い合わせ)。並びは `bookIDs` と同じ。
+    ///
+    /// - Parameter sharing: 保存データ(JSON)が持つ識別子(並びは `bookIDs` と同じ)。同じ識別子の記録のブックマークを先の候補にする ――
+    ///   書き出した後に本が動いていても見つかる。記録でなく保存データから作る材料なので、記録したボリュームは照らさない
+    ///   (同じ名前の別のディスクへ移した蔵書にも戻せるように)。**行を消す前に**集める。
     @MainActor
-    static func materials(forBookIDs bookIDs: [String], records: ItemRecords) async -> [ItemStatus.Material] {
+    static func materials(
+        forBookIDs bookIDs: [String], sharing identifiers: [FileNodeIdentifier?] = [], records: ItemRecords
+    ) async -> [Material] {
         let anchors = await records.anchors(for: bookIDs)
-        return bookIDs.map {
-            .init(recordedPath: $0, bookmark: anchors[$0]?.bookmarkData, volumeUUID: anchors[$0]?.fileNodeIdentifier?.volumeUUID)
+        guard !identifiers.isEmpty else {
+            return bookIDs.map {
+                let known = anchors[$0]
+                return Material(bookID: $0, bookmarks: [known?.bookmarkData].compactMap(\.self), identifier: known?.fileNodeIdentifier,
+                                reopenTicket: known?.reopenTicket)
+            }
         }
+        var materials: [Material] = []
+        materials.reserveCapacity(bookIDs.count)
+        // 識別子は 1 件ずつ引くので、区切ってメインを譲る。
+        await Array(zip(bookIDs, identifiers)).forEachBatch(of: 200) { batch in
+            materials += batch.map { bookID, identifier in
+                let candidates = (identifier.map(records.bookmarksNow(sharing:)) ?? []) + [anchors[bookID]?.bookmarkData].compactMap(\.self)
+                return Material(bookID: bookID, bookmarks: candidates.uniqued(by: \.self))
+            }
+        }
+        return materials
     }
 
-    /// いまある本のファイルノード識別子。見つからない・応答しないなら nil(新しく作るブックマークに添える)。
-    static func fileNodeIdentifier(forBookID bookID: String, records: ItemRecords) async -> FileNodeIdentifier? {
-        let materials = await materials(forBookIDs: [bookID], records: records)
-        return await FileSystem.read(at: URL(filePath: bookID)) { access -> FileNodeIdentifier? in
-            identifier(at: ItemStatus.judge(materials[0], volumes: .current(), access: access).trackedURL, access: access)
-        } ?? nil
+    /// 1 冊を確かめる。**ブロッキングする**(`FileSystem` の上で)。
+    ///
+    /// ブックマークの候補を順に試し、在って(`trackedURL`)`reading` が値を返した所で止まる。記録したパスは、最後の候補と合わせて見る ――
+    /// 先の候補が使えないだけで記録したパスを採ると、後の候補が指す本ではなく、そこに今ある別の本を答えうる。
+    ///
+    /// - Parameter purpose: 利用者が開く操作なら `.userOpen`(繋がっていない共有へ繋ぎに行く)。見つからなかったときの理由は裏の解決
+    ///   (繋ぎに行かない)で割り出し直す ―― 繋ぎに行って失敗したブックマークは「使えない」と答えることがあり、理由が分からなくなる。
+    /// - Parameter reading: 続けて読むもの。在る場所(ゴミ箱の中を含む)のスコープを開けている間に呼ぶ。無い本でも呼ぶので、`status` を見て分ける。
+    static func answer<Value: Sendable>(
+        _ material: Material, purpose: BookmarkPurpose = .background, volumes: ItemStatus.Volumes, access: borrowing FileAccess,
+        reading: (Material, ItemStatus, borrowing FileAccess) -> Value?
+    ) -> Answer<Value> {
+        let candidates: [Data?] = material.bookmarks.isEmpty ? [nil] : material.bookmarks
+        var answer = Answer<Value>(status: .absent)
+        for (index, bookmark) in candidates.enumerated() {
+            let status = ItemStatus.judge(
+                .init(recordedPath: index == candidates.count - 1 ? material.bookID : nil, bookmark: bookmark,
+                      volumeUUID: material.identifier?.volumeUUID),
+                volumes: volumes, purpose: purpose, access: access)
+            let scope = status.trackedURL.map(FileSystem.beginAccess)
+            defer { scope?.end() }
+            answer = Answer(status: status, value: reading(material, status, access))
+            if status.trackedURL != nil, answer.value != nil { break }
+        }
+        guard purpose == .userOpen, answer.status.usableURL == nil else { return answer }
+        return Self.answer(material, volumes: .current(), access: access, reading: reading)
     }
 
-    /// 保存データの書き出しで、記録している本が今在るか(ゴミ箱の中も追う ―― `trackedURL`)と、**識別子の記録が無い本だけ**今の識別子。
-    /// 求めた識別子は記録へも補う(次の書き出しで同じ手間をかけない)。並びは `bookIDs` と同じ。応答しない場所の本は nil。
-    @MainActor
-    static func identify(_ bookIDs: [String], records: ItemRecords) async -> [(isFound: Bool, identifier: FileNodeIdentifier?)?] {
-        let anchors = records.anchorsNow(for: bookIDs)
-        let materials = bookIDs.map { bookID in
-            let known = anchors[bookID]?.fileNodeIdentifier
-            return (.init(recordedPath: bookID, bookmark: anchors[bookID]?.bookmarkData, volumeUUID: known?.volumeUUID), known == nil)
-                as (material: ItemStatus.Material, needsIdentifier: Bool)
-        }
-        let volumes = ItemStatus.Volumes.current()
-        let found = await FileSystem.each(materials, at: { $0.material.recordedPath ?? "" }) { item, access in
-            let url = ItemStatus.judge(item.material, volumes: volumes, access: access).trackedURL
-            return (isFound: url != nil, identifier: item.needsIdentifier ? identifier(at: url, access: access) : nil)
-        }
-        for (bookID, answer) in zip(bookIDs, found) {
-            if let identifier = answer?.identifier { records.backfill(bookID, identifier: identifier, recording: .kept) }  // 記録のある本を補うだけ
-        }
-        return found
-    }
-
-    private static func identifier(at url: URL?, access: borrowing FileAccess) -> FileNodeIdentifier? {
-        guard let url else { return nil }
-        let scope = FileSystem.beginAccess(url)
-        defer { scope.end() }
-        return FileNodeIdentifier.current(for: url, access: access)
-    }
-
-    /// 記録の手がかりから 1 冊を確かめる。
+    /// 何冊でも、メインの外で確かめる(並びは `materials` と同じ)。応答しなかった本は `.notResponding`(待つ長さは `FileSystem.stallLimit`)。
+    ///
+    /// - Parameter grants: 利用者が頼んだ操作で渡す。ブックマークの無い本はフォルダの許可で見るので、その本を覆う許可の裏の解決を待ってから
+    ///   確かめる(起動直後に「許可が無い」と言わない)。待っても済まなければ、その本だけが応答しない扱い。
     /// - Parameter asksItsApp: ファイルでない本(渡された本)なら、渡したアプリに渡し直しを頼み、届いたものの場所を答える(2026-12-30)。
     ///   利用者が開く操作だけが true にする ―― そのアプリを起動することがあり、最長 50 秒ほど待つ。
     /// - Parameter opensPrivately: その頼みで、シークレットウインドウで開くか(`StackNestSessions.reopen`)。
     @MainActor
-    static func status(
-        forBookID bookID: String, records: ItemRecords, purpose: BookmarkPurpose, urgency: Urgency = .userIsWaiting, asksItsApp: Bool = false,
-        opensPrivately: Bool = false
-    ) async -> ItemStatus {
-        let status = await check(await materials(forBookIDs: [bookID], records: records), purpose: purpose, urgency: urgency)[0]
-        guard asksItsApp, case .opensFromItsApp = status, let ticket = await records.anchors(for: bookID)?.reopenTicket else { return status }
-        return await StackNestSessions.shared.reopen(ticket, opensPrivately: opensPrivately)
-    }
-
-    /// 1 冊ごとの答え(並びは `materials` と同じ)。応答しなかった本は `.notResponding`(待つ長さは `FileSystem.stallLimit`)。
-    ///
-    /// - Parameter purpose: 利用者が開く操作なら `.userOpen`(繋がっていない共有へ繋ぎに行く)。見つからなかったときの理由は裏の解決
-    ///   (繋ぎに行かない)で割り出し直す ―― 繋ぎに行って失敗したブックマークは「使えない」と答えることがあり、理由が分からなくなる。
-    /// - Parameter prerequisite: 確かめる前に待つもの(フォルダの許可の裏の解決 ―― 起動直後はネットワークボリュームの許可がまだ解決中で、
-    ///   読めずに「許可が無い」と出てしまう)。これが応答しなければ、どの本も応答しない扱い。
-    static func check(
-        _ materials: [ItemStatus.Material], purpose: BookmarkPurpose, urgency: Urgency = .userIsWaiting,
-        after prerequisite: (@Sendable () async -> Void)? = nil
-    ) async -> [ItemStatus] {
-        if let prerequisite, (try? await FileSystem.withDeadline { await prerequisite() }) == nil {
-            return materials.map { _ in .notResponding }
+    static func check<Value: Sendable>(
+        _ materials: [Material], purpose: BookmarkPurpose = .background, urgency: Urgency = .userIsWaiting,
+        grants: FolderAccessStore? = nil, asksItsApp: Bool = false, opensPrivately: Bool = false,
+        reading: @escaping @Sendable (Material, ItemStatus, borrowing FileAccess) -> Value? = { _, status, _ in status.trackedURL.map { _ in () } }
+    ) async -> [Answer<Value>] {
+        var unsettled: Set<String> = []
+        if let grants {
+            let unmarked = materials.filter { $0.bookmarks.isEmpty && PlaceKey.pointsToFile($0.bookID) }.map(\.bookID)
+            _ = try? await FileSystem.withDeadline { @MainActor in
+                for path in unmarked { await grants.waitForPendingResolutions(covering: URL(filePath: path)) }
+            }
+            unsettled = Set(unmarked.filter { grants.isResolving(covering: URL(filePath: $0)) })
         }
         // マウントの一覧とボリュームの UUID は 1 回だけ読む。
         let volumes = ItemStatus.Volumes.current()
-        return await FileSystem.each(materials, at: { $0.recordedPath ?? "" }, urgency: urgency) { material, access in
-            let status = ItemStatus.judge(material, volumes: volumes, purpose: purpose, access: access)
-            guard purpose == .userOpen, status.usableURL == nil else { return status }
-            return ItemStatus.judge(material, volumes: .current(), access: access)
-        }.map { $0 ?? .notResponding }
+        var answers = await FileSystem.each(materials, at: \.bookID, urgency: urgency) { [unsettled] material, access -> Answer<Value> in
+            guard !unsettled.contains(material.bookID) else { return Answer(status: .notResponding) }
+            return answer(material, purpose: purpose, volumes: volumes, access: access, reading: reading)
+        }.map { $0 ?? Answer(status: .notResponding) }
+        guard asksItsApp else { return answers }
+        for (index, material) in materials.enumerated() {
+            guard case .opensFromItsApp = answers[index].status, let ticket = material.reopenTicket else { continue }
+            answers[index] = Answer(status: await StackNestSessions.shared.reopen(ticket, opensPrivately: opensPrivately))
+        }
+        return answers
     }
 }

@@ -27,11 +27,11 @@ extension LibraryImportExportService {
         // ディスクI/Oになる(BookMetadataStore.upsertAll(_:)のコメント参照)。
         // 他のカテゴリと同じく、ファイルノード識別子による照合を優先し、解決できた場合は
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め、
-        // 解決はまとめて FileSystem の上で(`locateAll`)。
+        // 解決はまとめて FileSystem の上で(`StoredBookLocator`)。
         let follower = BookIDFollower()  // 書くまでに移った本は、移った先へ
-        let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: stores.layouts.records
-        ), identifies: false)
+        let located = await StoredBookLocator.check(await StoredBookLocator.materials(
+            forBookIDs: entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
+        )).map(\.status.trackedURL)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
         // 「足す」で変えない行・記録するかは、書く直前に決める(合間にメインを譲るので、その間に利用者が手を入れうる)。
@@ -39,7 +39,7 @@ extension LibraryImportExportService {
             var rows: [BookMetadataStore.BatchEntry] = []
             var sourceImported = Set<String>()
             for (entry, found) in batch {
-                let bookID = follower.current(of: found?.url.path ?? entry.bookID)
+                let bookID = follower.current(of: found?.path ?? entry.bookID)
                 let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
                 guard recording == .kept else {
                     summary.secretFolderSkippedBookIDs.insert(bookID)
@@ -54,7 +54,7 @@ extension LibraryImportExportService {
                 rows.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
                                                           fieldsVersion: entry.importedFieldsVersion,
                                                           state: entry.importedState, recording: recording))
-                if let url = found?.url, url.path == bookID { locatorTargets[bookID] = url }
+                if let url = found, url.path == bookID { locatorTargets[bookID] = url }
                 if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
             }
             // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて

@@ -17,7 +17,7 @@ paths:
 
 **Waiting and failing**
 - Anything awaited before opening a book goes through `BookOpening.waitToOpen` (tool windows: `PendingBookOpens` + `.pendingBookOpenIndicator`). Take a `BookOpening.Intent` when the wait starts, check `isStillWanted` after it, pass it to `open(…intent:)`; the later request wins. Opens nobody asked for use `openIntentWithoutClaiming()`; new tabs and windows never cancel each other.
-- Find a recorded book with `BookOpening.locate`, a history entry with `RecentFilesStore.resolveForOpening`; check with `StoredBookLocator.check`; report with `BookOpenFailure`. Never act on a recorded path directly.
+- Every screen finds a recorded book with `BookOpening.locate` (`.revealing` for show-only actions); a history entry goes through `RecentFilesStore.resolveForOpening`. Work without a user waiting uses `StoredBookLocator.materials` + `check`. Report with `BookOpenFailure`. Never act on a recorded path directly.
 - Indicator delays: `WaitIndicator` on `Task.after`, never `Task.sleep`. Loading lists: `DelayedProgressIndicator`.
 - An entry point that refuses or fails says so (beep, `postViewerNotice` or alert). Dim an item with the action's own predicate; never let an enabled item do nothing.
 - Long user-started work runs inside `RunningWorkRegistry.start(.operation)`, the only way to be counted at quit.

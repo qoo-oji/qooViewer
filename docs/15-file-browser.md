@@ -1170,7 +1170,8 @@ Finder の実物(macOS 27、使い捨てボリュームのファイルの右ク�
 - **何を見せるか**は `FinderReveal` と同じ: フォルダはその中、ファイルは入っているフォルダでその項目を選ぶ(`FileBrowserState.show`)。
   フォルダかどうかは、分かっていれば渡してもらい(履歴のスコープの付かない URL・一覧を読み済みの行)、分からなければ `FileSystem` で調べる。
   見つからなければ警告音だけ(「Finder で表示」と同じ)。本(履歴・開いている本・コレクション・スマートライブラリ)は先に今の場所を探し、
-  見つからなければ理由を知らせる(`BookOpening.locate`・`RecentFilesStore.resolveForOpening`。2026-12-27)。
+  見つからなければ理由を知らせる(`BookOpening.locate`・`RecentFilesStore.resolveForOpening`。2026-12-27)。場所を読めない本は記録したパスで示す
+  (`.revealing`。2027-01-01)。許可の外で種別を読めなければ、名前から決める(`FinderReveal.isDirectory`)。
 - **どこに出すか**(決定事項 Q6): 本を開いていないウインドウ(本棚のコレクションの中)は、そのウインドウをファイルブラウザに切り替える
   (出しかけのシートは畳む ―― `endEditing`)。本を開いているウインドウは、環境設定「ファイルブラウザ」の「本を表示しているとき」
   (`fileBrowserRevealDestination`: 新規タブ(既定)/ 新規ノーマルウインドウ / 新規シークレットウインドウ)へ `BookWindowOpener.openFolder` で開く。

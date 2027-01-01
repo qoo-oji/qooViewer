@@ -43,7 +43,7 @@ struct HistoryEntryMenuItems: View {
         // ファイルでない本(渡された本)には示す場所が無い。
         RevealMenuItems(isEnabled: PlaceKey.pointsToFile(entry.path)) { [recentFiles, weak appState] reveal in
             beforeLeaving()
-            recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false, purpose: .locating) { url, _ in
+            recentFiles.resolveForOpening(entry, reportingTo: appState, replacesBook: false, purpose: .revealing) { url, _ in
                 reveal(url, entry.isDirectory)
             }
         }

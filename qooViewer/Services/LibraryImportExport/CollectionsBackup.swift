@@ -21,23 +21,19 @@ extension LibraryImportExportService {
     /// 見つからなかったブックマークは次の候補へ進む(以前は最初の1件目が解決できた
     /// 時点で打ち切り、それが消えた場所を指していても次を試さなかった)。
     static func makePendingItems(
-        for hints: [BookLocatorHints]
+        for materials: [StoredBookLocator.Material]
     ) async -> [CollectionStore.PendingItem??] {
         let follower = BookIDFollower()
-        let volumes = ItemStatus.Volumes.current()
-        let made = await FileSystem.each(hints, at: \.bookID) { hint, access in
-            var item: CollectionStore.PendingItem?
-            firstLocated(hint, volumes: volumes, access: access) { url, access in
-                item = CollectionStore.makePendingItem(for: url, access: access)
-                return item != nil
-            }
-            return item
+        let made = await StoredBookLocator.check(materials) { _, status, access in
+            status.trackedURL.flatMap { CollectionStore.makePendingItem(for: $0, access: access) }
+        }.map { answer -> CollectionStore.PendingItem?? in
+            answer.status == .notResponding ? nil : .some(answer.value)
         }
         // 待つ間に移った本は、移った先で作り直す。
-        let paths = zip(hints, made).map { ($1 ?? nil)?.url.path ?? $0.bookID }
+        let paths = zip(materials, made).map { ($1 ?? nil)?.url.path ?? $0.bookID }
         let current = paths.map { follower.current(of: $0) }
         guard current == paths else {
-            return await makePendingItems(for: zip(hints, current).map { BookLocatorHints(bookID: $1, bookmarks: $0.bookmarks) })
+            return await makePendingItems(for: zip(materials, current).map { .init(bookID: $1, bookmarks: $0.bookmarks) })
         }
         return made
     }

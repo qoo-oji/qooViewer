@@ -85,7 +85,7 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
   そのまま使い、残りのブックマークを(2026-12-17 からはローカルのものも)1 件ずつ `FileSystem` で解決して、済んだものから開いて一覧へ足す(`accessGained` を送る ―― 自動登録フォルダの走査とスマートライブラリの集め直しがやり直す)。
   以前は起動時にすべてをメインで解決し、応答しない共有の許可が 1 つあると最初のウインドウが出る前に約 30 秒止まった。
   解決が済むまでそのフォルダは「許可なし」(先に「ある」と答えると、スコープを開く前の `fileExists` の失敗を「消えた」と
-  読む判定が保存データを消しうる)。待ちたい所は `waitForPendingResolutions`(期限で包む)。待つ間に解決が始め直されたら、
+  読む判定が保存データを消しうる)。待ちたい所は `waitForPendingResolutions`(期限で包む。記録した本を探すときは `StoredBookLocator.check` が待つ)。待つ間に解決が始め直されたら、
   その分も待つ(2026-12-30。以前は呼んだ時点の分だけを待ち、起動直後にボリュームの知らせが重なると、許可の外に見えるうちに戻った)。
 - `FolderAccessStore.add` は、応答しなくなったフォルダを `FileSystem.read` の期限で見切って足さずに戻る(2026-12-30。呼ぶ所は選んだ順に
   並べて待つので、戻らないと後から選んだフォルダまで止まる)。
@@ -129,7 +129,9 @@ ScopedBookmarkAgent が `smb://…` のマウントを求め、30 秒後に NetA
 繋がっていないボリュームの上の本は、`.withoutMounting` で**約 10ms で `NSFileNoSuchFileError`(4)** ―― 実体が無いときと
 同じコードで失敗する(実測 2026-09-24)。したがって「無い」と言い切る所は、ボリュームが付いているかを**マウントの一覧で**
 別に確かめる(`ItemStatus.judge` の「ボリュームが繋がっていない」の段 ―― `VolumeTable.isOnDisconnectedVolume` と記録したボリュームの UUID。2026-12-13 までは `BookLocationResolver.isVolumeAvailable`。`BookExistenceProbe` は以前、
-許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。
+許可済みの共有の上の本を NAS が落ちている間「実体の無い本」に数えていた)。使えないブックマークの本も、記録したパスのボリューム名が今のマウントに
+無ければ「ボリュームが繋がっていない」と答える。名前は在って UUID だけが違うときは、別の Mac から移した記録のこともあるので「場所を確定できない」
+(2027-01-01)。
 
 ### 存在確認の判定順(`BookExistenceProbe.locateAtRecordedPath`)
 
@@ -520,7 +522,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   ません。どの窓でも何も書かず(`ViewerViewModel.skipsPersistence`)、表示している間は外観をシークレットの揃いにし、出たときに一度だけ
   知らせます(`ContentView.showsAsPrivate`・`NoRecordReason.handedOver`。シークレットウインドウでは知らせない)。
 - **履歴から開き直す**(2026-12-30、部品 0.4.0・StackNest 0.19.0 から): 参照ファイルに開き直しの券(`reopenTicket`)が付いた本だけを
-  履歴に載せます(`MangaBook.entersHistory`)。選ばれたら `StoredBookLocator.status(asksItsApp: true)` → `StackNestSessions.reopen` が券で
+  履歴に載せます(`MangaBook.entersHistory`)。選ばれたら `StoredBookLocator.check(asksItsApp: true)` → `StackNestSessions.reopen` が券で
   StackNest に渡し直しを頼み(動いていなければ部品が起動する)、届いた参照ファイルを、頼んだ窓・タブで開きます。
   - 参照ファイルは応答とは別に `AppDelegate.application(_:open:)` へ届き、応答より先のこともあるので、頼む前から待ちます。頼んだ本かは
     券で見分け(`receives`)、違う本はいつもどおり開きます。

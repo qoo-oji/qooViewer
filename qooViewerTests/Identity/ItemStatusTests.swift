@@ -266,7 +266,8 @@ struct ItemStatusTests {
         let calls = Counter()
         let files = ItemStatus.FileProbe { _, _ in _ = calls.next(); return 0 }
         let onAbsentVolume = "/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/book.cbz"
-        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .undetermined(somethingAtRecordedPath: nil))
+        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .volumeNotConnected)
+        // 名前は在って UUID だけが違うのは、別の Mac から移した記録のこともある ―― 外してあるとは言わない。
         let onAbsentUUID = ItemStatus.judge(
             .init(recordedPath: "/tmp/book.cbz", bookmark: broken, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)"),
             volumes: .current(), files: files)

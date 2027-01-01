@@ -1322,7 +1322,7 @@ struct SmartLibraryContent: View {
             nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
         nodes += [
-            .item(title: title("Get Info")) { withResolvedURLs(for: books()) { FinderReveal.showInfo($0) } },
+            .item(title: title("Get Info")) { withResolvedURLs(for: books(), purpose: .revealing) { FinderReveal.showInfo($0) } },
             .separator,
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
             .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) {
@@ -1411,11 +1411,11 @@ struct SmartLibraryContent: View {
     }
 
     private func showInFinder(_ books: [SmartBook]) {
-        withResolvedURLs(for: books) { FinderReveal.reveal($0) }
+        withResolvedURLs(for: books, purpose: .revealing) { FinderReveal.reveal($0) }
     }
 
     private func showInFileBrowser(_ book: SmartBook) {
-        withResolvedURL(for: book) { revealInFileBrowser($0) }
+        withResolvedURL(for: book, purpose: .revealing) { revealInFileBrowser($0) }
     }
 
     /// リスト表示(`SmartLibraryListView`。束は疑似的なフォルダ)。選択・並べ替え・束の出入りはグリッドと同じ状態を使う。
@@ -1466,10 +1466,13 @@ struct SmartLibraryContent: View {
         for books: [SmartBook], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         _ body: @escaping @MainActor ([URL]) -> Void
     ) {
-        BookOpening.locate(
-            books.map { ($0.id, $0.fileName) }, records: metadataStore.records, for: appState, purpose: purpose, intent: intent,
-            isEnabled: { [preferences] in preferences.smartLibraryFeatureEnabled },
-            missing: { missingBook = MissingBook(path: books[$0].id, reason: $1) }, perform: body)
+        Task { [weak appState] in
+            let urls = await BookOpening.locate(
+                books.map { ($0.id, $0.fileName) }, records: metadataStore.records, grants: appState?.folderAccess, in: appState?.opening,
+                purpose: purpose, intent: intent, isEnabled: { preferences.smartLibraryFeatureEnabled },
+                notify: BookOpenFailure.notice(in: appState) { missingBook = MissingBook(path: books[$0].id, reason: $1) })
+            if !urls.isEmpty { body(urls) }
+        }
     }
 
     private func open(_ book: SmartBook) {

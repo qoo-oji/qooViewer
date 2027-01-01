@@ -42,14 +42,24 @@ struct BookLocatingTests {
                 url.path, anchors: BookRowAnchors(bookmarkData: try BookLocatingTests.bookmark(url)), owner: .layout)
         }
 
-        /// `BookOpening.locate` の答え(渡された URL と、`missing` の番号と理由)。
-        func locate(_ paths: [String], offersMissing: Bool = true) async -> (urls: [URL], missing: Int?, reason: BookOpenFailure?) {
-            await withCheckedContinuation { continuation in
-                BookOpening.locate(
-                    paths.map { ($0, URL(filePath: $0).lastPathComponent) }, records: records, for: window,
-                    missing: { continuation.resume(returning: ([], $0, $1)) },
-                    perform: { continuation.resume(returning: ($0, nil, nil)) })
-            }
+        /// `BookOpening.locate` の答え(見つかった URL と、`missing` へ渡った番号と理由)。
+        func locate(
+            _ paths: [String], purpose: BookOpening.Wait.Purpose = .opening, offersMissing: Bool = true
+        ) async -> (urls: [URL], missing: Int?, reason: BookOpenFailure?) {
+            var missing: (index: Int, reason: BookOpenFailure)?
+            let urls = await BookOpening.locate(
+                paths.map { ($0, URL(filePath: $0).lastPathComponent) }, records: records, grants: nil, in: window.opening, purpose: purpose,
+                notify: BookOpenFailure.notice(in: window, missing: offersMissing ? { missing = ($0, $1) } : nil))
+            return (urls, missing?.index, missing?.reason)
+        }
+
+        func makeEditor(_ folderAccess: FolderAccessStore? = nil) -> MetadataEditorModel {
+            MetadataEditorModel(
+                metadataStore: library.metadata, rulesStore: library.metadataRules,
+                stores: .init(collectionStore: library.collections, bookmarkStore: library.bookmarks, layoutStore: library.layouts,
+                              metadataStore: library.metadata,
+                              folderAccess: folderAccess ?? FolderAccessStore(defaults: suite.defaults), generator: nil),
+                preferences: library.preferences, foundMoves: nil, fileSystemChanges: FileSystemChangeCenter(), rulesPicked: MetadataRulesPicked())
         }
     }
 
@@ -100,7 +110,7 @@ struct BookLocatingTests {
         try FileManager.default.moveItem(at: folder, to: moved)
 
         func read(_ path: String, _ bookmark: Data?) -> HomeInspectorBookView.Reading {
-            FileSystem.onCurrentThread { HomeInspectorBookView.read(.init(recordedPath: path, bookmark: bookmark), access: $0) }
+            FileSystem.onCurrentThread { HomeInspectorBookView.read(.init(bookID: path, bookmarks: [bookmark].compactMap(\.self)), access: $0) }
         }
         let found = read(folder.path, bookmark)
         #expect(Self.same(found.entry?.url, moved))
@@ -146,15 +156,14 @@ struct BookLocatingTests {
         let book = try env.makeFile("stalled.cbz")
         let stall = StallTesting(holding: book)
         defer { stall.release() }
-        FileSystem.$stalling.withValue(stall) {
-            BookOpening.locate(
-                [(book.path, "stalled")], records: env.records, for: env.window,
-                missing: { _, _ in Issue.record("ダイアログへ渡した") }, perform: { _ in Issue.record("応答しない本を渡した") })
-        }
+        let locating = FileSystem.$stalling.withValue(stall) { Task { await env.locate([book.path]) } }
         #expect(await eventuallyHere { stall.waitingCount == 1 })
         stall.passStallLimit()
         #expect(await eventuallyHere { env.window.viewerNotice != nil })
-        #expect(env.window.viewerNotice?.message == BookOpenFailure.timedOut.toast(name: "stalled", locale: env.preferences.effectiveLocale))
+        #expect(env.window.viewerNotice?.message == BookOpenFailure.timedOut.toast(name: "stalled.cbz", locale: env.preferences.effectiveLocale))
+        let answer = await locating.value
+        #expect(answer.urls.isEmpty)
+        #expect(answer.missing == nil)
     }
 
     @Test("記録のある本を Finder で動かしても、探して渡す所・並びの次の本・履歴・開いている本を示す所のどれも動いた先を渡す")
@@ -177,13 +186,8 @@ struct BookLocatingTests {
         #expect(Self.same(await env.locate([book.path]).urls.first, moved))
         #expect(Self.same(try await history.resolveForOpening(entry).get(), moved))
         // メタデータの編集(Finder で表示・ファイルブラウザで表示・コレクションに登録)。
-        let editor = MetadataEditorModel(
-            metadataStore: env.library.metadata, rulesStore: env.library.metadataRules,
-            stores: .init(collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
-                          metadataStore: env.library.metadata,
-                          folderAccess: FolderAccessStore(defaults: env.suite.defaults), generator: nil),
-            preferences: env.library.preferences, foundMoves: nil, fileSystemChanges: FileSystemChangeCenter(), rulesPicked: MetadataRulesPicked())
-        #expect(Self.same(await editor.locateBooks([book.path])[0].usableURL, moved))
+        let editor = env.makeEditor()
+        #expect(Self.same(await editor.locate([book.path], purpose: .revealing, notify: { _, _ in }).first, moved))
 
         // 開いている本。
         let movedShown = env.temporary.file("moved-a")
@@ -197,6 +201,130 @@ struct BookLocatingTests {
         await env.window.opening.sequenceTask?.value
         await env.window.opening.openTask?.value
         #expect(Self.same(env.window.currentBook?.sourceURL, moved))
+    }
+
+    @Test("メタデータの編集は、見つかった本だけを渡し、見つからない最初の 1 冊の理由を知らせる(2026-12-27 までは記録したパスのまま進んだ)")
+    func theEditorSkipsMissingBooks() async throws {
+        let env = try Environment()
+        defer { env.library.close() }
+        let first = try env.makeFile("first.cbz")
+        let trashed = try env.temporary.directory(".Trash").appendingPathComponent("trashed.cbz")
+        try Data("a".utf8).write(to: trashed)
+        var notices: [String] = []
+        let urls = await env.makeEditor().locate([trashed.path, first.path, env.temporary.file("gone.cbz").path], purpose: .locating) { message, noneFound in
+            notices.append(message)
+            #expect(!noneFound)
+        }
+        #expect(urls.map(\.lastPathComponent) == ["first.cbz"])
+        #expect(notices == [BookOpenFailure.inTrash.toast(name: "trashed.cbz", locale: env.library.preferences.effectiveLocale)])
+    }
+
+    @Test("場所を読めない本は、示すだけなら記録したパスで答え、開く・コピーするなら理由を返す。外してあるボリュームの本は、どちらでもそう言う")
+    func anUnreadableBookIsRevealedAtItsRecordedPath() async throws {
+        let env = try Environment()
+        defer { env.library.close() }
+        let unreadable = env.temporary.file("unreadable.cbz").path
+        let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/offline.cbz"
+        for path in [unreadable, offline] {
+            env.records.register(path, anchors: BookRowAnchors(bookmarkData: Data([0xFF, 0x00])), owner: .layout)
+        }
+        #expect(await env.locate([unreadable], purpose: .revealing).urls.map(\.path) == [unreadable])
+        for purpose in [BookOpening.Wait.Purpose.opening, .locating] {
+            let answer = await env.locate([unreadable], purpose: purpose)
+            #expect(answer.urls.isEmpty)
+            #expect(answer.reason == .unreadable)
+        }
+        for purpose in [BookOpening.Wait.Purpose.opening, .revealing] {
+            #expect(await env.locate([offline], purpose: purpose).reason == .volumeNotConnected)
+        }
+    }
+
+    @Test("「Finder で表示」の種別は、許可の外で読めなければ名前から決める。無い項目は「無い」")
+    func theKindOfAnUnreadableItemComesFromItsName() async throws {
+        let temporary = try TemporaryDirectory("reveal-kind")
+        let locked = try temporary.directory("locked")
+        try FileManager.default.createDirectory(at: locked.appendingPathComponent("folder"), withIntermediateDirectories: false)
+        try Data().write(to: locked.appendingPathComponent("book.cbz"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path) }
+        #expect(await FinderReveal.isDirectory(at: locked.appendingPathComponent("folder")) == .success(true))
+        #expect(await FinderReveal.isDirectory(at: locked.appendingPathComponent("book.cbz")) == .success(false))
+        #expect(await FinderReveal.isDirectory(at: temporary.file("gone.cbz")) == .failure(.missing))
+    }
+
+    @Test("起動直後、ブックマークの無い本は、それを覆うフォルダの許可の解決を待ってから探す(履歴・メタデータの編集)")
+    func everyEntryWaitsForTheFolderGrant() async throws {
+        let env = try Environment()
+        defer { env.library.close() }
+        let granted = try env.temporary.directory("granted")
+        let book = granted.appendingPathComponent("book.cbz")
+        try Data("a".utf8).write(to: book)
+        #expect(await FolderAccessStore(defaults: env.suite.defaults).add(url: granted))
+        env.library.records.insert(RecentBookRow(bookID: book.path, openedAt: Date(), isDirectory: false), anchors: nil)
+        let history = RecentFilesStore(defaults: env.suite.defaults, records: env.records)
+        let entry = try #require(history.entries.first)
+
+        // 止めるのは許可の解決だけ(本を読む側は止めない)。
+        let stall = StallTesting(holding: granted)
+        defer { stall.release() }
+        let access = FileSystem.$stalling.withValue(stall) { FolderAccessStore(defaults: env.suite.defaults) }
+        history.folderAccess = access
+        let editor = env.makeEditor(access)
+        var found: [String] = []
+        let opening = history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false) { url, _ in found.append(url.path) }
+        let editing = Task { found += await editor.locate([book.path], purpose: .opening, notify: { _, _ in }).map(\.path) }
+        #expect(await eventuallyHere { env.window.opening.openWaitPurpose == .opening && stall.waitingCount == 1 })
+        // 許可を待たなければ、この確かめと同じくもう答えている。
+        #expect(await StoredBookLocator.check([.init(bookID: book.path)])[0].status.usableURL != nil)
+        #expect(found.isEmpty)
+
+        stall.release()
+        await opening.value
+        await editing.value
+        #expect(found == [book.path, book.path])
+    }
+
+    /// ボリュームの名前を変えた後の状態: 記録したパスのボリューム名は今のマウントに無く、ブックマークは今の場所に解ける(実物の名前を変えた
+    /// 計測は 2027-01-01、計画 book-check-plan の表 7)。
+    @Test("名前を変えたボリュームの本は、履歴・並びの次の本・起動時の付け替えのどれもブックマークで今の場所を見つける")
+    func booksOnARenamedVolumeAreFollowed() async throws {
+        let env = try Environment()
+        defer { env.library.close() }
+        let shown = try env.makeFolder("a")
+        let (book, gone) = (try env.makeFolder("b"), try env.makeFolder("c"))
+        let oldVolume = "/Volumes/qooViewer-old-name-\(UUID().uuidString)"
+        for url in [book, gone] {
+            env.library.records.insert(
+                RecentBookRow(bookID: oldVolume + "/" + url.lastPathComponent, openedAt: Date(), isDirectory: true),
+                anchors: .probe(url))
+        }
+        let offline = oldVolume + "/offline.cbz"
+        env.library.records.insert(RecentBookRow(bookID: offline, openedAt: Date(), isDirectory: false), anchors: nil)
+        let old = oldVolume + "/b"
+        _ = env.library.metadata.upsert(bookID: old, author: "A", title: "T", series: "", seriesIndex: "", anchors: nil)
+
+        let moved = await ExternalMoveSweeper.movedBooks(
+            collectionStore: env.library.collections, bookmarkStore: env.library.bookmarks, layoutStore: env.library.layouts,
+            metadataStore: env.library.metadata, folderAccess: FolderAccessStore(defaults: env.suite.defaults),
+            records: env.library.records, skipsCollectionBooks: true)
+        #expect(moved.first { $0.from.path == old }.map { Self.same($0.to, book) } == true)
+        #expect(!moved.contains { $0.from.path == offline })
+
+        try FileManager.default.removeItem(at: gone)
+        let history = RecentFilesStore(defaults: env.suite.defaults, records: env.records)
+        history.scheduleRefresh()
+        #expect(await eventuallyHere { !history.entries.contains { $0.path == oldVolume + "/c" } && !history.isRefreshing })
+        #expect(history.entries.contains { Self.same(URL(filePath: $0.path), book) })
+        #expect(history.entries.contains { $0.path == offline })
+        #expect(!history.entries.contains { $0.path == old })
+
+        let sequence = try #require(BookSequence(entries: [.file(path: shown.path), .file(path: old)], position: 0))
+        env.window.opening.open(request: BookOpenRequest(shown, sequence: sequence))
+        await env.window.opening.openTask?.value
+        env.window.opening.openSibling(of: shown, forward: true)
+        await env.window.opening.sequenceTask?.value
+        await env.window.opening.openTask?.value
+        #expect(Self.same(env.window.currentBook?.sourceURL, book))
     }
 
     @Test("消した本を示そうとすると、履歴からでも開いている本でも理由を知らせる。履歴から頼んだときは行も消える")
@@ -216,7 +344,7 @@ struct BookLocatingTests {
         #expect(await eventuallyHere { env.window.viewerNotice?.message == message })
 
         env.window.postViewerNotice("-")
-        await history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false, purpose: .locating) { _, _ in
+        await history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false, purpose: .revealing) { _, _ in
             Issue.record("消した本を示した")
         }.value
         #expect(env.window.viewerNotice?.message == message)
@@ -277,7 +405,7 @@ struct BookLocatingTests {
         var revealed: [URL] = []
         await history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false) { url, _ in revealed.append(url) }.value
         #expect(revealed.isEmpty)
-        await history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false, purpose: .locating) { url, _ in
+        await history.resolveForOpening(entry, reportingTo: env.window, replacesBook: false, purpose: .revealing) { url, _ in
             revealed.append(url)
         }.value
         #expect(revealed.map(\.path) == [unknown.path])
@@ -387,7 +515,7 @@ struct BookLocatingTimingTests {
             var found = 0
             let time = await clock.measure {
                 let materials = await StoredBookLocator.materials(forBookIDs: paths, records: records)
-                found = await StoredBookLocator.check(materials, purpose: .background).count { $0.usableURL != nil }
+                found = await StoredBookLocator.check(materials).count { $0.status.usableURL != nil }
             }
             #expect(found == paths.count)
             lines.append("\(time)")
