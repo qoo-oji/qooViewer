@@ -311,8 +311,8 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 一覧が出ず、同じ場所を件数ぶん探し始める。探し終えたら、その間のぶんをまとめて 1 回だけ探し直す。
     func handleFileSystemChange(_ change: FileSystemChange) {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
-        let roots = Set(scanRoots())
-        guard change.affectedFolderPaths.contains(where: { PlaceKey.path($0, isAtOrUnderAnyOf: roots) }) else { return }
+        let roots = Set(scanRoots().map { PlaceKey(path: $0) })
+        guard change.affectedFolderPaths.contains(where: { PlaceKey(path: $0).isAtOrUnder(anyOf: roots) }) else { return }
         hasOutdatedScan = true
         scheduleRebuild()
     }

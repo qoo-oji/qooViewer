@@ -393,12 +393,14 @@ struct StalledPlacesTests {
         let watching = catalog.$isLoading.removeDuplicates().sink { loading.append($0) }
         defer { watching.cancel() }
         let added = folder.appendingPathComponent("c.cbz")
+        // 知らせのパスは、登録した対象フォルダと綴りが違うことがある(CI では `/var/…` と `/private/var/…`)。
+        let reported = URL(filePath: FileBrowserState.dataVolumePrefix + added.path(percentEncoded: false))
         await FileSystem.$stalling.withValue(places.stall) {
             catalog.activate()
             #expect(await eventuallyHere { places.stall.waitingCount == 1 })
             try? FileManager.default.copyItem(at: places.plain, to: added)
             for _ in 0..<3 {
-                catalog.handleFileSystemChange(FileSystemChange(created: [added]))
+                catalog.handleFileSystemChange(FileSystemChange(created: [reported]))
                 await Task.after(.zero) {}.value
             }
             places.stall.release()

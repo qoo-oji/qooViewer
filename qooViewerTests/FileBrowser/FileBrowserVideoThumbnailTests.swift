@@ -188,7 +188,12 @@ struct FileBrowserVideoThumbnailTests {
         let artwork = try #require(ImageDecoder.pngData(from: PageImageFactory.cgImage(number: 5)))
         try await Self.writeVideo(to: url, width: 320, height: 180, artwork: artwork)
         let image = await AssetVideoThumbnailLoader().makeThumbnail(for: url, maxPixelSize: 128)
-        #expect(image.flatMap { PageColorReader.number(in: $0) } == 5)
+        let covers = AVMetadataItem.metadataItems(
+            from: try await AVURLAsset(url: url).load(.metadata), filteredByIdentifier: .iTunesMetadataCoverArt)
+        #expect(covers.count == 1, "試験の動画にカバー画像が入っている")
+        // 大きさで見分ける(カバーは 8×12、場面は 128×72)。
+        #expect(image?.width == PageImageFactory.width)
+        #expect(image?.height == PageImageFactory.height)
     }
 
     @Test("別の形式の拡張子を名乗る動画も、実体の形式で読む。動画でなければ nil")
@@ -212,7 +217,8 @@ struct FileBrowserVideoThumbnailTests {
     @concurrent nonisolated private static func writeVideo(
         to url: URL, width: Int, height: Int, pixelAspect: (Int, Int) = (1, 1), artwork: Data? = nil
     ) async throws {
-        let writer = try AVAssetWriter(url: url, fileType: .mp4)
+        // カバー画像は `.m4v` で書く。`.mp4` は、OS によって iTunes の形(`covr`)で入らない。入れ物はどちらも ISO。
+        let writer = try AVAssetWriter(url: url, fileType: artwork == nil ? .mp4 : .m4v)
         if let artwork {
             let item = AVMutableMetadataItem()
             item.identifier = .iTunesMetadataCoverArt
