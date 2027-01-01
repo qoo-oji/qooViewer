@@ -186,7 +186,7 @@ final class MetadataWorkspace {
     private var sortedPositions: [Int] = []
     private var fileRanks: [String: Int] = [:]
     private var isBatching = false
-    private var pendingSearch: Task<Void, Never>?
+    @ObservationIgnored private let searches = CoalescedWork()
     /// ロック・鍵を外したあとの絞り込みなど、順に流す仕事。
     @ObservationIgnored let calculations = SerialWork(counting: .save)
     /// 行の手がかり(ブックマークと識別子)を外で作って入れる仕事(`commit`)。頼んだ順に 1 つずつ。`settle` が待つ。
@@ -203,11 +203,8 @@ final class MetadataWorkspace {
     var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
-            pendingSearch?.cancel()
             guard !searchText.isEmpty else { return applyFilters() }
-            pendingSearch = Task.after(.milliseconds(150)) { [weak self] in
-                self?.applyFilters()
-            }
+            searches.schedule { [weak self] in self?.applyFilters() }
         }
     }
     var selection: Set<MetadataBookRow.ID> = [] { didSet { if selection != oldValue { selectionChanged() } } }
@@ -1168,7 +1165,6 @@ final class MetadataWorkspace {
     }
 
     private func applyFilters() {
-        pendingSearch?.cancel()
         let query = LibrarySearchQuery(searchText)
         let plain = genreFilter == nil && authorFilter == nil && stateFilter == .all && query == nil
         visiblePositions = plain ? sortedPositions : sortedPositions.filter { position in
