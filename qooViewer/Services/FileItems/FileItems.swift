@@ -22,8 +22,8 @@ actor FileItems {
     /// false で必ず実コピーにする。**テストのための逃げ道**(進捗・中止・元の検証は、クローンできない
     /// 経路でしか通らない)。本番は既定のまま。
     private let allowsCloning: Bool
-    /// 変えたことの知らせ先(`FileSystemChange` の型コメント)。**操作が済むたびに、済んだ分だけ**を渡す(一部だけ済んだ操作も)。
-    /// 書き換えない値なので「状態を持たない」は変わらない。アプリの `shared` だけが `FileSystemChangeCenter.shared` へ繋ぎ、
+    /// 変えたことの知らせ先(`FileSystemChange` の型コメント)。**運ぶ・戻す・名前を変えるのは 1 件が済むたびに**、
+    /// ほかは操作が済むたびに、済んだ分だけを渡す(一部だけ済んだ操作も)。書き換えない値なので「状態を持たない」は変わらない。アプリの `shared` だけが `FileSystemChangeCenter.shared` へ繋ぎ、
     /// テストの作るインスタンスは繋がない(nil)。
     let changeObserver: (@Sendable (FileSystemChange) -> Void)?
 
@@ -559,7 +559,9 @@ actor FileItems {
                                         tracker.exclude(childSource, access: access)
                                         continue
                                     }
-                                    outcome.receipts.append(try Self.carry(childSource, to: childTarget, placing, using: carrier, access: access).receipt)
+                                    let receipt = try Self.carry(childSource, to: childTarget, placing, using: carrier, access: access).receipt
+                                    outcome.receipts.append(receipt)
+                                    self.report(receipt, relocated: false)
                                 } catch is CancellationError {
                                     outcome.wasCancelled = true
                                     return outcome
@@ -602,7 +604,11 @@ actor FileItems {
                     let carried = try await FileSystem.run(cancellation: options.cancellation) { access in
                         try Self.carry(item, to: target, placing, expectedIdentity: expectedIdentity, using: carrier, access: access)
                     }
-                    if let check = carried.sourceCheck { erasing.append((outcome.receipts.count, check)) }
+                    if let check = carried.sourceCheck {
+                        erasing.append((outcome.receipts.count, check))
+                    } else {
+                        report(carried.receipt, relocated: isMove)
+                    }
                     outcome.receipts.append(carried.receipt)
                     if let identity = carried.receipt.identity { placed.insert(identity) }
                     tracker.finishItem()
@@ -620,7 +626,9 @@ actor FileItems {
             // **元を消すのは、写したものが全部ディスクへ落ちてから、最後にまとめて**(途中で中止・失敗しても、写し終えた分は移し終える)。
             if !erasing.isEmpty {
                 let copies = erasing.map { (receipt: outcome.receipts[$0.receipt], check: $0.check) }
-                let problems = await FileSystem.run { access in Self.eraseSources(copies, using: carrier, access: access) }
+                let problems = await FileSystem.run { access in
+                    Self.eraseSources(copies, using: carrier, onFinish: { self.report($0, relocated: $1) }, access: access)
+                }
                 for (entry, problem) in zip(erasing, problems) {
                     guard let problem else { continue }
                     outcome.receipts[entry.receipt].sourceRemains = true
@@ -636,16 +644,20 @@ actor FileItems {
             // (呼び出し側は理由をそのまま見せればよい)。
             if outcome.receipts.isEmpty, outcome.skipped.isEmpty, let firstError { throw firstError }
         }
-        // 元が残った移動は「作った」として知らせる(保存データは元の側に残す)。
-        let relocated = isMove ? outcome.receipts.filter { !$0.sourceRemains } : []
-        changeObserver?(FileSystemChange(relocations: relocated.map { .init(from: $0.source, to: $0.destination) },
-                                         created: outcome.receipts.filter { !isMove || $0.sourceRemains }.map(\.destination),
-                                         replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
-                                         // 「置き換える」で置き換えた項目のうちゴミ箱へ送ったもの(行き先 → ゴミ箱の中。`FileSystemChange.replacedIntoTrash`)。
-                                         replacedIntoTrash: outcome.receipts.compactMap { receipt in
-                                             receipt.replacedItemInTrash.map { FileSystemChange.Relocation(from: receipt.destination, to: $0) }
-                                         }))
         return outcome
+    }
+
+    /// 運び終えた 1 件を知らせる。**操作の終わりを待たない** ―― 途中でアプリが落ちると、知らせていない本の保存データは古い場所に残る。
+    /// 別のボリュームへの移動は、写した時点ではなく元を消し終えた時点で知らせる(元がある間に知らせると、移った先に別の行ができて付け替わらない)。
+    /// - Parameter relocated: 元が無くなったか。コピーと、元が残った移動は「作った」として知らせる(保存データは元の側に残す)。
+    private nonisolated func report(_ receipt: TransferReceipt, relocated: Bool) {
+        changeObserver?(FileSystemChange(
+            relocations: relocated ? [.init(from: receipt.source, to: receipt.destination)] : [],
+            created: relocated ? [] : [receipt.destination],
+            replaced: receipt.didReplace ? [receipt.destination] : [],
+            // 「置き換える」で置き換えた項目をゴミ箱へ送ったなら、行き先 → ゴミ箱の中(`FileSystemChange.replacedIntoTrash`)。
+            replacedIntoTrash: receipt.replacedItemInTrash.map { [.init(from: receipt.destination, to: $0)] } ?? []
+        ))
     }
 
     /// 移動でロックが邪魔をするか(2026-09-14)。同じボリュームなら rename(2) なので項目自身のロックだけが断り(EPERM)、
@@ -843,7 +855,6 @@ actor FileItems {
     func restoreFromTrash(_ receipts: [TrashReceipt]) async -> RestoreOutcome {
         let environment = environment
         var outcome = RestoreOutcome()
-        var returned: [FileSystemChange.Relocation] = []
         for receipt in receipts {
             guard let trashURL = receipt.trashURL else {
                 outcome.failures.append(FailedItem(
@@ -876,10 +887,12 @@ actor FileItems {
                 outcome.failures.append(FailedItem(url: receipt.originalURL, reason: failure))
             } else {
                 outcome.restored.append(receipt.originalURL)
-                returned.append(.init(from: trashURL, to: receipt.originalURL))
+                // 1 件ごとに知らせる(`report(_:relocated:)` と同じ理由)。
+                changeObserver?(FileSystemChange(
+                    created: [receipt.originalURL], returnedFromTrash: [.init(from: trashURL, to: receipt.originalURL)]
+                ))
             }
         }
-        changeObserver?(FileSystemChange(created: outcome.restored, returnedFromTrash: returned))
         return outcome
     }
 
@@ -1068,8 +1081,10 @@ actor FileItems {
 
     /// 別のボリュームへ写し終えた元を、1 つずつ消す。消さなかった・消せなかった項目の理由と、一部を消したか(全部消せたら nil)を同じ順で返す。写しには触らない ――
     /// 途中まで消えた元の、ただ 1 つの完全な写しかもしれない(2026-09-14 の監査で実測: 写した側を片付けて 6 ファイルを失った)。
+    /// - Parameter onFinish: 1 件の始末が付くたびに、受領書と、元を消し終えたか。
     private nonisolated static func eraseSources(
-        _ copies: [(receipt: TransferReceipt, check: SourceChangeCheck)], using carrier: Carrier, access: borrowing FileAccess
+        _ copies: [(receipt: TransferReceipt, check: SourceChangeCheck)], using carrier: Carrier,
+        onFinish: (TransferReceipt, Bool) -> Void = { _, _ in }, access: borrowing FileAccess
     ) -> [(reason: String, erasedSome: Bool)?] {
         func reason(_ receipt: TransferReceipt, _ error: any Error) -> String {
             FileOperationError.sourceRemainsAfterMove(item: receipt.source, reason: failureReason(error)).localizedDescription
@@ -1077,7 +1092,10 @@ actor FileItems {
         do {
             try settleBeforeErasing(inVolumeOf: copies[0].receipt.destination, environment: carrier.environment, access: access)
         } catch {
-            return copies.map { (reason($0.receipt, error), false) }
+            return copies.map { copy in
+                onFinish(copy.receipt, false)
+                return (reason(copy.receipt, error), false)
+            }
         }
         return copies.map { copy in
             var erasedSome = false
@@ -1086,8 +1104,10 @@ actor FileItems {
                     copy.receipt.source, copiedTo: copy.receipt.destination, changeCheck: copy.check, unlocking: carrier.unlocking,
                     onErase: { erasedSome = true }, access: access
                 )
+                onFinish(copy.receipt, true)
                 return nil
             } catch {
+                onFinish(copy.receipt, false)
                 return (reason(copy.receipt, error), erasedSome)
             }
         }

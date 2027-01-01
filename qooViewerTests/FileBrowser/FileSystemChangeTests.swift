@@ -199,6 +199,40 @@ struct FileSystemChangeTests {
         #expect(received.withLock { Array($0.dropFirst(5)) } == (0..<5).reversed().map { "a\($0).txt" })
     }
 
+    @Test("移動・コピー・フォルダの結合・ゴミ箱から戻す操作も、終わりを待たずに、1 件済むごとに知らせる。置き換えた項目の分は、その 1 件と同じ知らせに入る")
+    func transfersReportEachItem() async throws {
+        let temporary = try TemporaryDirectory("fs-change-each")
+        let source = try temporary.directory("source"), destination = try temporary.directory("destination")
+        for path in ["source/a.txt", "source/b.txt", "source/Book/1.jpg", "source/Book/2.jpg", "destination/a.txt"] {
+            let url = temporary.file(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(path.utf8).write(to: url)
+        }
+        _ = try temporary.directory("copies/Book")
+        /// 知らせ 1 回ぶん: 移った・できた・置き換えてゴミ箱へ送った・ゴミ箱から戻した項目の名前。
+        let received = Mutex<[[[String]]]>([])
+        let service = FileItems(
+            environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")),
+            changeObserver: { change in
+                let places = [change.relocations.map(\.to), change.created, change.replacedIntoTrash.map(\.from), change.returnedFromTrash.map(\.to)]
+                received.withLock { $0.append(places.map { $0.map(\.lastPathComponent) }) }
+            })
+        func taken() -> [[[String]]] { received.withLock { value in defer { value = [] }; return value } }
+        let files = ["a.txt", "b.txt"].map { source.appendingPathComponent($0) }
+
+        _ = try await service.transfer(files, to: try temporary.directory("copies"), .copy)
+        #expect(taken() == [[[], ["a.txt"], [], []], [[], ["b.txt"], [], []]])
+        _ = try await service.transfer(
+            [source.appendingPathComponent("Book")], to: temporary.file("copies"), .copy, options: TransferOptions(conflictPolicy: .merge))
+        #expect(taken() == [[[], ["1.jpg"], [], []], [[], ["2.jpg"], [], []]])
+        let moved = try await service.transfer(files, to: destination, .move, options: TransferOptions(conflictPolicy: .replace))
+        #expect(taken() == [[["a.txt"], [], ["a.txt"], []], [["b.txt"], [], [], []]])
+        let trashed = try await service.moveToTrash(moved.receipts.map(\.destination))
+        _ = taken()
+        _ = await service.restoreFromTrash(trashed.receipts)
+        #expect(taken() == [[[], ["a.txt"], [], ["a.txt"]], [[], ["b.txt"], [], ["b.txt"]]])
+    }
+
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")
     func serviceReportsEveryKindOfChange() async throws {
         let temporary = try TemporaryDirectory("fs-change-service")

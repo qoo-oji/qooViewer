@@ -738,11 +738,15 @@ struct PlacingTests {
     func originalsAreErasedOnlyAfterTheCopiesAreOnDisk() async throws {
         guard let volume = DisposableVolume.make(.apfs, "placing-settle") else { return }
         let sources = try ["a", "b", "c"].map { try write($0, to: "src/\($0).txt") }
-        let changes = Mutex<[FileSystemChange]>([])
+        let source = temporary.file("src")
+        let changes = Mutex<[FileSystemChange]>([]), remaining = Mutex<[[String]]>([])
         func items(_ settle: @escaping @Sendable () throws -> Void) -> FileItems {
             var environment = environment
             environment.settle = { _, _ in try settle() }
-            return FileItems(environment: environment, changeObserver: { change in changes.withLock { $0.append(change) } })
+            return FileItems(environment: environment, changeObserver: { change in
+                changes.withLock { $0.append(change) }
+                remaining.withLock { $0.append(Self.names(in: source)) }
+            })
         }
 
         let failed = try volume.directory("failed")
@@ -753,14 +757,19 @@ struct PlacingTests {
         #expect(sources.allSatisfy { FileItems.itemExists(at: $0) })
         #expect(changes.withLock { $0.flatMap(\.relocations).isEmpty && $0.flatMap(\.created).count == 3 })
 
-        // 待ちの間は元が全部あり、写した後に書き換わった元(b)だけが残る。
+        // 待ちの間は元が全部あり、写した後に書き換わった元(b)だけが残る。知らせは 1 件ずつで、その元を消し終えてから、次の元を消す前に出る。
+        changes.withLock { $0 = [] }
+        remaining.withLock { $0 = [] }
         let moved = try volume.directory("moved")
         let outcome = try await items {
             #expect(sources.allSatisfy { FileItems.itemExists(at: $0) }, "待つ前に元を消した")
             try Data("changed".utf8).write(to: sources[1])
         }.transfer(sources, to: moved, .move)
         #expect(outcome.receipts.map(\.sourceRemains) == [false, true, false])
-        #expect(Self.names(in: temporary.file("src")) == ["b.txt"])
+        #expect(changes.withLock { $0.map { $0.relocations.map(\.from.lastPathComponent) } } == [["a.txt"], [], ["c.txt"]])
+        #expect(changes.withLock { $0.map { $0.created.map(\.lastPathComponent) } } == [[], ["b.txt"], []])
+        #expect(remaining.withLock { $0 } == [["b.txt", "c.txt"], ["b.txt", "c.txt"], ["b.txt"]])
+        #expect(Self.names(in: source) == ["b.txt"])
         #expect(Self.text(sources[1]) == "changed")
         #expect(Self.names(in: moved) == ["a.txt", "b.txt", "c.txt"])
     }
