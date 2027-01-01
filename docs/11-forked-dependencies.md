@@ -382,8 +382,8 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
   (`StackNestRequestGate`)、PageLoader の待ち方、通信を XPC サービスへ回す `StackNestConnectorURLProtocol` と、そのサービス
   (`StackNestConnector/`)です(→ [10](10-sandbox-and-security.md) の「StackNest の本と通信」)。
 - 試験のビルドでは、アプリと試験の両方が使う部品のターゲット(`StackNestViewerKit`・`StackNestViewerKitCore`)を、Xcode が
-  動的なフレームワークにしてアプリと試験で 1 つを共有します(試験の側に写しが 2 つできない)。そのとき
-  「'StackNestViewerKit' is missing a dependency on 'StackNestViewerKitCore'」の警告が 1 つ出ます(Xcode の側の知らせで、
+  動的なフレームワークにしてアプリと試験で 1 つを共有します(試験の側に写しが 2 つできない)。Xcode 27.2 までは、
+  そのとき「'StackNestViewerKit' is missing a dependency on 'StackNestViewerKitCore'」の誤った警告が 1 つ出ます(27.3 では出ない。
   ビルドと試験には響かない)。Release のアプリには静的に入ります(`Contents/Frameworks` に入るのは Sparkle.framework だけ)。
 
 ## ライセンス表記(Credits.rtf、2026-10-10)

@@ -572,28 +572,6 @@ ComicInfo v2.0 の XSD(anansi-project/comicinfo、MIT)は CI の検品ツール(
 `MARKETING_VERSION` はこのターゲットには置いていません。アプリと 2 つの XPC サービスの Debug / Release(計 6 か所)に
 持ち、`scripts/ci/check-version.sh` が全部の一致を見ています。
 
-#### 既知のビルド警告(直さない。2026-10-24)
-
-空の DerivedData からビルドすると(Xcode 27・テストのビルド)、次の警告が 1 件出ます。差分ビルドや Xcode からの実行では出ません。
-
-```
-warning: 'StackNestViewerKit' is missing a dependency on 'StackNestViewerKitCore' because dependency scan of Swift module 'StackNestViewerKit' discovered a dependency on 'StackNestViewerKitCore'
-```
-
-**Xcode のビルドシステム(swift-build)の誤検出**です(swiftlang/swift-build #1801、FB24266061。Apple のフォーラム thread 803541 にも
-同じ形の報告)。アプリとテストの両方が同じパッケージを使うとパッケージの「動的な版」が作られ、その版が依存の表に載らないので、
-パッケージが宣言している依存まで「無い」と言われる。swift-build の main では直っていて、6.4 系への取り込み待ち。警告をエラーにする
-CI の設定(`QOO_CI_WARNINGS_AS_ERRORS`)はアプリのコードにだけ掛かるので、CI はこれでは落ちない。
-
-試して**だめだった**直し方(どれも空のビルドで確かめた):
-
-- テストのターゲットに `StackNestViewerKit` のプロダクトを足す(リンクあり・宣言だけのどちらも) ―― 警告は消えるが、テストの中に部品の
-  2 つ目の写しができ、アプリ側の写しが投げた `StackNestViewerError` とテスト側の型が別物になって、StackNest のテストが 6 件落ちる。
-- テストのターゲットだけ `SWIFT_ENABLE_EXPLICIT_MODULES = NO` ―― 警告は消えない(警告はパッケージの側の版から出ている)。
-
-残る回避策(プロジェクト全体で明示的なモジュールのビルドを切る、非公式の `EnableDiagnosingDiamondProblemsWhenUsingPackages=0`)は
-副作用があるので採らない(利用者の判断)。Xcode の修正が入ったら消えることを確かめて、この節を消す。
-
 ### CI
 
 GitHub Actions(2026-09-05 導入)。push のたびに「clone してビルドできる」ことと「約束事が守られている」ことを GitHub 上で確かめます。

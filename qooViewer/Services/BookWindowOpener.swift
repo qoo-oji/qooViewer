@@ -84,13 +84,11 @@ enum BookWindowOpener {
         //    その逆も同じ)。複数の画像を1冊にまとめる要求は対象外(まとめた本は「同じ本」という同一性を持たない。
         //    LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。StackNest の参照ファイルを StackNest が書き直していたら
         //    (新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す(AppState.reloadIfStackNestReferenceChanged)。
-        //    探す相手には、その本を読み込んでいる最中のウインドウも入る(LaunchCoordinator.openAppState(forBookAt:isPrivate:))。頼んだばかりで
-        //    まだ出来ていないウインドウがあれば、それを待つ。
+        //    探す相手には、その本を読み込んでいる最中のウインドウも入る(LaunchCoordinator.openAppState(forBookAt:isPrivate:))。
         // 2. 無ければ、受け渡しのためのセキュリティスコープを開く(出来たウインドウが受け取って持つ)。上限を超える要求は、この後どの
         //    ウインドウが受け取っても`BookOpening.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない
         //    ―― BookOpenRequest.exceedsImageSelectionLimit)。ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
-        let place = request.bundlesMultipleImages ? nil : request.primaryURL.map { PlaceKey($0) }
-        if place != nil, let url = request.primaryURL,
+        if !request.bundlesMultipleImages, let url = request.primaryURL,
            let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
            let existingWindow = existingAppState.hostWindow {
             existingAppState.reloadIfStackNestReferenceChanged(request)
@@ -99,12 +97,8 @@ enum BookWindowOpener {
             onOpened?(existingAppState)
             return
         }
-        if let place, let expected = expectedWindows.first(where: { $0.book == place && $0.opensPrivately == opensPrivately }) {
-            expected.whenReady.append { appState, _ in onOpened?(appState) }
-            return
-        }
 
-        let expected = presentNewWindow(
+        presentNewWindow(
             groupID: windowGroupID, value: .book(request), destination: destination,
             source: source, openWindow: openWindow, frameOverride: newWindowFrame,
             access: access ?? (request.exceedsImageSelectionLimit ? nil : FileSystem.beginAccess(request.urls))
@@ -130,8 +124,6 @@ enum BookWindowOpener {
             }
             onOpened?(appState)
         }
-        expected.book = place
-        expected.opensPrivately = opensPrivately
     }
 
     /// 選んだ項目を下調べしてから、1 つの要求にまとめて新しいウインドウ/タブで開く(「新規ウインドウで開く…」・ファイルブラウザの
@@ -406,7 +398,6 @@ enum BookWindowOpener {
 
     /// ③〜⑧(型コメントの手順)。本もフォルダもホームも同じ。
     /// - Parameter whenReady: 置き終えて前へ出した後に呼ぶ。
-    @discardableResult
     private static func presentNewWindow(
         groupID windowGroupID: String,
         value: WindowContentRequest,
@@ -416,7 +407,7 @@ enum BookWindowOpener {
         frameOverride: NSRect? = nil,
         access: AccessScope? = nil,
         whenReady: ((AppState, NSWindow) -> Void)? = nil
-    ) -> ExpectedWindow {
+    ) {
         let sourceWindow = source?.hostWindow
         let sourceIsPrivate = source?.isPrivateWindow
         let opensPrivately = (windowGroupID == "private")
@@ -441,7 +432,7 @@ enum BookWindowOpener {
         let frame = (asTab ? nil : frameOverride) ?? sourceWindow.map { placedFrame(basedOn: $0, asTab: asTab) }
         let expected = expectNewWindow(value.id, frame: frame, hidesUntilTabbed: asTab)
         expected.access = access
-        expected.whenReady = [{ [weak sourceWindow] appState, newWindow in
+        expected.whenReady = { [weak sourceWindow] appState, newWindow in
             // 記録の残るウインドウと残らないウインドウが、同じタブバーに並んでしまうのを防ぐ。
             //
             // macOSは「タブ環境設定」(システム設定 › デスクトップとDock ›「書類を開くときはタブで開く」)が
@@ -475,9 +466,8 @@ enum BookWindowOpener {
             newWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             whenReady?(appState, newWindow)
-        }]
+        }
         openWindow(id: windowGroupID, value: value)
-        return expected
     }
 
     /// 本・ホームのウインドウ(WindowGroup の窓)になりうるか。新しく出た窓を「いま開いたウインドウ」と見なす所
@@ -519,12 +509,9 @@ enum BookWindowOpener {
         fileprivate let hidesUntilTabbed: Bool
         /// 頼んだ時点の開く意図。出来たウインドウが最初の本を開くときに引き取る(BookOpening.Intent の決まり、2026-10-04 のレビューの RC-2)。
         fileprivate let intent = BookOpening.beginOpenIntentForAnyWindow()
-        /// 開く本と行き先の性質(同じ本を続けて頼まれたとき、2 枚目を作らない)。
-        fileprivate var book: PlaceKey?
-        fileprivate var opensPrivately = false
         /// 出来たウインドウへ渡す許可。
         fileprivate var access: AccessScope?
-        fileprivate var whenReady: [(AppState, NSWindow) -> Void] = []
+        fileprivate var whenReady: ((AppState, NSWindow) -> Void)?
         /// 画面に出る前の知らせで、これだと見なしたウインドウ(名乗りが来れば、そちらに替わる)。
         fileprivate weak var window: NSWindow?
         fileprivate let tokens = NotificationObserverTokens()
@@ -555,7 +542,7 @@ enum BookWindowOpener {
         expected.tokens.removeAll()
         appState.opening.keepAccess(expected.access)
         // 呼ばれるのは SwiftUI の更新の途中のことがあるので、タブへ入れる・前へ出すのは次の回で。
-        Task.after(.zero) { expected.whenReady.forEach { $0(appState, window) } }
+        Task.after(.zero) { expected.whenReady?(appState, window) }
     }
 
     // MARK: - 開く前に決めた位置・大きさを、画面に出る前に当てる

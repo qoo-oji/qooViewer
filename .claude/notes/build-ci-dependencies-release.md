@@ -38,11 +38,11 @@ capture explicit and **weak** (`[weak x]` on the outer closure), never by droppi
 outer closure keeps `x` alive wherever that outer closure is stored (a menu's `ForEach` content kept a closed window's AppState,
 2026-10-25).
 
-## One known clean-build warning is left alone
-**One known clean-build warning is left alone** (2026-10-24, user decision): `'StackNestViewerKit' is missing a dependency on
+## A clean-build warning before Xcode 27.3
+**Clean builds with Xcode 27.2 or earlier give one warning that is left alone** (2026-10-24, user decision; gone in Xcode 27.3, checked with an empty DerivedData on 2027-01-01): `'StackNestViewerKit' is missing a dependency on
 'StackNestViewerKitCore'` is a swift-build false positive for the package's dynamic variant (swiftlang/swift-build #1801). Do not "fix" it by
 adding the kit's product to the test target — that puts a second copy of the kit in the test bundle and the StackNest tests fail on
-mismatched `StackNestViewerError` types (docs/02「既知のビルド警告」).
+mismatched `StackNestViewerError` types.
 
 CI is GitHub Actions (`.github/workflows/`): `build.yml` builds Debug and Release on the `xcode-27` runner (macOS 27, arm64 only — there is no
 `macos-27` runner; same Xcode major as the released app, since 2026-12-24) with warnings

@@ -38,7 +38,7 @@ import Foundation
 ///
 /// なお、照合が外れた場合も「移動を検知できず、従来通りファイルパスでの照合にフォールバックする」
 /// だけで、データ自体はbookID(パス)をキーとして保持され続ける。
-struct FileNodeIdentifier: Hashable, Codable {
+nonisolated struct FileNodeIdentifier: Hashable, Codable {
     /// stat()のst_inoに相当するiノード番号。
     var inodeNumber: Int64
     /// stat()のst_devに相当する、ファイルシステム(ボリューム)を識別する番号。
