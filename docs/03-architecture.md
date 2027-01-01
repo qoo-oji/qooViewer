@@ -141,9 +141,9 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | シーン | id | 用途 |
 |---|---|---|
 | `WindowGroup` | `main` | 起動時に SwiftUI が自動で作る。環境設定「シークレットモードで起動」に従う。`.handlesExternalEvents(matching:)` は最初のウインドウが現れるまで `"*"`、以後は `[]` |
-| `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く。`.windowResizability(.contentSize)` |
+| `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く |
 | `WindowGroup(for: WindowContentRequest.self)` | `private` | 常にシークレットウインドウ |
-| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ。`.automatic` |
+| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ |
 | `Settings` | ― | 環境設定 |
 | `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` / `collectionManager` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 

@@ -44,11 +44,8 @@ extension BookWindowGroup {
         case .newWindow, .newTab:
             return id(inheritingFrom: source)
         case .newNormalWindow:
-            // "normal"ではなく"book"を使う。どちらも「常に通常ウインドウ」だが、"normal"は
-            // ウェルカム画面から始まる**値なし**のウインドウ専用で、リサイズの都合から
-            // `.windowResizability(.automatic)`にしてある。本を指定して開く場合は、
-            // 従来どおり`.contentSize`の"book"が正しい(QooViewerApp.swiftの両WindowGroupの
-            // コメント参照)。
+            // "normal"ではなく"book"を使う。どちらも「常に通常ウインドウ」で作りも同じだが、"normal"は
+            // ホームから始まるウインドウに使う。
             return "book"
         case .newPrivateWindow:
             return "private"
@@ -60,10 +57,7 @@ extension BookWindowGroup {
     /// フォルダを新しいタブ/ウインドウのファイルブラウザで開くときの WindowGroup の id
     /// (改善要望7 段階3)。
     ///
-    /// 本のときと違い、通常のウインドウは**"book"ではなく"normal"**で開く。"book"は
-    /// `.windowResizability(.contentSize)`で、ウェルカム画面から始まったウインドウで本を開いた
-    /// 瞬間にフレームが作り直される(QooViewerApp.swiftの"normal"/"private"のコメント)。
-    /// ファイルブラウザで開いたウインドウはまさにウェルカム画面から始まる。
+    /// 本のときと違い、通常のウインドウは"normal"で開く(ホームから始まるウインドウなので)。
     static func id(forBrowsing destination: BookOpenDestination, inheritingFrom source: AppState?) -> String {
         switch destination {
         case .newWindow, .newTab:

@@ -9,7 +9,7 @@ import Foundation
 /// - `configure` が届くまでは無効(起動直後、設定を読む前に書き始めない)。
 /// - OFF になったらその場で消す。有効化された・上限が下がったときは、書き込みを待たずに刈り込む。起動後の最初の 1 回は、値が
 ///   変わっていなくても後始末を走らせる(以前の版が黙って作った数百 MB を残さないため ―― ThumbnailDiskCache の報告)。
-/// - 古い世代の `configure` は捨てる(AppPreferences は didSet のたびに独立した Task で送ってくるので、到着順が保証されない)。
+/// - `configure` は変えた順に届く(AppPreferences がキャッシュごとの列に並べる)。
 /// - 書き込みのたびには刈り込まない(点検はディレクトリの全走査)。起動後の最初の書き込みと、そこから `trimThreshold` 書き足した
 ///   ときだけ点検する。
 nonisolated struct DiskCacheBudget: Sendable {
@@ -27,7 +27,6 @@ nonisolated struct DiskCacheBudget: Sendable {
 
     private(set) var configuration: Configuration
     private var hasConfigured: Bool
-    private var lastConfigurationGeneration: UInt64 = 0
     /// 起動後に一度でも容量の刈り込みを行ったか。
     private var hasTrimmed = false
     /// 前回の刈り込み以降に書き込んだバイト数。
@@ -42,10 +41,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     var isEnabled: Bool { configuration.isEnabled }
 
     /// 環境設定「キャッシュ」の内容を受け取る。
-    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を既に受け取っていれば無視する。
-    mutating func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) -> FollowUp {
-        guard generation > lastConfigurationGeneration else { return .nothing }
-        lastConfigurationGeneration = generation
+    mutating func configure(isEnabled: Bool, maxTotalBytes: Int) -> FollowUp {
         let previous = configuration
         let isFirst = !hasConfigured
         hasConfigured = true
@@ -167,7 +163,8 @@ extension DiskCache {
     }
 
     /// 環境設定「キャッシュ」の内容を受け取る。AppPreferencesが、起動時に一度と、
-    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。後始末の完了は待たない(呼び出し元を待たせる意味が無い)。
+    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。後始末(削除・刈り込み)が済んでから戻る ―― 環境設定「キャッシュ」が、済んだ後の
+    /// 使用量を測れるように。
     ///
     /// ■ OFFにされたら「速やかに」消す
     /// これは単に書き込みを止めるだけでは足りない。この設定を入れる前のqooViewerは
@@ -178,17 +175,14 @@ extension DiskCache {
     /// ■ 上限を下げたときもその場で刈り込む
     /// 「次にサムネイルを1枚書いたら効く」では、設定した本人には効いていないように見える。
     /// 有効化された瞬間と、上限が下がった瞬間には、書き込みを待たずに点検する。
-    ///
-    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
-    ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
-    func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
+    func configure(isEnabled: Bool, maxTotalBytes: Int) async {
         // 予算(有効か・上限・世代)は置き場所が無くても受け取る。
-        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
+        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes)
         guard let folder else { return }
         switch followUp {
         case .nothing: return
-        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-        case .trim(let limit): Task { await Self.trim(folder, toFit: limit) }
+        case .removeAll: await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
+        case .trim(let limit): await Self.trim(folder, toFit: limit)
         }
     }
 

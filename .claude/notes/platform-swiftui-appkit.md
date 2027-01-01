@@ -164,7 +164,8 @@ Web 検索では事例が見つからなかった。
 - 検証手段: `open -a App file` は Finder の「開く」と同じ odoc。**`open -a App`(ファイル無し)は再オープン(rapp)を起こさない** —
   Dock クリックは `tell process "Dock" to click UI element "qooViewer" of list 1` で本物が送れる。
   一瞬だけ出るウインドウは AX では取りこぼすので、`CGWindowListCopyWindowInfo` を 50ms で回す使い捨てツールで番号とサイズを記録する。
-- コールド起動+ファイルでは(変更前から)空の main と book の2枚が出て main が 1.2 秒後に閉じる。未解決の別問題。
+- コールド起動+ファイルで出る空の main は、透明のまま book が見えた時点で閉じる(2027-01-01、CGWindowList を 20ms おきに見て、一度も見えないことを実測)。
+- `WindowGroup` を `.contentSize` にすると、本を替えるたびに SwiftUI がフレームを作り直す。`.automatic` + `.defaultSize` なら替えても動かない(同日の実測)。
 
 ## appkit-hittest-skips-validate-after-swiftui-menu
 

@@ -53,7 +53,7 @@ struct DocumentsTimingTests {
     @Test func cacheReadsThroughFileIO() async throws {
         let temporary = try TemporaryDirectory("s10-thumbnails")
         let cache = Self.makeThumbnailCache(temporary.file("thumbnails"))
-        await cache.configure(isEnabled: true, maxTotalBytes: 2_000 * 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: true, maxTotalBytes: 2_000 * 1024 * 1024)
         let image = try #require(ImageDecoder.decode(PageImageFactory.png(number: 3), maxPixelSize: 240))
         let key = ThumbnailDiskCache.BookKey(
             bookID: "/s10-books/thumbnails.cbz", modificationDate: nil, fileSize: nil,

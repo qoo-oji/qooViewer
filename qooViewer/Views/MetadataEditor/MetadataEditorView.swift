@@ -277,9 +277,10 @@ final class MetadataEditorModel {
                 // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
                 if gone.isSubset(of: workspace.relocatingBookIDs) { return }
                 self.goneAwaitingRelocation.formUnion(gone)
-                // 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
+                // 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせはストアの知らせと同じメインアクターの番の中で届く
+                // (`BookRelocationNotice` の型コメント)ので、作り直すのは次の番。届いていれば取りやめている。
                 guard self.reopenTask == nil else { return }
-                self.reopenTask = Task.after(.milliseconds(300)) { [weak self] in
+                self.reopenTask = Task.after(.zero) { [weak self] in
                     self?.goneAwaitingRelocation = []
                     await self?.reopen()
                     self?.reopenTask = nil

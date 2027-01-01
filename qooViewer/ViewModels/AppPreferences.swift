@@ -571,8 +571,8 @@ final class AppPreferences: ObservableObject {
     /// 値が変わったとき(onChange)だけでなくinit()の最後からも呼ぶ(onChangeは初期化では走らないため)。
     /// 起動時の「OFFなら溜まっているぶんを消す」も、この起動時の1回が入口になっている。
     private func applyThumbnailDiskCacheSettings() {
-        configureDiskCache(thumbnailDiskCacheConfiguration) {
-            await ThumbnailDiskCache.shared.configure(isEnabled: $0.isEnabled, maxTotalBytes: $0.maxTotalBytes, generation: $1)
+        configureDiskCache(thumbnailDiskCacheConfiguration, in: diskCacheConfigurations.thumbnails) {
+            await ThumbnailDiskCache.shared.configure(isEnabled: $0.isEnabled, maxTotalBytes: $0.maxTotalBytes)
         }
     }
     var thumbnailDiskCacheConfiguration: DiskCacheBudget.Configuration {
@@ -583,22 +583,18 @@ final class AppPreferences: ObservableObject {
 
     /// 2 つのディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵)に共通の届け方。
     ///
-    /// 呼び出しごとに世代番号を進めて渡す。独立した`Task`同士は到着順が保証されないので、
-    /// 受け手(DiskCacheBudget.configure)が古い世代を捨てられるようにするため。受け手はキャッシュごとに前の番号と比べるので、
-    /// 番号は 2 つのキャッシュで 1 つでよい。
+    /// 変えた順に 1 つずつ届け、前の設定の後始末(削除・刈り込み)が済んでから次を届ける。
     private func configureDiskCache(
-        _ configuration: DiskCacheBudget.Configuration,
-        _ configure: @escaping @Sendable (DiskCacheBudget.Configuration, UInt64) async -> Void
+        _ configuration: DiskCacheBudget.Configuration, in queue: SerialWork,
+        _ configure: @escaping @Sendable (DiskCacheBudget.Configuration) async -> Void
     ) {
         // テスト用の保存先で作られたインスタンスは、実物のキャッシュ(共有のディレクトリ)に
         // 触らない。ここは設定OFFのときに溜まっているサムネイルを削除する入口でもあるため。
         guard sharesGlobalState else { return }
-        diskCacheConfigurationGeneration &+= 1
-        let generation = diskCacheConfigurationGeneration
-        Task { await configure(configuration, generation) }
+        queue.add { await configure(configuration) }
     }
-    /// configureDiskCacheが進める世代番号(MainActor上でのみ触る)。
-    private var diskCacheConfigurationGeneration: UInt64 = 0
+    /// 設定を届ける列(キャッシュごと。片方の大きな削除が、もう片方を待たせない)。環境設定「キャッシュ」は、列が空いてから使用量を測る。
+    let diskCacheConfigurations = (thumbnails: SerialWork(counting: nil), fileBrowserThumbnails: SerialWork(counting: nil))
 
     /// ファイルブラウザの絵をディスクにも保存しておくか(FileBrowserThumbnailDiskCache、**既定はON**。改善要望7 段階 7a)。
     ///
@@ -612,10 +608,10 @@ final class AppPreferences: ObservableObject {
     static let defaultFileBrowserThumbnailCacheLimitMB: Double = 200
     static let fileBrowserThumbnailCacheLimitRangeMB: ClosedRange<Double> = 50...2000
 
-    /// applyThumbnailDiskCacheSettingsと同じ(起動時の1回と、変更のたびに世代番号付きで届ける)。
+    /// applyThumbnailDiskCacheSettingsと同じ(起動時の1回と、変更のたびに届ける)。
     private func applyFileBrowserThumbnailCacheSettings() {
-        configureDiskCache(fileBrowserThumbnailCacheConfiguration) {
-            await FileBrowserThumbnailDiskCache.shared.configure(isEnabled: $0.isEnabled, maxTotalBytes: $0.maxTotalBytes, generation: $1)
+        configureDiskCache(fileBrowserThumbnailCacheConfiguration, in: diskCacheConfigurations.fileBrowserThumbnails) {
+            await FileBrowserThumbnailDiskCache.shared.configure(isEnabled: $0.isEnabled, maxTotalBytes: $0.maxTotalBytes)
         }
     }
     var fileBrowserThumbnailCacheConfiguration: DiskCacheBudget.Configuration {

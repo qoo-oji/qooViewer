@@ -187,7 +187,7 @@ struct ScreenImageTests {
     func diskThumbnailKeepsItsColorSpace() async throws {
         let temporary = try TemporaryDirectory("screen-disk")
         let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
-        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024)
         let key = ThumbnailDiskCache.BookKey(
             sourceURL: URL(fileURLWithPath: "/books/a"), bookID: "/books/a", contrastCorrectionEnabled: false, maxPixelSize: 240
         )

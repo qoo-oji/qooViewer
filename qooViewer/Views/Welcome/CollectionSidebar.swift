@@ -767,12 +767,10 @@ private struct CollectionGroupReorder: ViewModifier {
             }
             // ボタン以外で離した・Esc で取りやめたときにも淡色を戻す(2026-10-04 の監査 H-5)。`.onDrag` にはドラッグの終わりを
             // 知る口が無いので、掴んでいるボタンだけがマウスのボタンを見張り、離れたら戻す。受け口のほうが先に戻していれば、
-            // この見張りは id が変わって取り消される。
+            // この見張りは id が変わって取り消される(受け口は落ちた id を運ばれてきた中身から読むので、どちらが先でもよい)。
             .task(id: draggingID == group.id) {
                 guard draggingID == group.id else { return }
                 await Task.poll(every: .milliseconds(100)) { NSEvent.pressedMouseButtons & 1 == 0 }
-                // 受け口の `performDrop` はボタンを離した少し後に届く。それを先に通す。
-                try? await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, draggingID == group.id else { return }
                 draggingID = nil
                 dropTargetID = nil

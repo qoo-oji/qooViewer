@@ -114,8 +114,7 @@ enum BookWindowOpener {
                 // `open(actsAsPrimaryWindow: true)` で開いたウインドウに、主ウインドウの役割(primaryAppState)と、位置・大きさの記憶を引き継がせる。
                 //
                 // 前回終了時の位置・大きさは `presentNewWindow` が当て終えている。ContentViewのWindowAccessor(ContentView.applyWindowLifecycle)に
-                // 任せないのは、"book"ウインドウグループが`.windowResizability(.contentSize)`のため、WindowAccessorが発火する早いタイミングでは
-                // まだSwiftUI自身の自動リサイズが済んでおらず、後からそちらに上書きされるため(ユーザー報告、実機で確認)。
+                // 任せないのは、WindowAccessorが発火する時点では、このウインドウがまだ主ウインドウの役割を持っていないため。
                 // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
                 // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
                 // 経由しないため、launchCoordinator.primaryAppStateが自然にはこのウインドウを
@@ -129,97 +128,7 @@ enum BookWindowOpener {
                 // このウインドウのAppStateを直接見つけ、ここで明示的にprimaryAppStateへ設定する。
                 if let matchedAppState = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === newWindow }) {
                     launchCoordinator.primaryAppState = matchedAppState
-                    // バグ修正(ユーザー報告): この「book」ウインドウは主ウインドウの役割を
-                    // 引き継ぐが、"main" WindowGroupの通常の起動経路(ContentView.onAppear)を
-                    // 経由しないため、位置・サイズの記憶(ContentView.applyWindowLifecycle
-                    // 相当)がこのウインドウには自然には効かない。加えて、このウインドウは
-                    // 「book」WindowGroup(`.windowResizability(.contentSize)`)に属するため、
-                    // このウインドウ内で別の本へ切り替える(=主ウインドウとして使い続けたまま
-                    // 外部から別の本を開く)たびに、SwiftUIが新しいコンテンツのサイズに合わせて
-                    // フレームを自動で調整し直すことがあり(ページ画像のデコード完了を待って
-                    // 複数回にわたって起こることもある)、これをユーザー操作と誤認してそのまま
-                    // 保存してしまうと、手動で調整した位置・サイズが本を切り替えるたびに失われる
-                    // (3冊目までの間で不定期に発生)。"main" WindowGroup
-                    // (`.windowResizability(.automatic)`)ではコンテンツに合わせた強制的な
-                    // 再調整が行われないためこの問題は起きない。
-                    //
-                    // 「今保存すべき位置・サイズ」をこのTask内だけで完結する状態
-                    // (desiredFrame/isSettling)として自前で管理する。本の切り替え中
-                    // (isSettling)は、SwiftUI側の自動調整による移動・リサイズをそのまま
-                    // 保存せず、代わりにdesiredFrameへ強制的に戻し続ける。切り替え中でない
-                    // ときの移動・リサイズだけを、正真正銘ユーザーによる操作とみなして
-                    // desiredFrameを更新・保存する。
-                    //
-                    // これらの状態は複数のエスケープするクロージャ(通知の購読とTask)から
-                    // 読み書きされるため、ローカルのvarではなくPrimaryWindowFrameKeeper
-                    // (参照型)へまとめて持たせる(理由はそちらの型コメント参照)。
-                    let keeper = PrimaryWindowFrameKeeper(desiredFrame: newWindow.frame)
-                    let saveFrame: @MainActor (Notification) -> Void = { notification in
-                        guard !keeper.isSettling, let window = notification.object as? NSWindow else { return }
-                        keeper.desiredFrame = window.frame
-                        savedMainWindowFrame = window.frame
-                    }
-                    // バグ修正(ユーザー報告): 以下の購読とタスクは、以前はどちらも後始末を
-                    // 一切していなかった。
-                    // (1) didMove/didResizeの購読はトークンすら受け取っておらず、
-                    //     removeObserverされることが無かった。NotificationCenterのobject:に
-                    //     よるフィルタはポインタ一致で行われるため、解除し損ねた購読が残って
-                    //     いる間に、閉じたウインドウとたまたま同じメモリアドレスに新しい
-                    //     NSWindowが確保されると、その新しいウインドウの移動・リサイズが
-                    //     「主ウインドウのフレーム」として保存されてしまう
-                    //     (ViewerView.mainZStackの末尾、および
-                    //     ContentView.applyWindowLifecycleと同じ原因)。
-                    // (2) 下の`for await`のループには終わらせる手段が無く、matchedAppState
-                    //     (AppState)とlaunchCoordinatorを強参照したまま永久に生き続けていた。
-                    //     ContentView側でウインドウが閉じるときにhostWindow/primaryAppStateを
-                    //     nilへ戻して「閉じたら即座に解放される」ようにした意図を、この
-                    //     タスクが打ち消してしまっていた。
-                    // ウインドウが閉じる(NSWindow.willCloseNotification)タイミングで、
-                    // 自分自身を含めて確実に後始末する。
-                    keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: newWindow) { _ in keeper.tearDown() })
-                    // バグ修正(ユーザー報告): すぐに登録すると、上のsetFrameによる復元がまだ
-                    // 完全には収まっておらず、SwiftUI側がこの直後にもう一度自動でフレームを
-                    // 調整し直すことがあり(このタイミングでもなお微妙にズレることが実機で
-                    // 確認された)、その調整による移動をユーザー操作と誤認して「復元した値」を
-                    // 「SwiftUIが調整し直した値」で即座に上書き保存してしまう不具合があった。
-                    // 少し待ってSwiftUI側の調整が収まってから登録する。
-                    Task.after(.milliseconds(300)) {
-                        // この待ち時間の間にウインドウが閉じられていた場合、上の後始末は
-                        // 既に済んでしまっている。ここで登録すると解除される機会が二度と
-                        // 訪れないため、何もせずに終える。
-                        guard !keeper.isWindowClosed else { return }
-                        keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: newWindow, saveFrame))
-                        keeper.tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: newWindow, saveFrame))
-                    }
-                    // 本を切り替えるたびに、切り替わった時点のdesiredFrame(=直前まで表示されて
-                    // いた本での、ユーザーが最後に調整した値)を目標として、その後しばらくの間
-                    // 繰り返し再適用し続けることで、後から入るどんな自動調整にも最終的に勝つ
-                    // ようにする。
-                    keeper.settlingTask = Task { @MainActor in
-                        for await _ in matchedAppState.$currentBook.dropFirst().values {
-                            // 内側のTask.sleepは`try?`で待っているためキャンセルされても
-                            // そのまま進んでしまう。ウインドウが閉じられた後に保存まで
-                            // 走らないよう、ループの頭で明示的に確認する。
-                            guard !Task.isCancelled else { break }
-                            keeper.isSettling = true
-                            for _ in 0..<8 {
-                                try? await Task.sleep(nanoseconds: 250_000_000)
-                                guard !Task.isCancelled,
-                                      launchCoordinator.primaryAppState === matchedAppState,
-                                      let window = matchedAppState.hostWindow else { break }
-                                if window.frame != keeper.desiredFrame {
-                                    window.setFrame(keeper.desiredFrame, display: true)
-                                }
-                            }
-                            keeper.isSettling = false
-                            // 併せて、この保存を「今もこのウインドウが主ウインドウである」場合に
-                            // 限定する。以前はこの1行が上のガードの外にあったため、既に主ウインドウ
-                            // ではなくなったウインドウのフレームで上書きされることがあった。
-                            guard !Task.isCancelled,
-                                  launchCoordinator.primaryAppState === matchedAppState else { continue }
-                            savedMainWindowFrame = keeper.desiredFrame
-                        }
-                    }
+                    rememberMainWindowFrame(of: newWindow)
                 }
             }
             onOpened?()
@@ -327,6 +236,31 @@ enum BookWindowOpener {
             if let newValue { SavedSettings.app.set(NSStringFromRect(newValue), forKey: "qooViewer.mainWindowFrame") }
         }
     }
+
+    /// 主ウインドウの移動・リサイズのたびに、そのときのフレームを保存する(起動時の主ウインドウと、主ウインドウの役割を引き継いだ
+    /// 「book」ウインドウ)。覚える相手はいつも 1 枚で、次の主ウインドウを渡されたら前のものはやめる。
+    ///
+    /// 購読は、ウインドウが閉じるときに自分自身を含めて解く。NotificationCenterの`object:`によるフィルタはポインタ一致なので、
+    /// 解き損ねると、閉じたウインドウと同じメモリアドレスに作られた別のウインドウの移動・リサイズが「主ウインドウのフレーム」として
+    /// 保存されてしまう(ViewerView.mainZStackの末尾に記録されている不具合と同型)。
+    static func rememberMainWindowFrame(of window: NSWindow) {
+        let tokens = mainWindowFrameTokens
+        tokens.removeAll()
+        let save: @MainActor (Notification) -> Void = { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
+            // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
+            // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
+            if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
+            savedMainWindowFrame = window.frame
+        }
+        for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didEndLiveResizeNotification] {
+            tokens.add(NotificationCenter.default.onMain(name, object: window, save))
+        }
+        tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in tokens.removeAll() })
+    }
+
+    private static let mainWindowFrameTokens = NotificationObserverTokens()
 
     // MARK: - シークレットフォルダの本をシークレットウインドウで開く(2026-10-03)
 
@@ -763,46 +697,5 @@ enum BookWindowOpener {
     /// だけで、ずれて見えることは無い。
     static func revealIfHiddenUntilTabbed(_ window: NSWindow) {
         if window.alphaValue == 0 { window.alphaValue = 1 }
-    }
-}
-
-/// 「主ウインドウの役割を引き継いだbookウインドウ」1枚ぶんの、位置・サイズ記憶のための状態。
-/// `BookWindowOpener.open(actsAsPrimaryWindow: true)`の経路でのみ使う。
-///
-/// これらは本来ローカル変数で足りる内容だが、複数のエスケープするクロージャ
-/// (移動・リサイズ・クローズの購読と、フレームを再適用し続けるTask)が同じ状態を読み書きする。
-/// ローカルのvarのままだとSwift 6の並行性チェックが
-/// 「'x' mutated after capture by sendable closure」として警告するため、参照型へまとめてある
-/// (詳細はNotificationObserverTokensの型コメント参照)。
-///
-/// @MainActor: 購読はすべて`queue: .main`、Taskも`@MainActor`で走る。@MainActorにしておけば
-/// このクラス自体が暗黙にSendableになり、`@Sendable`なクロージャから安全にキャプチャできる。
-@MainActor
-private final class PrimaryWindowFrameKeeper {
-    /// 「今保存すべき位置・サイズ」。ユーザーが最後に自分で調整した値。
-    var desiredFrame: NSRect
-    /// 本の切り替えに伴うSwiftUI側の自動調整が収まるのを待っている最中かどうか。
-    /// この間の移動・リサイズはユーザー操作とみなさず、保存もしない。
-    var isSettling = false
-    /// ウインドウが既に閉じられたかどうか(遅延して登録される購読が、閉じた後に登録されて
-    /// しまわないようにするための確認用)。
-    private(set) var isWindowClosed = false
-    /// 切り替え後にdesiredFrameを繰り返し再適用するタスク。
-    var settlingTask: Task<Void, Never>?
-    /// 移動・リサイズ・クローズの購読トークン。
-    let tokens = NotificationObserverTokens()
-
-    init(desiredFrame: NSRect) {
-        self.desiredFrame = desiredFrame
-    }
-
-    /// ウインドウが閉じたときの後始末。購読を自分自身も含めてすべて解除し、タスクを畳む。
-    /// settlingTaskをnilに戻すのは、そのタスクのクロージャがこのインスタンスを強参照して
-    /// いるため(nilにしないと参照が循環したまま残る)。
-    func tearDown() {
-        isWindowClosed = true
-        tokens.removeAll()
-        settlingTask?.cancel()
-        settlingTask = nil
     }
 }

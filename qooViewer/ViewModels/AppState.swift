@@ -713,6 +713,18 @@ final class AppState: ObservableObject {
         hasSettledWindowFrame = true
     }
 
+    /// このウインドウが利用者に見えるようになったか(画面に出ていて、透明でない)。起動時のフルスクリーンと、シートを出す知らせが待つ。
+    ///
+    /// 画面に出ただけでは足りない: 起動したウインドウは本を渡されての起動かが分かるまで、タブで開くウインドウはタブへ入るまで
+    /// 透明にしてある。
+    @Published private(set) var hasShownWindow = false
+
+    /// 上を立てる唯一の口。見えるようになりうる所(ウインドウが決まった・キーになった・透明を戻した)から呼び、見えているかはここで見る。
+    func noteWindowMayHaveShown() {
+        guard !hasShownWindow, let hostWindow, hostWindow.isVisible, hostWindow.alphaValue > 0 else { return }
+        hasShownWindow = true
+    }
+
     /// 「最近開いたファイルを開く」メニュー用の履歴。開くのに成功するたびに記録する。
     /// (QooViewerAppのonAppearで設定される)
     weak var recentFiles: RecentFilesStore?

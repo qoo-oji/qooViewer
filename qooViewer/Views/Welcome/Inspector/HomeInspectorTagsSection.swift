@@ -26,8 +26,8 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     }
 }
 
-/// インスペクタが選んだ 1 件を読む口(タグと情報)。ネットワーク越しの項目は、矢印キーで選び続ける間は読まず、**アプリ全体で 1 度に 1 本**
-/// (眠っている NAS で選び直すたびに `FileSystem` のスレッドを 1 本ずつ塞がない)。ローカルの項目は待たされない。
+/// インスペクタが選んだ 1 件を読む口(タグと情報)。ネットワーク越しの項目は**アプリ全体で 1 度に 1 本**で、
+/// 矢印キーで選び続けても、次に読むのは最後に選んだものだけ(眠っている NAS で選び直すたびに `FileSystem` のスレッドを 1 本ずつ塞がない)。ローカルの項目は待たされない。
 @MainActor
 final class HomeInspectorReads {
     static let shared = HomeInspectorReads()
@@ -41,7 +41,6 @@ final class HomeInspectorReads {
         guard await FileSystem.run({ access in FinderTagStore.leadsToNetworkVolume(url, access: access) }) else {
             return await FileSystem.read(at: url, body)
         }
-        try? await Task.sleep(for: .milliseconds(200))
         // ほかのウインドウの頼みに順番を譲ったら(nil)、並び直す。
         while !Task.isCancelled, isStillWanted() {
             if let answer: T? = await turns.read(true, whenBusy: .latestWins, { await FileSystem.read(at: url, urgency: .soon, body) }) { return answer }

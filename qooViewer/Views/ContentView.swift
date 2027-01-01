@@ -87,6 +87,8 @@ struct ContentView: View {
     /// ホームが約 0.1 秒見えてから本へ切り替わっていた(画面の取り込みで実測)。ホームの中の仕事(一覧・表紙の読み込み)も
     /// 無駄に始まっていた。読み込みが終われば(開けても開けなくても・中止しても)下ろす。開けなければホームとエラーが出る。
     @State private var awaitsInitialBook: Bool
+    /// 見えるようになったらフルスクリーンにする(起動した最初のウインドウで「フルスクリーンで起動する」がONのとき)。
+    @State private var entersFullScreenWhenShown = false
 
     /// サイドパネル上段(フォルダブラウザ)の閲覧状態。ウインドウ/タブの生存期間ずっと同じ
     /// インスタンスを使い回す(ViewerViewと違い、本の切替やウェルカム画面への出入りを
@@ -759,6 +761,39 @@ struct ContentView: View {
         }
     }
 
+    /// このウインドウが見えるようになったとき(`AppState.hasShownWindow`)にすること。まだ見えていなければ何もしない。
+    private func windowDidShow() {
+        guard appState.hasShownWindow, let window = appState.hostWindow else { return }
+        launchCoordinator.onWindowShown?(appState)
+        // フルスクリーンにするのは**このウインドウ自身**。2026-09-27 までは `NSApp.windows.first` を相手にしていた(監査
+        // .claude/plans/macos-conventions-audit-2026-09-26.md の 15): アプリの全ウインドウの一覧の先頭は、起動時にウインドウが 2 枚以上
+        // あれば別の本のウインドウ、見えない内部のウインドウならフルスクリーンにならない。透明のままフルスクリーンにすると、切り替えの
+        // 途中で現れる。
+        if entersFullScreenWhenShown {
+            entersFullScreenWhenShown = false
+            if !window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) }
+        }
+        // 以前の「メタデータの登録の対象外のフォルダ」をシークレットフォルダへ移したことを、1 度だけ知らせる(利用者の決定 2026-10-03:
+        // 対象が履歴まで広がるので)。済んだ印は利用者が答えたときに付ける ―― 窓を閉じてシートが取り消された(Cancel)ときは印を付けず、
+        // 次に出た窓が出し直す。
+        guard secretFolderStore.hasPendingMigrationNotice, !Self.isPresentingSecretFolderMigrationNotice else { return }
+        Self.isPresentingSecretFolderMigrationNotice = true
+        let locale = preferences.effectiveLocale
+        Task { @MainActor [secretFolderStore, openSettings] in
+            defer { Self.isPresentingSecretFolderMigrationNotice = false }
+            let alert = NSAlert(
+                locale.text("Excluded folders are now secret folders."), locale.text("Books in them leave no history or saved data."),
+                .plain(locale.text("OK")), .plain(locale.text("Open Settings…")))
+            let response = await WindowSheet.run(alert, for: window)
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+            secretFolderStore.markMigrationNoticeShown()
+            if response == .alertSecondButtonReturn {
+                SettingsNavigator.shared.preparePane(.secretFolders)
+                openSettings()
+            }
+        }
+    }
+
     /// 出入り・ウインドウの外観と参照・アラート(windowBody の分割の 3 つ目)。
     private func applyWindowLifecycle<Content: View>(to content: Content) -> some View {
         content
@@ -823,32 +858,8 @@ struct ContentView: View {
                     return sidePanelAnswer
                 }, for: .sidePanel)
             }
-            // 以前の「メタデータの登録の対象外のフォルダ」をシークレットフォルダへ移したことを、1 度だけ知らせる(利用者の決定 2026-10-03:
-            // 対象が履歴まで広がるので)。窓ができてから 1 秒待ち、**見えている窓**だけが出す。済んだ印は利用者が答えたときに付ける ――
-            // Finder から開いた起動では最初の窓が隠れたまま閉じられるので、出す前に印を付けると誰も見ないまま終わる(コードレビューの指摘)。
-            // 窓を閉じてシートが取り消された(Cancel)ときは印を付けず、次に出た窓が出し直す。
-            if secretFolderStore.hasPendingMigrationNotice {
-                let locale = preferences.effectiveLocale
-                Task.after(.seconds(1)) { [weak appState = self.appState, secretFolderStore, openSettings] in
-                    // 窓が出来上がってから(シートの親が要る)。
-                    guard secretFolderStore.hasPendingMigrationNotice, !Self.isPresentingSecretFolderMigrationNotice,
-                          let window = appState?.hostWindow, window.isVisible
-                    else { return }
-                    Self.isPresentingSecretFolderMigrationNotice = true
-                    defer { Self.isPresentingSecretFolderMigrationNotice = false }
-                    let alert = NSAlert(
-                        locale.text("Excluded folders are now secret folders."), locale.text("Books in them leave no history or saved data."),
-                        .plain(locale.text("OK")), .plain(locale.text("Open Settings…")))
-                    let response = await WindowSheet.run(alert, for: window)
-                    guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
-                    secretFolderStore.markMigrationNoticeShown()
-                    if response == .alertSecondButtonReturn {
-                        SettingsNavigator.shared.preparePane(.secretFolders)
-                        openSettings()
-                    }
-                }
-            }
         }
+        .onChange(of: appState.hasShownWindow, initial: true) { _, _ in windowDidShow() }
         .onDisappear {
             appState.edgeReveal.stop()
         }
@@ -945,6 +956,7 @@ struct ContentView: View {
                 let tokens = NotificationObserverTokens()
                 tokens.add(NotificationCenter.default.onMain(NSWindow.didBecomeKeyNotification, object: window) { _ in
                     updateLastActiveBookRecordIfKeyWindow()
+                    self.appState.noteWindowMayHaveShown()
                 })
                 tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in
                     if self.appState.hostWindow === window {
@@ -1007,13 +1019,8 @@ struct ContentView: View {
             // launchCoordinator.primaryAppStateが別のAppStateを指しているため、これまで通り
             // 対象外のまま)。
             //
-            // 補足: bookウインドウグループは`.windowResizability(.contentSize)`のため、
-            // この時点(発火が早い)で適用してもSwiftUI自身の自動リサイズに後から上書きされて
-            // しまう。そのため実際に主ウインドウの役割を引き継いだbookウインドウについては、
-            // BookWindowOpener.presentNewWindow側で(自動リサイズが収まった、より遅い
-            // タイミングで)改めて復元している。ここでの呼び出しは、mainウインドウグループ
-            // (.windowResizability(.automatic)で、この早いタイミングでも上書きされない)に対して
-            // 意味を持つ。
+            // 補足: 実際に主ウインドウの役割を引き継いだbookウインドウは、この時点ではまだ役割を持っていないので、
+            // BookWindowOpener.open(actsAsPrimaryWindow: true)が自分で復元と記憶を始める。
             if launchCoordinator.primaryAppState === appState, let window {
                 // 前回終了時に保存しておいたウインドウのフレーム(位置・サイズ)があれば、そのまま
                 // 適用する。AppKit標準のNSWindow.setFrameUsingNameも試したが、内部で「画面の
@@ -1021,43 +1028,17 @@ struct ContentView: View {
                 // 寄せて終了しても次回起動時にDockから離れて復元されてしまう不具合があったため、
                 // ここでは生のCGRectをそのまま渡す、より単純で予測可能な方式にしている。
                 if let frame = BookWindowOpener.savedMainWindowFrame { window.setFrame(frame, display: true) }
-                // ウインドウの移動・リサイズのたびに、そのときのフレームをUserDefaultsへ保存する。
-                //
-                // バグ修正(ユーザー報告): 以前はこの2つの購読を登録するだけでremoveObserverを一切
-                // 呼んでおらず、コメントでは「windowはNotificationCenterへweakに保持されるだけなので、
-                // ウインドウが閉じられれば監視も自然に無意味になる(主ウインドウは通常アプリの生存中
-                // 1つだけ)」としていたが、これは下のapplyWindowLifecycleと同じく誤りだった。
-                // object:に渡すwindowはweakに保持されフィルタに使われるだけで、クロージャ自体は
-                // removeObserverするまでNotificationCenterに強参照され続ける。しかも
-                // NotificationCenterのobject:によるフィルタはポインタ一致で行われるため、解除し損ねた
-                // 購読が残っている間に、閉じたウインドウとたまたま同じメモリアドレスに新しいNSWindowが
-                // 確保されると、その新しいウインドウの移動・リサイズが「主ウインドウのフレーム」として
-                // 保存されてしまう(ViewerView.mainZStackの末尾に記録されている、同じ原因に
-                // よる不具合と同型)。applyWindowLifecycleと同じく、ウインドウが閉じる
-                // (NSWindow.willCloseNotification)タイミングで、自分自身を含めて確実に解除する。
-                // トークンをローカルのvarで持ち回さずNotificationObserverTokensへ預ける理由は、
-                // そちらの型コメント参照(自分自身を解除する購読を素直に書くと、Swift 6の並行性
-                // チェックが「mutated after capture by sendable closure」として警告するため)。
-                let tokens = NotificationObserverTokens()
-                let save: @MainActor (Notification) -> Void = { notification in
-                    guard let window = notification.object as? NSWindow else { return }
-                    // ライブリサイズの間は書かず、終わったとき(didEndLiveResize)に 1 回だけ書く(2026-10-05 の効率の監査 C10。以前は
-                    // ドラッグの毎フレーム ―― 毎秒 60 回前後 ―― UserDefaults へ書いていた)。残る値は同じ。終わりの知らせでは
-                    // inLiveResize を見ない(知らせの時点の値を確かめていないので、取りこぼさない側に倒す)。
-                    if notification.name == NSWindow.didResizeNotification, window.inLiveResize { return }
-                    BookWindowOpener.savedMainWindowFrame = window.frame
-                }
-                tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification, object: window, save))
-                tokens.add(NotificationCenter.default.onMain(NSWindow.didResizeNotification, object: window, save))
-                tokens.add(NotificationCenter.default.onMain(NSWindow.didEndLiveResizeNotification, object: window, save))
-                tokens.add(NotificationCenter.default.onMain(NSWindow.willCloseNotification, object: window) { _ in tokens.removeAll() })
+                BookWindowOpener.rememberMainWindowFrame(of: window)
             }
             // ここまででウインドウの位置・サイズは決まっている。1ランループ置いてから
             // 知らせるのは、**基本パーツだけの1フレームを先に描かせる**ため
             // (AppState.hasSettledWindowFrameのコメント参照)。同じターンで立てると、
             // 札の描画が最初のフレームに同居して起動の待ちがそのまま伸びる。
             if window != nil {
-                DispatchQueue.main.async { appState.markWindowFrameSettled() }
+                DispatchQueue.main.async {
+                    appState.markWindowFrameSettled()
+                    appState.noteWindowMayHaveShown()
+                }
             }
         })
         .onAppear {
@@ -1214,21 +1195,8 @@ struct ContentView: View {
                         }
                     }
 
-                    // フルスクリーンにするのは**このウインドウ自身**(`appState.hostWindow`)。2026-09-27 までは 0.1 秒待ってから
-                    // `NSApp.windows.first` を相手にしていた(監査 .claude/plans/macos-conventions-audit-2026-09-26.md の 15): アプリの全ウインドウの
-                    // 一覧の先頭は、起動時にウインドウが 2 枚以上あれば別の本のウインドウ、見えない内部のウインドウならフルスクリーンにならない。
-                    // 0.1 秒も見込みの数字だったので、自分のウインドウが決まって画面に出るまで待つ(長くて 3 秒。出なければ諦める)。
-                    // 起動したウインドウは、本を渡されての起動かが分かるまで透明にしてある(AppDelegate.applicationWillFinishLaunching)ので、
-                    // 見えるようになるまで待つ(透明のままフルスクリーンにすると、切り替えの途中で現れる)。
-                    if preferences.launchFullScreen {
-                        Task { @MainActor [weak appState = self.appState] in
-                            @MainActor func isShown(_ window: NSWindow?) -> Bool { (window?.isVisible ?? false) && (window?.alphaValue ?? 0) > 0 }
-                            await Task.poll(every: .milliseconds(50), limit: 60) { isShown(appState?.hostWindow) }
-                            guard let window = appState?.hostWindow, isShown(window),
-                                  !window.styleMask.contains(.fullScreen) else { return }
-                            window.toggleFullScreen(nil)
-                        }
-                    }
+                    entersFullScreenWhenShown = preferences.launchFullScreen
+                    windowDidShow()
 
                     // 「見つからなくなった本をコレクションから外しますか」を起動時に1度だけ尋ねる
                     // (ユーザー要望 2026-09-10。既定OFFの設定。MissingBooksCleanupSheet参照)。

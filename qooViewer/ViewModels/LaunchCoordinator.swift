@@ -159,6 +159,10 @@ final class LaunchCoordinator: ObservableObject {
         }
     }
 
+    /// 本・ホームのウインドウが利用者に見えるようになったとき(`AppState.hasShownWindow`)に呼ぶもの。本を渡されて起動したときに、
+    /// 起動で作られた空の主ウインドウを閉じる合図(AppDelegate.runExternalOpen)。
+    var onWindowShown: ((AppState) -> Void)?
+
     /// 現在登録されているすべてのContentViewウインドウ/タブのAppState一覧(本を表示中か
     /// ウェルカム画面かを問わない。nilになった弱参照は都度取り除く)。
     /// 「ブックマークの編集」ウインドウのダブルクリックで、対象の本をまだどこにも開いていない
