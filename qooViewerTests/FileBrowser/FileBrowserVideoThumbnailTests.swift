@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreGraphics
+import Combine
 import Foundation
 import Testing
 import UniformTypeIdentifiers
@@ -334,8 +335,7 @@ struct FileBrowserVideoThumbnailTests {
                 dependencies: .init(
                     diskCache: disk, loader: loader, isRemote: isRemote, isDataless: isDataless,
                     protectedPrefixes: protectedPrefixes, formatFailureThreshold: 3
-                ),
-                debounce: .zero
+                )
             )
         }
 
@@ -419,8 +419,7 @@ struct FileBrowserVideoThumbnailTests {
                 dependencies: .init(
                     diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _, _ in false },
                     protectedPrefixes: [], formatFailureThreshold: 3
-                ),
-                debounce: .zero
+                )
             )
             return try #require(await sweep(warmer, roots: [fixture.root]))
         }
@@ -517,8 +516,7 @@ struct FileBrowserVideoThumbnailTests {
             dependencies: .init(
                 diskCache: gated.disk, loader: GatedVideoLoader(gate: gate, wrapped: gated.loader),
                 isRemote: { _ in false }, isDataless: { _, _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
-            ),
-            debounce: .zero
+            )
         )
         stopping.update(roots: [gated.root], isEnabled: true)
         await gate.waitUntilFirstCall()
@@ -526,6 +524,49 @@ struct FileBrowserVideoThumbnailTests {
         gate.open()
         await stopping.awaitCurrentSweep()
         #expect(gated.loader.calls.map(\.lastPathComponent) == ["a.mp4"])
+    }
+
+    @Test("先に作る役: 回っている間に対象が続けて変わっても、前の回が終わってから次を始め、最後の対象だけを回る")
+    func warmerSweepsOneAtATimeAndEndsWithTheLastRoots() async throws {
+        let fixture = try warmerFixture("warm-serial")
+        for name in ["first/a.mp4", "skipped/b.mp4", "last/c.mp4"] { try fixture.video(name) }
+        let gate = VideoLoaderGate()
+        let warmer = FileBrowserVideoThumbnailWarmer(dependencies: .init(
+            diskCache: fixture.disk, loader: GatedVideoLoader(gate: gate, wrapped: fixture.loader),
+            isRemote: { _ in false }, isDataless: { _, _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
+        ))
+        func roots(_ name: String) -> [URL] { [fixture.root.appendingPathComponent(name)] }
+        warmer.update(roots: roots("first"), isEnabled: true)
+        await gate.waitUntilFirstCall()
+        warmer.update(roots: roots("skipped"), isEnabled: true)
+        warmer.update(roots: roots("last"), isEnabled: true)
+        // 止めた回が降りるまで、後の 2 回は列で待つ。
+        #expect(warmer.sweeps.tasks.count == 3)
+        gate.open()
+        await warmer.awaitCurrentSweep()
+        #expect(fixture.loader.calls.map(\.lastPathComponent) == ["a.mp4", "c.mp4"])
+        #expect(warmer.lastReport?.generated.map(\.lastPathComponent) == ["c.mp4"])
+    }
+
+    @Test("先に作る役: 起動してから最初のウインドウが見えるまで始めず、見えたらよく使う項目の中を作る")
+    func warmerStartsWhenTheFirstWindowIsShown() async throws {
+        let fixture = try warmerFixture("warm-launch")
+        try fixture.video("a.mp4")
+        let suite = PreferencesSuite()
+        let favorites = FavoriteLocationStore(defaults: suite.defaults)
+        favorites.add(fixture.root)
+        let preferences = suite.makePreferences()
+        preferences.fileBrowserFeatureEnabled = true
+        preferences.fileBrowserVideoThumbnailsEnabled = true
+        preferences.fileBrowserThumbnailCacheEnabled = true
+        let warmer = fixture.warmer()
+        let hasShownWindow = LaunchCoordinator().hasShownWindow
+        warmer.connect(favorites: favorites, preferences: preferences, after: hasShownWindow)
+        #expect(warmer.sweeps.isEmpty)
+        hasShownWindow.send(true)
+        #expect(!warmer.sweeps.isEmpty)
+        await warmer.awaitCurrentSweep()
+        #expect(warmer.lastReport?.generated.map(\.lastPathComponent).contains("a.mp4") == true)
     }
 }
 

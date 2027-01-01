@@ -728,6 +728,7 @@ struct ContentView: View {
     private func windowDidShow() {
         guard appState.hasShownWindow, let window = appState.hostWindow else { return }
         launchCoordinator.onWindowShown?(appState)
+        launchCoordinator.hasShownWindow.send(true)
         // フルスクリーンにするのは**このウインドウ自身**。2026-09-27 までは `NSApp.windows.first` を相手にしていた(監査
         // .claude/plans/macos-conventions-audit-2026-09-26.md の 15): アプリの全ウインドウの一覧の先頭は、起動時にウインドウが 2 枚以上
         // あれば別の本のウインドウ、見えない内部のウインドウならフルスクリーンにならない。透明のままフルスクリーンにすると、切り替えの

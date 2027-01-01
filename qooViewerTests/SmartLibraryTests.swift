@@ -1206,6 +1206,25 @@ struct SmartLibraryTests {
         catalog.deactivate()
     }
 
+    @Test("集め直しを頼んだ直後に画面が消えたら集めず、また出たら集める")
+    func aRebuildAskedBeforeTheListDisappearsIsNotRun() async throws {
+        let library = try InMemoryLibrary(label: "smart-leave")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: SmartLibraryStore(defaults: suite.defaults),
+                                          rulesStore: library.metadataRules, records: library.records,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
+        catalog.activate()
+        catalog.deactivate()
+        // 頼んだ分の番が過ぎるまで(同じ順番待ちの後ろに並ぶ)。
+        await Task.after(.zero) {}.value
+        #expect(!catalog.hasLoaded && !catalog.isLoading)
+        catalog.activate()
+        #expect(await wait { catalog.hasLoaded })
+        catalog.deactivate()
+    }
+
     @Test("対象フォルダのボリュームが繋がっていない回は、保存した一覧を空で上書きしない(2026-09-22 の監査)")
     func anUnmountedRootDoesNotOverwriteTheSavedList() async throws {
         let library = try InMemoryLibrary(label: "smart-unmounted")

@@ -55,7 +55,7 @@ final class MetadataRulesPicked {
 /// 選んだ名前を、**直す前**と**いまの下書き**の両方で読んで、1 行ずつ突き合わせる。
 ///
 /// 直したことで良くなった名前・悪くなった名前がその場で分かるように、いつも 2 通りで読む
-/// (2026-09-21、利用者の指示)。読み直しは打つたびに走るので、少し待ってからまとめて、画面の外で行う。
+/// (2026-09-21、利用者の指示)。読み直しは打つたびに、画面の外で 1 つずつ行う(前の回は止めてから次を始める)。
 @MainActor @Observable
 final class NameCheck {
     nonisolated struct Row: Identifiable, Sendable {
@@ -110,7 +110,7 @@ final class NameCheck {
     private(set) var worse = 0
     private(set) var isWorking = false
 
-    private var task: Task<Void, Never>?
+    private let checks = SerialWork(counting: nil)
     private var last: Int?
     /// 「直す前」の読めぐあい(保存してある並びと名前が同じあいだは使い回す。下書きを 1 文字打つたびに、
     /// 変わっていない側まで全冊を読み直さない)。
@@ -119,8 +119,7 @@ final class NameCheck {
 
     /// 数えたものを捨てる(規則の窓を閉じたとき。NameCheckPane の `isWindowPresented`)。
     func clear() {
-        task?.cancel()
-        task = nil
+        checks.cancelAll()
         rows = []; now = Counts(); before = Counts(); better = 0; worse = 0; isWorking = false
         last = nil
         beforeKey = nil
@@ -136,7 +135,7 @@ final class NameCheck {
         let key = hasher.finalize()
         guard key != last else { return }
         last = key
-        task?.cancel()
+        checks.tasks.last?.cancel()
         guard !names.isEmpty else {
             rows = []; self.now = Counts(); self.before = Counts(); better = 0; worse = 0; isWorking = false
             return
@@ -148,8 +147,8 @@ final class NameCheck {
         beforeHasher.combine(names.count)
         let newBeforeKey = beforeHasher.finalize()
         let known = newBeforeKey == beforeKey && beforeOutcomes.count == names.count ? beforeOutcomes : nil
-        task = Task.after(.milliseconds(300)) { [weak self] in
-            // 打っている途中の型で何度も読み直さない(1 文字ごとに蔵書ぜんぶを読むことになる)。
+        checks.add { [weak self] in
+            guard !Task.isCancelled else { return }
             // 以前は打ち直すたびに、取り消された回の判定も全冊ぶん
             // 最後まで走り(規則が遅いと 1 冊あたり qooMeta の予算 20ms)、協調スレッドを占める回が積み上がった(2026-10-25 の
             // ハング・クラッシュの監査 #9)。中でも 64 冊ごとに見て打ち切る。

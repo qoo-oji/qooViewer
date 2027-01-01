@@ -248,7 +248,9 @@ final class AppStores: ObservableObject {
         )
         // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目を読み、本物のキャッシュに書くため)。
         if dependencies.startsBackgroundServices {
-            fileBrowserVideoThumbnailWarmer.connect(favorites: favoriteLocations, preferences: preferences)
+            fileBrowserVideoThumbnailWarmer.connect(
+                favorites: favoriteLocations, preferences: preferences, after: launchCoordinator.hasShownWindow
+            )
         }
         autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(records: records))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
@@ -422,14 +424,14 @@ final class AppStores: ObservableObject {
                 // - 対象フォルダ: 外した対象フォルダの本を記録から外す(機能の ON/OFF に関わらず。設定の変化なので)。
                 //   中の本はスマートライブラリが探したときに記録する(SmartLibraryCatalog.rebuild)。
                 if self.dependencies.isAppWide { MetadataGenerator.appWide = self.metadataGenerator }
+                let recording = CoalescedWork()
                 self.collectionStore.$revision
-                    .debounce(for: .seconds(1), scheduler: RunLoop.main)
-                    .sink { [weak self] _ in
+                    .sink { [weak self] _ in recording.schedule {
                         // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
                         // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
                         guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
                         self.recordCollectionBooks()
-                    }
+                    } }
                     .store(in: &self.metadataCorpusSubscriptions)
                 self.smartLibraryStore.$folders
                     .sink { [weak self] folders in
@@ -452,8 +454,10 @@ final class AppStores: ObservableObject {
                 let secretFolders = self.secretFolderStore.matcher
                 self.metadataCorpusStore.removeBooks(where: { secretFolders.contains(path: $0) })
                 self.recordCollectionBooks()
-                // 画面を出すのを先に(起動直後の数秒は、母体を集めて索引を読むのに使わない)。
-                self.metadataGenerator.start(initialDelay: .seconds(2))
+                // 画面を出すのを先に(母体を集めて索引を読むのは、最初のウインドウが見えてから)。
+                self.launchCoordinator.hasShownWindow.first { $0 }
+                    .sink { [weak self] _ in self?.metadataGenerator.start() }
+                    .store(in: &self.metadataCorpusSubscriptions)
             }
         }
         if dependencies.runsLaunchSweeps {

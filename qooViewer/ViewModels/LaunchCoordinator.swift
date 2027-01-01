@@ -164,6 +164,9 @@ final class LaunchCoordinator: ObservableObject {
     /// 起動で作られた空の主ウインドウを閉じる合図(AppDelegate.runExternalOpen)。
     var onWindowShown: ((AppState) -> Void)?
 
+    /// 起動してから、本・ホームのウインドウが 1 つでも利用者に見えるようになったか。画面を出すのを先にしたい起動の仕事が待つ。
+    let hasShownWindow = CurrentValueSubject<Bool, Never>(false)
+
     /// 現在登録されているすべてのContentViewウインドウ/タブのAppState一覧(本を表示中か
     /// ウェルカム画面かを問わない。nilになった弱参照は都度取り除く)。
     /// 「ブックマークの編集」ウインドウのダブルクリックで、対象の本をまだどこにも開いていない

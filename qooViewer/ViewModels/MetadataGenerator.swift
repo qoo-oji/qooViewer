@@ -83,7 +83,6 @@ final class MetadataGenerator {
     private let rounds = SerialWork(counting: nil)
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
-    var scheduled: Task<Void, Never>?
     var subscriptions: Set<AnyCancellable> = []
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, corpusStore: MetadataCorpusStore,
@@ -99,34 +98,34 @@ final class MetadataGenerator {
     }
 
     /// 契機を受け始め、最初の回を頼む。
-    func start(initialDelay: Duration = .zero) {
+    func start() {
         guard subscriptions.isEmpty else { return }
         let center = NotificationCenter.default
         subscriptions.insert(center.onMain(.bookMetadataDidChange, object: metadataStore) { [weak self] _ in
             guard let self, !self.isWriting else { return }
-            self.schedule()
+            self.enqueue()
         })
         // 付け替えたロックしていない行(新しいファイル名で読み直す)。
-        subscriptions.insert(center.onMain(.bookMetadataUnlockedRowsRelocated, object: metadataStore) { [weak self] _ in self?.schedule() })
-        subscriptions.insert(center.onMain(MetadataRulesStore.rulesDidChange, object: rulesStore) { [weak self] _ in self?.schedule() })
+        subscriptions.insert(center.onMain(.bookMetadataUnlockedRowsRelocated, object: metadataStore) { [weak self] _ in self?.enqueue() })
+        subscriptions.insert(center.onMain(MetadataRulesStore.rulesDidChange, object: rulesStore) { [weak self] _ in self?.enqueue() })
         if let secretFolders {
             // 知らせはストアの知らせ先で聞く(`SecretFolderStore.changes`)。
             subscriptions.insert(secretFolders.changes.onMain(SecretFolderStore.didChange, object: secretFolders) { [weak self] _ in
-                self?.schedule()
+                self?.enqueue()
             })
         }
         // 保存データの付け替えが済んだ。移ったと聞いてから(`relocate`)ここまでに始まった回は、付け替える前の一覧で読んでいるので、読み直す。
         subscriptions.insert(center.onMain(.booksDidRelocate) { [weak self] _ in
             self?.relocations &+= 1
-            self?.schedule()
+            self?.enqueue()
         })
         FileSystem.volumeChanges([.mounted]).sink { [weak self] _ in
             // 付けたボリュームの本は、無かったのではなく見えなかっただけかもしれない。
             self?.absent = []
-            self?.schedule()
+            self?.enqueue()
         }.store(in: &subscriptions)
-        corpusStore.changes.sink { [weak self] in self?.schedule() }.store(in: &subscriptions)
-        schedule(delay: initialDelay)
+        corpusStore.changes.sink { [weak self] in self?.enqueue() }.store(in: &subscriptions)
+        enqueue()
     }
 
     /// 本を開いた(記録の残るウインドウで)。その本は記録どおりの場所にある。行を作るときは、その URL から本の場所の手がかり
@@ -163,7 +162,7 @@ final class MetadataGenerator {
             return
         }
         reregistering.insert(bookID)
-        schedule(delay: .milliseconds(100))
+        enqueue()
     }
 
     /// 本が移った・消えた(アプリの中の操作・アプリの外での移動を見つけた・開いたときの追従)。確かめ済みの本・無かった本・
@@ -209,18 +208,8 @@ final class MetadataGenerator {
         reregistering.formUnion(metadataStore.deletedThisSession)
     }
 
-    /// 少し待ってから読む(続けて頼まれたら最後から数える)。
-    func schedule(delay: Duration = .milliseconds(300)) {
-        scheduled?.cancel()
-        scheduled = Task.after(delay) { [weak self] in
-            self?.enqueue()
-        }
-    }
-
     /// すぐ読む(並んでいる回があればそれに乗る)。終わるまで待つ。
     func update() async {
-        scheduled?.cancel()
-        scheduled = nil
         enqueue()
         await settle()
     }
@@ -241,6 +230,7 @@ final class MetadataGenerator {
 
     func input(for bookID: String) -> BookInput? { inputs[bookID] }
 
+    /// 1 回ぶんを頼む。始まるのは早くても次のメインの周回で、その時点の状態を読む。並んでいる回があればそれに乗る。
     private func enqueue() {
         guard !isQueued else { return }
         isQueued = true

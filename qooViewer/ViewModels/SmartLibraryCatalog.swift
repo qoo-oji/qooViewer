@@ -76,13 +76,13 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 読むのは止めない(シークレットウインドウにも前回の一覧を先に出す。絵のディスクキャッシュと同じ扱い)。
     private var persistingCount = 0
     private var subscriptions: Set<AnyCancellable> = []
-    private var pending: Task<Void, Never>?
+    private let pending = CoalescedWork()
     private let rebuilds = SerialWork(counting: nil)
     /// 最後にフォルダを探した結果(探す場所ごと)。探す場所が同じなら使い回す。
     ///
     /// 捨てる(探し直しを頼む)ときは `invalidateScan()` を通す。**探し終えた結果は、その集め直しが後の集め直しに取り消されても
     /// 覚える**(2026-09-27 の監査): 以前は取り消された集め直しが探し終えた結果を捨て、後の集め直しがもう一度探していた。探すのは
-    /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせ(400ms ごとにまとめる)が続く間は、探し終えることが無かった。
+    /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせが続く間は、探し終えることが無かった。
     /// **覚えるのは探し終えた結果だけ**(2026-10-25 の機能の ON/OFF の監査): 探すのは集め直しとは別の仕事(`scanTurns`)にし、
     /// 集め直しを取り消しても止めない。それまでは集め直しの取り消しが FileSystem を通って探索まで届き(`FileSystem.run` は取り消しを
     /// 中へ伝える)、途中で戻った一覧 ―― 探し終えた起点の本だけ、探していた起点の本は無し ―― を探し終えた結果として覚え、
@@ -146,7 +146,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private func handleVolumeChange() {
         guard isFeatureEnabled else { return }
         invalidateScan()
-        if activeCount > 0 { scheduleRebuild(rescan: true, delay: .milliseconds(400)) }
+        if activeCount > 0 { scheduleRebuild(rescan: true) }
     }
 
     /// フォルダの許可が裏の解決で開いた(FolderAccessStore.accessGained。AppStores が呼ぶ)。
@@ -165,8 +165,6 @@ final class SmartLibraryCatalog: ObservableObject {
         generation += 1
         restoreEpoch += 1
         subscriptions.removeAll()
-        pending?.cancel()
-        pending = nil
         rebuilds.cancelAll()
         invalidateScan()
         lastSavedCache = nil
@@ -187,11 +185,11 @@ final class SmartLibraryCatalog: ObservableObject {
         guard activeCount == 1 else {
             // シークレットウインドウだけで出していたところへ、記録の残るウインドウが来た。ここで集め直さないと、次に何か変わるまで
             // 記録も前回の一覧の保存も起きない(探した結果があれば探し直さず、中身が同じなら画面も変わらない)。
-            if persistsMetadata, persistingCount == 1 { scheduleRebuild(rescan: false, delay: .zero) }
+            if persistsMetadata, persistingCount == 1 { scheduleRebuild(rescan: false) }
             return
         }
         let rebuild: (Bool) -> Void = { [weak self] rescan in
-            self?.scheduleRebuild(rescan: rescan, delay: .milliseconds(400))
+            self?.scheduleRebuild(rescan: rescan)
         }
         metadataStore.$revision.dropFirst().sink { _ in rebuild(false) }.store(in: &subscriptions)
         store.$folders.dropFirst().removeDuplicates().sink { _ in rebuild(true) }.store(in: &subscriptions)
@@ -235,7 +233,7 @@ final class SmartLibraryCatalog: ObservableObject {
                 self.lastSavedCache = cached
             }
         }
-        scheduleRebuild(rescan: false, delay: .zero)
+        scheduleRebuild(rescan: false)
     }
 
     /// 画面ごとの印(`activate(client:persistsMetadata:)`)。同じ画面が 2 度付けても 1 回と数え、外すのも 1 回だけ。
@@ -262,8 +260,6 @@ final class SmartLibraryCatalog: ObservableObject {
         activeCount = max(0, activeCount - 1)
         guard activeCount == 0 else { return }
         subscriptions.removeAll()
-        pending?.cancel()
-        pending = nil
         // 始まる前に取り消した集め直しは「最中」を下ろす人がいない。
         if rebuilds.isEmpty { isLoading = false }
     }
@@ -271,7 +267,7 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 「読み直す」(フォルダの中も探し直す)。
     func reload() {
         invalidateScan()
-        scheduleRebuild(rescan: true, delay: .zero)
+        scheduleRebuild(rescan: true)
     }
 
     /// 「タグを更新」。探した本のタグだけ読み直して並べ直す(フォルダの中は探し直さない)。
@@ -302,7 +298,6 @@ final class SmartLibraryCatalog: ObservableObject {
             current.result.books = updated
             self.scanned = current
             // 待たせずに世代を進める(走っている集め直しが、古いタグの結果を `scanned` へ書き戻さないように)。
-            self.pending?.cancel()
             self.rebuild()
         }
         tagRefresh = task
@@ -315,15 +310,16 @@ final class SmartLibraryCatalog: ObservableObject {
         let roots = Set(scanRoots())
         guard change.affectedFolderPaths.contains(where: { PlaceKey.path($0, isAtOrUnderAnyOf: roots) }) else { return }
         invalidateScan()
-        if activeCount > 0 { scheduleRebuild(rescan: true, delay: .milliseconds(300)) }
+        if activeCount > 0 { scheduleRebuild(rescan: true) }
     }
 
-    private func scheduleRebuild(rescan: Bool, delay: Duration) {
+    private func scheduleRebuild(rescan: Bool) {
         guard isFeatureEnabled else { return }
         if rescan { invalidateScan() }
-        pending?.cancel()
-        pending = Task.after(delay) { [weak self] in
-            self?.rebuild()
+        pending.schedule { [weak self] in
+            // 頼んだ後に画面が消えた・機能が OFF になったら集めない。
+            guard let self, isFeatureEnabled, activeCount > 0 else { return }
+            rebuild()
         }
     }
 

@@ -83,10 +83,15 @@ final class SerialWork {
 
     /// 並んだ仕事を、終了の前に待つ仕事として数えるか(`RunningWorkRegistry.start` の種類。並んでいる間も数える)。
     private let counting: RunningWorkRegistry.Kind?
+    private let priority: TaskPriority?
 
     /// - Parameter counting: **確定した変更を書く列は `.save`**。次の起動でやり直せる仕事・画面のための仕事は nil。既定値を置かないのは、
     ///   列を作る所が必ず決めるため(決め忘れると、終了で変更が黙って消える)。
-    init(counting: RunningWorkRegistry.Kind?) { self.counting = counting }
+    /// - Parameter priority: 数えない仕事の優先度(nil なら頼んだ側のもの)。
+    init(counting: RunningWorkRegistry.Kind?, priority: TaskPriority? = nil) {
+        self.counting = counting
+        self.priority = priority
+    }
 
     var isEmpty: Bool { entries.isEmpty }
 
@@ -101,7 +106,7 @@ final class SerialWork {
             await work()
             self.entries.removeAll { $0.serial == mine }
         }
-        let task = counting.map { RunningWorkRegistry.start($0, run) } ?? Task { await run() }
+        let task = counting.map { RunningWorkRegistry.start($0, run) } ?? Task(priority: priority) { await run() }
         entries.append((mine, task))
         return task
     }

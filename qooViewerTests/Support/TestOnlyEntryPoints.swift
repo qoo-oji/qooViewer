@@ -162,12 +162,12 @@ extension FileBrowserThumbnailProvider {
 
 extension FileBrowserVideoThumbnailWarmer {
     func stop() {
-        sweepTask?.cancel()
+        sweeps.tasks.last?.cancel()
     }
 
     /// いまの(止めたものを含む)掃引が降りるまで待つ(**テストのための口**)。
     func awaitCurrentSweep() async {
-        await sweepTask?.value
+        await sweeps.settle()
     }
 }
 
@@ -433,20 +433,20 @@ extension ViewerViewModel {
             let pending = startupTasks.dropFirst(awaited)
             awaited += pending.count
             let flip = pageFlipTask
-            // レイアウト変更通知のデバウンス(約1フレーム)は、時間で待つのではなくTaskの完了を待つ。
+            // レイアウト変更通知の読み直し(次の周回)は、時間で待つのではなくTaskの完了を待つ。
             // 終わるとreloadLayoutDataが描き直しのTask(redrawTasks)を積むので、そちらより先に待つ。
-            let debounce = layoutReloadDebounceTask
+            let layoutReload = layoutReloadTask
             // reloadTaskは終わってもnilに戻らない(「前のを止める」ためだけのハンドル)ので、
             // 待ち終えたかどうかは表示の世代(loadGeneration)が進んだかどうかで見る。
             let generationBefore = loadGeneration
             await flip?.value
-            await debounce?.value
+            await layoutReload?.value
             await reloadTask?.value
             for task in pending { await task.value }
             let redraws = Array(redrawTasks.values)
             for task in redraws { await task.value }
-            if pending.isEmpty, flip == nil, debounce == nil, redraws.isEmpty, startupTasks.count <= awaited,
-               pageFlipTask == nil, layoutReloadDebounceTask == nil, redrawTasks.isEmpty,
+            if pending.isEmpty, flip == nil, layoutReload == nil, redraws.isEmpty, startupTasks.count <= awaited,
+               pageFlipTask == nil, layoutReloadTask == nil, redrawTasks.isEmpty,
                loadGeneration == generationBefore {
                 return
             }
@@ -499,7 +499,5 @@ nonisolated extension RecordExecutor {
 extension MetadataGenerator {
     func stop() {
         subscriptions = []
-        scheduled?.cancel()
-        scheduled = nil
     }
 }

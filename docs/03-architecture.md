@@ -256,7 +256,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 | 通知名 | 投げる側 | 中身 | 購読側 |
 |---|---|---|---|
 | `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し VM、環境設定「シークレットフォルダ」の件数 |
-| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM、`CoverOverrideController`、`CollectionCoverExtractor`、`FileBrowserThumbnailProvider`、ホームの各ビュー、「シークレットフォルダ」の件数 |
+| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(次のメインの周回で 1 回)、編集 VM、書き出し VM、`CoverOverrideController`、`CollectionCoverExtractor`、`FileBrowserThumbnailProvider`、ホームの各ビュー、「シークレットフォルダ」の件数 |
 | `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、書き出し VM、メタデータの編集、`MetadataGenerator`、`SidePanelLibraryTreeModel`、「シークレットフォルダ」の件数 |
 | `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
 | `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の変更 | ― | `RecentFilesStore` |

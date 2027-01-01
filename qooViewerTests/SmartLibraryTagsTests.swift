@@ -238,6 +238,9 @@ struct SmartLibraryTagsTests {
         let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: store, rulesStore: library.metadataRules,
                                           records: library.records, catalogDocument: .testFile(temporary.file("catalog.json")),
                                           volumeChanges: Empty().eraseToAnyPublisher())
+        // ボタンは一覧が出ている間だけある。出た直後、まだ探し始めていないうちに押す。
+        catalog.activate()
+        defer { catalog.deactivate() }
         #expect(catalog.refreshTags() == nil)
         #expect(await eventuallyHere { catalog.hasLoaded && catalog.books.first?.tags == ["A"] })
 

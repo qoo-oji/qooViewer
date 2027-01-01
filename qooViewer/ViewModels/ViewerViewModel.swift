@@ -274,7 +274,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// 持たずに、読むたびに LayoutStore(行の窓口の写し)から引く(2026-12-14、DB 操作の共通部品化の段 3)。以前は SwiftData の
     /// モデルを持っていたので、このビューア・ほかのウインドウが書いた直後の値がいつも見えていた。値の型を持つと、書いてから
-    /// `.layoutDataDidChange` で読み直すまで(デバウンス ―― ViewerViewModel.init)古い値が残るので、引く形にして見え方を保つ。
+    /// `.layoutDataDidChange` で読み直すまで(次の周回 ―― ViewerViewModel.init)古い値が残るので、引く形にして見え方を保つ。
     private var bookLayoutSettings: BookLayoutRow? {
         guard pendingLayoutReplacementStatus == nil else { return nil }
         return layoutStore.bookLayoutSettings(forBookID: book.id)
@@ -378,7 +378,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// 経緯(CI、2026-09-18): 以前はこの2か所のTaskを誰も持っておらず、`settle()`から見えなかった。
     /// layoutDataDidChangeの購読は送信元を問わず購読しているため、並行して走る別のテストの
-    /// LayoutStoreがbookID無しの通知を投げると、開いた直後のこのビューアでもデバウンス →
+    /// LayoutStoreがbookID無しの通知を投げると、開いた直後のこのビューアでも
     /// reloadLayoutData → 描き直しのTaskが走る。その読み込みが最初の表示(startupTasks)より後に
     /// 世代(loadGeneration)を進めると、最初の表示は結果を捨て、`settle()`は「世代がもう進まない」
     /// ことだけを見て描き直しの途中で戻っていた(currentImagesが空のままページ送りし、歩幅が1になる)。
@@ -393,7 +393,7 @@ final class ViewerViewModel: ObservableObject {
     /// 通過ページを一瞬だけ表示する間隔。短すぎると目に映らず、長すぎるとページ数が
     /// 多いときにもたついて見えるため、この程度が体感上ちょうどよい値。
     private let pageFlipFrameDuration: UInt64 = 10_000_000 // 0.01秒
-    /// layoutDataDidChange通知によるreloadLayoutDataをまとめるためのデバウンス用タスク。
+    /// layoutDataDidChange通知によるreloadLayoutDataを、次のメインの周回の1回にまとめるタスク。
     ///
     /// 経緯: 1回のレイアウト操作(setPageLayout等)は、LayoutStoreの書き込みによる通知と、
     /// 「ユーザーが直接操作したページ」を伝えるLayoutStore.noteEditedPageの通知を続けて発生させる。
@@ -402,8 +402,8 @@ final class ViewerViewModel: ObservableObject {
     /// そのたびにreloadLayoutData(ページ一覧の再構築 + loadCurrentSpreadによる画像デコード・
     /// 先読み)を丸ごとやり直していた。reloadLayoutDataは差分ではなく常に最新状態を読み直す
     /// 冪等な処理のため、連続した通知は1回にまとめて構わない(最後の1回が最終状態を読む)。
-    private(set) var layoutReloadDebounceTask: Task<Void, Never>?
-    /// デバウンス待ちの間に受け取ったfocusPageKey(複数あれば最後の非nilを採用する)。
+    private(set) var layoutReloadTask: Task<Void, Never>?
+    /// まとめている間に受け取ったfocusPageKey(複数あれば最後の非nilを採用する)。
     private var pendingLayoutReloadFocusPageKey: String?
     /// 共有のディスクキャッシュを使うか(init の `usesDiskCaches`)。取り込むものが無かった記録(sourceProbe)もこれに従う。
     private let usesSharedDiskCaches: Bool
@@ -1187,13 +1187,8 @@ final class ViewerViewModel: ObservableObject {
             guard let change = SavedDataChange(notification), change.concerns(ownBookID) else { return }
             // 通知経由の読み直しは、直接呼び出し(setPageLayout等が自分で呼ぶぶん)と違って
             // 1回の操作につき複数回まとめて届くため、まとめてから1回だけ実行する
-            // (layoutReloadDebounceTaskのコメント参照)。
-            // layoutDataDidChange通知によるreloadLayoutDataを、ごく短い間だけまとめてから1回だけ実行する
-            // (layoutReloadDebounceTaskのコメント参照)。待ち時間は1フレーム相当で、体感できる遅延には
-            // ならない一方、1回の操作で立て続けに届く通知(NotificationCenterのqueue: .main経由のため、
-            // それぞれ別のメインキュー処理として届く)を確実に1回へまとめられる。
-            //
-            // 万一この待ち時間の外に通知がずれ込んでも、余分な読み直しが1回増えるだけで結果は変わらない
+            // (layoutReloadTaskのコメント参照)。
+            // 次の周回の後に通知がずれ込んでも、余分な読み直しが1回増えるだけで結果は変わらない
             // (reloadLayoutDataは常に最新状態を読み直す冪等な処理のため)。
             if let self {
                 // 後始末の後は予約しない(releaseResources のコメント)。
@@ -1203,11 +1198,10 @@ final class ViewerViewModel: ObservableObject {
                 if let focusPageKey = change.focusPageKey {
                     pendingLayoutReloadFocusPageKey = focusPageKey
                 }
-                layoutReloadDebounceTask?.cancel()
-                layoutReloadDebounceTask = Task.after(.milliseconds(16)) { [weak self] in
-                    // 約1フレーム
+                layoutReloadTask?.cancel()
+                layoutReloadTask = Task.after(.zero) { [weak self] in
                     guard let self, !self.hasReleasedResources else { return }
-                    self.layoutReloadDebounceTask = nil
+                    self.layoutReloadTask = nil
                     let pendingFocusPageKey = self.pendingLayoutReloadFocusPageKey
                     self.pendingLayoutReloadFocusPageKey = nil
                     self.reloadLayoutData(focusPageKey: pendingFocusPageKey)
@@ -1360,8 +1354,8 @@ final class ViewerViewModel: ObservableObject {
         pageFlipTask = nil
         highResolutionSourceLoadTask?.cancel()
         highResolutionSourceLoadTask = nil
-        layoutReloadDebounceTask?.cancel()
-        layoutReloadDebounceTask = nil
+        layoutReloadTask?.cancel()
+        layoutReloadTask = nil
         for task in redrawTasks.values { task.cancel() }
         redrawTasks = [:]
         wideImageCache.removeAll()
