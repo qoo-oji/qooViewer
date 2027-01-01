@@ -15,13 +15,15 @@ final class BookRecordRelocator {
     /// 保存データの行の窓口(読書位置。2026-12-14 の段 1。同定の記録も ―― 段 6)。
     private let records: Records
     /// 済んでいない付け替えの列。履歴の確かめが、付け替えの済む前の行を消さないために見る(AppStores)。
-    let pending = SerialWork(counting: .save)
+    let pending: SerialWork
 
+    /// - Parameter pending: アプリでは変化の知らせの箱の列(`FileSystemChangeCenter.relocations`)。
     init(
         bookmarkStore: BookmarkStore?, layoutStore: LayoutStore?,
         metadataStore: BookMetadataStore?, collectionStore: CollectionStore?,
-        records: Records
+        records: Records, pending: SerialWork = SerialWork(counting: .save)
     ) {
+        self.pending = pending
         self.bookmarkStore = bookmarkStore
         self.layoutStore = layoutStore
         self.metadataStore = metadataStore

@@ -137,10 +137,48 @@ struct FileSystemChangeTests {
         #expect(received.first?.relocatedPath(for: "/v/a") == "/v/c")
     }
 
+    @Test("箱は、前の付け替えが済むまで次を配らずに溜め、済んだら起きた順のまま 1 つにまとめて配る。flush は待たない")
+    func centerWaitsForTheRelocationBeforeDelivering() async {
+        let center = FileSystemChangeCenter()
+        let relocating = OneShotSignal(), delivered = OneShotSignal()
+        var received: [[String]] = []
+        let subscription = center.changes.sink { change in
+            received.append(change.relocations.map(\.to.lastPathComponent))
+            // 受け手(`BookRecordRelocator.apply`)と同じく、配られたその場で列に並べる。最初の 1 回だけ、済むのを遅らせる。
+            let isFirst = received.count == 1
+            center.relocations.add { if isFirst { #expect(await relocating.wait()) } }
+            if change.relocations.last?.to.lastPathComponent == "last" { delivered.fire() }
+        }
+        defer { subscription.cancel() }
+        func report(_ name: String) {
+            center.report(FileSystemChange(relocations: [
+                .init(from: URL(fileURLWithPath: "/v/old-\(name)"), to: URL(fileURLWithPath: "/v/\(name)")),
+            ]))
+        }
+
+        report("a")
+        #expect(await eventuallyHere { received.count == 1 })
+        // 付け替えが済まない間に、回を分けて届いたぶんは配らない。
+        for name in ["b", "c"] {
+            report(name)
+            // 待ち: 周回 ―― 知らせを配る番が回ってきても、配られないことを見る。
+            for _ in 0..<5 { await Task.yield() }
+        }
+        #expect(received == [["a"]])
+        // 操作を終えた側は待たずに配れる。
+        center.flush()
+        #expect(received == [["a"], ["b", "c"]])
+        report("d")
+        report("last")
+        relocating.fire()
+        #expect(await delivered.wait())
+        #expect(received == [["a"], ["b", "c"], ["d", "last"]])
+    }
+
     // MARK: エンジン
 
-    @Test("一括リネームとその取り消しは、1 件ずつ変えても、起きた順のまま終わりに 1 回だけ知らせる")
-    func bulkRenameReportsOnce() async throws {
+    @Test("一括リネームとその取り消しは、終わりを待たずに、1 件済むごとに知らせる(途中で落ちても、済んだ分の付け替えが進んでいる)")
+    func bulkRenameReportsEachItem() async throws {
         let temporary = try TemporaryDirectory("fs-change-bulk")
         let root = try temporary.directory("root")
         let items = try (0..<5).map { index in
@@ -148,19 +186,17 @@ struct FileSystemChangeTests {
             try Data("a".utf8).write(to: url)
             return url
         }
-        let received = Mutex<[FileSystemChange]>([])
-        let service = FileItems(changeObserver: { change in received.withLock { $0.append(change) } })
+        let received = Mutex<[String]>([])
+        let service = FileItems(changeObserver: { change in
+            received.withLock { $0.append(change.relocations.map(\.to.lastPathComponent).joined(separator: ",")) }
+        })
         let command = BulkRenameFileCommand(
             renames: items.enumerated().map { (item: $1, newName: "b\($0).txt") }, fileOps: service)
 
         _ = try await command.execute(in: nil)
-        #expect(received.withLock { $0.map { $0.relocations.map(\.to.lastPathComponent) } } == [(0..<5).map { "b\($0).txt" }])
+        #expect(received.withLock { $0 } == (0..<5).map { "b\($0).txt" })
         _ = try await command.undo(in: FileCommandContext())
-        #expect(received.withLock { $0.count } == 2)
-        #expect(received.withLock { $0.last?.relocations.count } == 5)
-        // まとめの外では、その場で知らせる。
-        _ = try await service.rename(items[0], to: "c.txt")
-        #expect(received.withLock { $0.count } == 3)
+        #expect(received.withLock { Array($0.dropFirst(5)) } == (0..<5).reversed().map { "a\($0).txt" })
     }
 
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")

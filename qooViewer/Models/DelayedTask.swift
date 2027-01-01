@@ -53,7 +53,7 @@ extension Array {
     }
 }
 
-/// 何度頼まれても、まとめて 1 回だけ行う(次のメインの周回か、次の画面の更新で)。どのスレッドからでも頼める。行うのは最初に
+/// 何度頼まれても、まとめて 1 回だけ行う(次のメインの周回か、次の画面の更新か、列の順番が来たときに)。どのスレッドからでも頼める。行うのは最初に
 /// 頼んだときの `work`(その時点の状態を読む)。印は `work` の前に下ろすので、その間に頼まれたぶんはもう 1 回になる。
 nonisolated final class CoalescedWork: Sendable {
     /// いつ行うか。
@@ -61,6 +61,9 @@ nonisolated final class CoalescedWork: Sendable {
         case nextTurn
         /// 画面が描き直されるとき。続けざまに変わる値を見せるためのもの(それより細かく渡しても見えない)。画面が眠っている間は来ない。
         case nextFrame
+        /// 列に並んでいる仕事が済んだら(順番を待つ間に頼まれたぶんも同じ 1 回になる)。1 件ずつ続けて届く変化を、重い受け手へ
+        /// 受け手の進む速さで渡すためのもの。列が空なら待たない。
+        case turn(in: SerialWork)
     }
 
     private let isScheduled = Mutex(false)
@@ -72,9 +75,17 @@ nonisolated final class CoalescedWork: Sendable {
         }
         guard !wasScheduled else { return }
         Task { @MainActor in
-            if moment == .nextFrame { await ScreenFrame.next() }
-            self.isScheduled.withLock { $0 = false }
-            await work()
+            let run = { @MainActor @Sendable in
+                self.isScheduled.withLock { $0 = false }
+                await work()
+            }
+            switch moment {
+            case .nextTurn: await run()
+            case .nextFrame:
+                await ScreenFrame.next()
+                await run()
+            case .turn(let queue): queue.add(run)
+            }
         }
     }
 }
@@ -118,7 +129,7 @@ final class SerialWork {
     /// - Parameter counting: **確定した変更を書く列は `.save`**。次の起動でやり直せる仕事・画面のための仕事は nil。既定値を置かないのは、
     ///   列を作る所が必ず決めるため(決め忘れると、終了で変更が黙って消える)。
     /// - Parameter priority: 数えない仕事の優先度(nil なら頼んだ側のもの)。
-    init(counting: RunningWorkRegistry.Kind?, priority: TaskPriority? = nil) {
+    nonisolated init(counting: RunningWorkRegistry.Kind?, priority: TaskPriority? = nil) {
         self.counting = counting
         self.priority = priority
     }

@@ -321,7 +321,8 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, records: records
+            metadataStore: metadataStore, collectionStore: collectionStore, records: records,
+            pending: dependencies.changeCenter?.relocations ?? SerialWork(counting: .save)
         )
         recentFiles.folderAccess = folderAccess
         // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。

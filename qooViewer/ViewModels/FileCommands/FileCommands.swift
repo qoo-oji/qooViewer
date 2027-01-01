@@ -252,21 +252,19 @@ enum TransferUndo {
         var restored = 0
         var failures: [FailedItem] = []
         var hasPermanentFailure = false
-        await fileOps.reportingOnce {
-            for receipt in receipts.reversed() {
-                if let reason = await changedReason(for: receipt.renamed, since: receipt.identity) {
-                    failures.append(FailedItem(url: receipt.renamed, reason: reason))
-                    hasPermanentFailure = true
-                    continue
-                }
-                do {
-                    _ = try await fileOps.rename(
-                        receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true, keepsNameExactly: true
-                    )
-                    restored += 1
-                } catch {
-                    failures.append(FailedItem(url: receipt.renamed, reason: error.localizedDescription))
-                }
+        for receipt in receipts.reversed() {
+            if let reason = await changedReason(for: receipt.renamed, since: receipt.identity) {
+                failures.append(FailedItem(url: receipt.renamed, reason: reason))
+                hasPermanentFailure = true
+                continue
+            }
+            do {
+                _ = try await fileOps.rename(
+                    receipt.renamed, to: receipt.original.lastPathComponent, unlockingLocked: true, keepsNameExactly: true
+                )
+                restored += 1
+            } catch {
+                failures.append(FailedItem(url: receipt.renamed, reason: error.localizedDescription))
             }
         }
         return .of(succeeded: restored, failures: failures, canRetry: !hasPermanentFailure)
@@ -567,26 +565,24 @@ final class BulkRenameFileCommand: FileCommand {
         receipts = []
         var failures: [FailedItem] = []
         var report = FileOperationProgress(totalItems: renames.count)
-        return await fileOps.reportingOnce {
-            for (index, rename) in renames.enumerated() {
-                report.completedItems = index
-                report.currentItemName = rename.item.lastPathComponent
-                context.progress?.report(report)
-                if context.cancellation.isRequested {
-                    let notProcessed = FileCommandStack.notProcessedReason
-                    failures += renames[index...].map { FailedItem(url: $0.item, reason: notProcessed) }
-                    return .partial(succeeded: receipts.count, failures: failures, wasCancelled: true)
-                }
-                do {
-                    receipts.append(try await fileOps.rename(
-                        rename.item, to: rename.newName, unlockingLocked: unlockingLocked, keepsNameExactly: true
-                    ))
-                } catch {
-                    failures.append(FailedItem(url: rename.item, reason: error.localizedDescription))
-                }
+        for (index, rename) in renames.enumerated() {
+            report.completedItems = index
+            report.currentItemName = rename.item.lastPathComponent
+            context.progress?.report(report)
+            if context.cancellation.isRequested {
+                let notProcessed = FileCommandStack.notProcessedReason
+                failures += renames[index...].map { FailedItem(url: $0.item, reason: notProcessed) }
+                return .partial(succeeded: receipts.count, failures: failures, wasCancelled: true)
             }
-            return .of(succeeded: receipts.count, failures: failures)
+            do {
+                receipts.append(try await fileOps.rename(
+                    rename.item, to: rename.newName, unlockingLocked: unlockingLocked, keepsNameExactly: true
+                ))
+            } catch {
+                failures.append(FailedItem(url: rename.item, reason: error.localizedDescription))
+            }
         }
+        return .of(succeeded: receipts.count, failures: failures)
     }
 
     func undo(in context: FileCommandContext) async throws -> FileUndoResult {
