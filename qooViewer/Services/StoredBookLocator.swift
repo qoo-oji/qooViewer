@@ -44,7 +44,7 @@ nonisolated enum StoredBookLocator {
     static func materials(
         forBookIDs bookIDs: [String], sharing identifiers: [FileNodeIdentifier?] = [], records: ItemRecords
     ) async -> [Material] {
-        let anchors = await records.anchors(for: bookIDs)
+        let anchors = records.anchors(for: bookIDs)
         guard !identifiers.isEmpty else {
             return bookIDs.map {
                 let known = anchors[$0]
@@ -57,7 +57,7 @@ nonisolated enum StoredBookLocator {
         // 識別子は 1 件ずつ引くので、区切ってメインを譲る。
         await Array(zip(bookIDs, identifiers)).forEachBatch(of: 200) { batch in
             materials += batch.map { bookID, identifier in
-                let candidates = (identifier.map(records.bookmarksNow(sharing:)) ?? []) + [anchors[bookID]?.bookmarkData].compactMap(\.self)
+                let candidates = (identifier.map(records.bookmarks(sharing:)) ?? []) + [anchors[bookID]?.bookmarkData].compactMap(\.self)
                 return Material(bookID: bookID, bookmarks: candidates.uniqued(by: \.self))
             }
         }

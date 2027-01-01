@@ -8,7 +8,7 @@ extension ItemRecords {
     func candidates(for book: MangaBook) -> [String] {
         guard let identifier = book.sourceFacts?.fileNodeIdentifier ?? FileNodeIdentifier.current(for: book.sourceURL)
         else { return [] }
-        return keysNow(sharing: identifier)
+        return keys(sharing: identifier)
     }
 }
 

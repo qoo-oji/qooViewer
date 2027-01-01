@@ -952,7 +952,7 @@ final class CollectionStore: ObservableObject {
         // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(.claude/rules/private-and-secret.md)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
         // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
-        let anchors = records.anchorsNow(for: items.map(\.bookID))
+        let anchors = records.anchors(for: items.map(\.bookID))
         return items.compactMap { item in
             guard !secretFolders.contains(path: item.bookID), let bookmark = anchors[item.bookID]?.bookmarkData else { return nil }
             return PendingItem(
@@ -1005,7 +1005,7 @@ final class CollectionStore: ObservableObject {
     /// 足す本の行を決める(書かない。createCollection/addが共有する)。`existing` はそのコレクションに今ある本。
     private func plannedItems(_ items: [PendingItem], collectionID: UUID, existing: [CollectionItemRow]) -> PlannedItems {
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
-        var present = PresentBooks(existing, anchors: records.anchorsNow(for: existing.map(\.bookID)))
+        var present = PresentBooks(existing, anchors: records.anchors(for: existing.map(\.bookID)))
         var planned = PlannedItems()
         var nextSortOrder = existing.count
 
@@ -1377,7 +1377,7 @@ final class CollectionStore: ObservableObject {
             guard !Task.isCancelled else { return }
             // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
             // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
-            let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
+            let recordedFolderVolumes = records.anchors(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
             let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
                 allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                     guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
@@ -1470,18 +1470,8 @@ final class CollectionStore: ObservableObject {
             // 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く。
             // 記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
             // 画面に出る値ではないので、保存だけして知らせは出さない。
-            // - Parameter volumes: フォルダのパス → ボリューム。
-            do {
-                let volumes = foundVolumes
-                if !volumes.isEmpty {
-                    let known = self.records.anchorsNow(for: Array(volumes.keys))
-                    var entries: [String: BookRowAnchors?] = [:]
-                    for (path, volume) in volumes where known[path]?.mountVolume == nil {
-                        entries[path] = BookRowAnchors(mountVolume: volume)
-                    }
-                    if !entries.isEmpty { self.records.register(entries, owner: .folderSetting, recording: .kept) }
-                }
-            }
+            self.records.register(
+                foundVolumes.mapValues { BookRowAnchors(mountVolume: $0) }, owner: .folderSetting, recording: .kept, precedence: .recorded)
             self.publishSyncAttention(
                 folderStatuses: folderStatuses.filter { current.contains($0.key) })
         }
@@ -1951,7 +1941,7 @@ final class CollectionStore: ObservableObject {
         var shortfalls: [DataUndoShortfall] = []
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
         let collectionIDs = Set(record.items.compactMap(\.collectionID))
-        let anchors = records.anchorsNow(
+        let anchors = records.anchors(
             for: record.items.map(\.bookID) + collectionIDs.flatMap { itemsOf($0).map(\.bookID) })
         for snapshot in record.items {
             guard item(withID: snapshot.id) == nil else { continue }

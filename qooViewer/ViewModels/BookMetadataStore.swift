@@ -439,7 +439,7 @@ final class BookMetadataStore: ObservableObject {
     /// 手がかり(ブックマークと識別子)の足りない行へ、メインの外で作って入れる(作るのは記録の共通の手順 `BookRowAnchors.probe`)。
     /// 足りているかは項目ごとの記録(窓口 C)で確かめる。繋がっていないボリュームの本は渡さない(呼び出し側が除く)。
     func fillMissingLocators(for bookIDs: [String]) async {
-        let recorded = await records.anchors(for: bookIDs)
+        let recorded = records.anchors(for: bookIDs)
         let ids = bookIDs.filter { BookRowAnchors.isIncomplete(recorded[$0]) }
         guard !ids.isEmpty else { return }
         let locators = await FileSystem.each(ids, at: { $0 }, urgency: .soon) { id, access in
@@ -451,14 +451,14 @@ final class BookMetadataStore: ObservableObject {
     /// 手がかり(窓口 C の記録)。
     var records: ItemRecords { ItemRecords(records: rows) }
 
-    /// 手がかりの無い行に、メインの外で作った手がかりを入れる(`upsertAll` の `anchors` と同じく、まだ無いときだけ)。
+    /// 手がかりの無い行に、メインの外で作った手がかりを入れる(記録にまだ無いものだけ)。
     /// 行の値・形は変えないので、変更の知らせは出さない。
     func fillLocators(_ locators: [String: BookRowAnchors]) {
         let known = knownBookIDs
         var entries: [String: BookRowAnchors?] = [:]
         for (bookID, locator) in locators where known.contains(bookID) { entries[bookID] = locator }
         // 書くのは同定の記録だけ(行のある本だけ ―― 上の known)。
-        records.register(entries, owner: .metadata, recording: .kept)
+        records.register(entries, owner: .metadata, recording: .kept, precedence: .recorded)
     }
 
     /// 何冊も変わったことを知らせる(受け手は bookID の無い知らせとして読み直す)。

@@ -473,7 +473,7 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
         // 在るのを見たので、載っているボリュームをフォルダの記録(窓口 C)に書いた。
         let folderPath = try #require(store.current(collection)?.autoFolderPath)
-        let recorded = try #require(store.records.anchorsNow(for: [folderPath])[folderPath]?.mountVolume)
+        let recorded = try #require(store.records.anchors(for: folderPath)?.mountVolume)
         try FileManager.default.removeItem(at: shelf)
 
         // 1. 記録したボリュームがその位置に繋がっていない(同じ場所に別のボリュームが繋がっている場面の代わり)。

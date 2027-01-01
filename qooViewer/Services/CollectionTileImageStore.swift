@@ -158,7 +158,7 @@ nonisolated struct CollectionTileImageRequest: Sendable, Equatable {
 ///
 /// actorそのものは(このプロジェクトの既定のMainActor隔離とは無関係に)固有の隔離を持つため、
 /// `nonisolated`の指定は不要かつ書けない。
-actor CollectionTileImageStore {
+actor CollectionTileImageStore: DiskCache {
     static let jpegQuality: CGFloat = 0.82
     /// ディスク上の上限(既定128MB)。札1枚はおおむね60〜150KBなので、数百コレクションの
     /// 棚を複数持っていても収まる。超えたら最終アクセスが古いものから捨てる。
@@ -193,7 +193,7 @@ actor CollectionTileImageStore {
     private var inFlight: [String: Task<Void, Never>] = [:]
     private var composeSlots = ConcurrencySlots(limit: CollectionTileImageStore.maxConcurrentComposes)
     /// 刈り込みの帳簿(点検はディレクトリの全走査なので、起動後の1回目と、そこから一定量を書き足したときだけ走らせる)。
-    private var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: maxTotalBytes), configured: true)
+    var budget = DiskCacheBudget(.init(isEnabled: true, maxTotalBytes: maxTotalBytes), configured: true)
 
     /// - Parameter folder: nilなら実際のアプリの置き場(`DocumentFolder.collectionTiles`。ここではフォルダを作らない ――
     ///   最初の書き込み時に作る)。**テストは必ず使い捨ての置き場を渡すこと**(既定のままだと利用者のキャッシュへテスト用の札が残る)。
@@ -265,15 +265,12 @@ actor CollectionTileImageStore {
                           // 書くと、書き込み途中のファイルを表示側(decode)が読みうる(CollectionCoverStore.writeと
                           // 同じ理由)。
                           let data = ImageDecoder.encodedData(image, type: UTType.jpeg.identifier, lossyQuality: Self.jpegQuality) else { return }
-                    let name = Self.entryName(for: request)
+                    // 書き込みと容量の刈り込みはディスクキャッシュの共通の手順で。
+                    await self.store(data, as: Self.entryName(for: request), recording: .kept)  // コレクションの絵(本の痕跡ではない)
                     let collectionID = request.collectionID
-                    let trimLimit = self.budget.claimTrim(afterWriting: data.count)
-                    // 書き込み・古い署名の掃除・刈り込みは FileSystem の上で(段 10)。
                     await FileSystem.run(urgency: .soon) { access in
-                        guard (try? folder.write(data, as: name, recording: .kept, using: access)) != nil else { return }  // コレクションの絵(本の痕跡ではない)
-                        // 1つのコレクションについて、新しいものから`sheetsPerCollection`枚だけ残す。
+                        // 1つのコレクションについて、新しいもの(描いた・使ったのが後のもの)から`sheetsPerCollection`枚だけ残す。
                         // 本を1冊足すたびに署名が変わるので、これが無いと古い札が延々と積もる。
-                        // 容量の刈り込みは窓口の `trim`(上限は固定なので世代管理は持たない)。
                         let prefix = collectionID.uuidString + "-"
                         let mine = folder.entries(using: access)
                             .filter { $0.name.hasPrefix(prefix) }
@@ -281,7 +278,6 @@ actor CollectionTileImageStore {
                         for entry in mine.dropFirst(Self.sheetsPerCollection) {
                             folder.remove(entry.name, using: access)
                         }
-                        if let trimLimit { folder.trim(toFit: trimLimit, using: access) }
                     }
                 }
             }
@@ -296,8 +292,11 @@ actor CollectionTileImageStore {
 
     /// 読み出しと復号は FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
     private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
-        await FileSystem.run(touching: .appContainerOnly) { (_: borrowing FileAccess) -> PagePixelBuffer? in
-            folder.imageSource(name).flatMap { ImageDecoder.decodePixels(source: $0, maxPixelSize: CGFloat(maxPixelSize)) }
+        await FileSystem.run(touching: .appContainerOnly) { (access: borrowing FileAccess) -> PagePixelBuffer? in
+            guard let source = folder.imageSource(name) else { return nil }
+            // 使ったことを記す(容量の刈り込みは、最後に使ったのが古いものから捨てる)。
+            folder.touchIfStale(name, using: access)
+            return ImageDecoder.decodePixels(source: source, maxPixelSize: CGFloat(maxPixelSize))
         }?.makeImage()
     }
 

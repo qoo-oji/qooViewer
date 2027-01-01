@@ -50,14 +50,14 @@ struct MetadataWorkspaceTests {
         try Data("a".utf8).write(to: book)
         let workspace = await open(library, [book.path])
         // 読みだけの行は手がかりを持たなくてよい(作り直せる)。
-        #expect(library.metadata.records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == nil)
+        #expect(library.metadata.records.anchors(for: book.path)?.fileNodeIdentifier == nil)
 
         workspace.setLocked([book.path], true)
         await workspace.settle()
 
         #expect(library.metadata.metadata(forBookID: book.path) != nil)
         // 手がかりは項目ごとの記録(窓口 C)に入る。
-        let anchors = try #require(library.metadata.records.anchorsNow(for: [book.path])[book.path])
+        let anchors = try #require(library.metadata.records.anchors(for: book.path))
         #expect(anchors.fileNodeIdentifier == FileNodeIdentifier.current(for: book))
         #expect(anchors.bookmarkData != nil)
     }

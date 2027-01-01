@@ -74,9 +74,9 @@ struct RecordingTests {
         items.register("/架空/普通/本.zip", anchors: anchors, owner: .history, recording: .kept)
         let identifier = FileNodeIdentifier(inodeNumber: 12345, volumeDeviceNumber: 16777220)
         items.backfill("/架空/普通/本.zip", identifier: identifier, recording: .discarded)
-        #expect(items.anchorsNow(for: ["/架空/普通/本.zip"])["/架空/普通/本.zip"]?.fileNodeIdentifier == nil)
+        #expect(items.anchors(for: ["/架空/普通/本.zip"])["/架空/普通/本.zip"]?.fileNodeIdentifier == nil)
         items.backfill("/架空/普通/本.zip", identifier: identifier, recording: .kept)
-        #expect(items.anchorsNow(for: ["/架空/普通/本.zip"])["/架空/普通/本.zip"]?.fileNodeIdentifier == identifier)
+        #expect(items.anchors(for: ["/架空/普通/本.zip"])["/架空/普通/本.zip"]?.fileNodeIdentifier == identifier)
     }
 
     @Test("`.discarded` の write・saveLatest は文書を書かない(終わりの知らせは返す)")

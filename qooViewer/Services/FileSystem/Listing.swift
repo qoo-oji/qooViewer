@@ -48,9 +48,9 @@ nonisolated enum ListVisit: Sendable {
 }
 
 nonisolated extension FileAccess {
-    /// フォルダの中の名前全部(隠し項目も)。1 つでも読めなければ投げる(「読み切って」確かめるため)。
+    /// フォルダの中の名前全部(隠し項目も、`._*` も)。1 つでも読めなければ投げる(「読み切って」確かめるため)。
     func allNames(in folder: URL) throws -> [String] {
-        try list(folder, ListOptions(includesHidden: true, childFailure: .fail)).map(\.name)
+        try list(folder, ListOptions(includesHidden: true, includesSystemCompanions: true)).map(\.name)
     }
 
     /// フォルダの中の項目(表 3 の list)。並びはディスクの順(機能が並べる)。

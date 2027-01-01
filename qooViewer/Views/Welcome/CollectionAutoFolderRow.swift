@@ -201,7 +201,7 @@ struct CollectionAutoFolderRow: View {
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let chosen = urls?.first else { return }
-            onChoose(chosen, PanelPlace(chosen: chosen, seen: panel.directoryURL))
+            onChoose(chosen, PanelPlace(chosen: chosen, in: panel))
         }
     }
 

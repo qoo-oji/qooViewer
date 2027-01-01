@@ -1,6 +1,6 @@
 import Foundation
 
-/// アプリの置き場に持つディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・ページ一覧)の、設定と刈り込みの帳簿
+/// アプリの置き場に持つディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・ページ一覧・コレクションのタイル)の、設定と刈り込みの帳簿
 /// (2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B5)。3 つのキャッシュが同じ規則をそれぞれ写して
 /// いたものをまとめた。キャッシュ(actor)はこれを 1 つ持ち、何をするか(消す・刈り込む)はここが決め、ファイルに触るのは
 /// キャッシュが FileSystem の上で行う(読み書きを actor の上で行わないため ―― ThumbnailDiskCache.folder のコメント)。
@@ -32,7 +32,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     /// 前回の刈り込み以降に書き込んだバイト数。
     private var bytesWrittenSinceTrim = 0
 
-    /// - Parameter configured: 設定を受け取り済みとして始める(テストの置き場・設定の無いページ一覧のキャッシュ)。
+    /// - Parameter configured: 設定を受け取り済みとして始める(テストの置き場・設定の無いページ一覧・コレクションのタイル)。
     init(_ configuration: Configuration, configured: Bool = false) {
         self.configuration = configuration
         hasConfigured = configured
@@ -96,7 +96,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     }
 }
 
-/// ページのサムネイル・ファイルブラウザの絵・ページ一覧の 3 つのディスクキャッシュが共有する、設定と後始末(作る・刈り込む・合計・全削除)。
+/// ページのサムネイル・ファイルブラウザの絵・ページ一覧・コレクションのタイルの 4 つのディスクキャッシュが共有する、設定と後始末(作る・刈り込む・合計・全削除)。
 ///
 /// 実際に actor の隔離が要るのは帳簿(`budget`)だけなので、読み書きの本体と後始末はどれも actor の**外**(FileSystem の決まった実行先)で
 /// 行う ―― actor の上で走らせると、書き込み・走査・削除のあいだ他の本・他のウインドウの読み出しがすべて待たされる。

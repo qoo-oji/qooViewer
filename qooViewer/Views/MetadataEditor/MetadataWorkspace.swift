@@ -326,7 +326,7 @@ final class MetadataWorkspace {
             workspace.resort(changed)
             workspace.booksChanged()
         }
-        let built = await Task.detached(priority: .userInitiated) { Self.buildRows(input) }.value
+        let built = await Task.offMain(priority: .userInitiated) { Self.buildRows(input) }
         workspace.isBuildingInitialRows = false
         if workspace.missedUpdateWhileBuilding || store.revision != revisionBeforeBuilding {
             workspace.reloadAll()

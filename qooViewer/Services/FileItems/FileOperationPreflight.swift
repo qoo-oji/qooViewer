@@ -178,7 +178,7 @@ nonisolated enum FileOperationPreflight {
     /// **1 バイトも書く前に、分かる失敗はここで全部断る。** 置く操作は、コピーも書き出しも新規フォルダも、全部ここを通る。
     static func checkBeforePlacing(_ load: PlaceLoad, access: borrowing FileAccess) throws {
         let folder = load.folder
-        guard FileItems.itemExists(at: folder, access: access) else { throw FileOperationError.itemMissing(folder) }
+        guard access.exists(folder, followingLinks: false) else { throw FileOperationError.itemMissing(folder) }
         try checkWritable(folder, access: access)
         try checkFits(load, access: access)
     }

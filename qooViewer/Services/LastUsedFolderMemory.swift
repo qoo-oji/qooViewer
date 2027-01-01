@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// フォルダ選択パネル(NSOpenPanel、canChooseDirectories = true)が最後に開いたフォルダを、UserDefaultsへ記憶する小さな仕組み。
 ///
@@ -42,9 +42,9 @@ struct LastUsedFolderMemory {
     ///
     /// 応答しなければ nil(呼び出し側はパネルへ落とし、その場で選び直せる)。
     ///
-    /// - Parameter records: ブックマークの置き場所(`remember(_:panelDirectory:records:)` で覚えたもの)。
+    /// - Parameter records: ブックマークの置き場所(`remember(_:records:)` で覚えたもの)。
     func lastFolder(records: ItemRecords) async -> URL? {
-        guard let path = lastFolderPath(), let data = await records.anchors(for: path)?.bookmarkData else { return nil }
+        guard let path = lastFolderPath(), let data = records.anchors(for: path)?.bookmarkData else { return nil }
         // 場所の割り出しは窓口 C(`ItemStatus.judge`)。在るとき(ゴミ箱の外)だけ使い、ほかはパネルへ落とす。
         return await FileSystem.read(at: URL(filePath: path)) { access in
             ItemStatus.usableURL(ofBookmark: data, access: access)
@@ -52,7 +52,7 @@ struct LastUsedFolderMemory {
     }
 
     /// 記憶しているフォルダがあるか(解決はしない。ボタンの題など、描くたびに読む所のため)。固定の保存先のパスは、ブックマークを
-    /// 作れたときだけ書く(`remember(_:panelDirectory:records:)`)ので、パスがあればブックマークもある。
+    /// 作れたときだけ書く(`remember(_:records:)`)ので、パスがあればブックマークもある。
     var hasRememberedFolder: Bool { lastFolderPath() != nil }
 
     /// パネル(ファイルを選ぶ・保存する)の最初の場所。**解決しない** ―― 記憶したときのパスから作るだけ(パネルは別のプロセスで動くので
@@ -62,38 +62,33 @@ struct LastUsedFolderMemory {
         lastFolderPath().map { URL(filePath: $0, directoryHint: .isDirectory) }
     }
 
-    /// - Parameter panelDirectory: フォルダを選ぶパネルなら、閉じた時点で見ていた場所(`NSOpenPanel.directoryURL`)。
-    ///   次に開くときの位置になる(`folderPanelStartDirectory(current:)`)。
-    ///
-    /// パネルの最初の場所のためのもので、ブックマークは作らない(固定の保存先は `remember(_:panelDirectory:records:)`)。
-    func remember(_ folderURL: URL, panelDirectory: URL? = nil) {
-        rememberPaths(folderURL, panelDirectory: panelDirectory)
-    }
-
-    /// 固定の保存先を覚える: ブックマークを作り(メインの外で ―― 2026-10-11 の規約監査。選んだフォルダが応答しない共有の上でもメインを
-    /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
-    func remember(_ folderURL: URL, panelDirectory: URL? = nil, records: ItemRecords) async {
-        // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
-        guard let answer = await FileSystem.read(at: folderURL, { try? BookRowAnchors.probeRequiringBookmark(folderURL, access: $0) }),
-              let anchors = answer else { return }
-        // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
-        records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
-        rememberPaths(folderURL, panelDirectory: panelDirectory)
-    }
-
-    private func rememberPaths(_ folderURL: URL, panelDirectory: URL?) {
+    /// 選んだフォルダと、フォルダを選ぶパネルなら閉じた時点で見ていた場所(次に開くときの位置 ―― `folderPanelStartDirectory(current:)`)を
+    /// 覚える。パネルの最初の場所のためのもので、ブックマークは作らない(固定の保存先は `remember(_:records:)`)。
+    func remember(_ place: PanelPlace) {
         defaults.remove(forKey: defaultsKey)
         // 表示用のパス(lastFolderPath()のコメント参照)。
-        defaults.set(folderURL.path, forKey: pathDefaultsKey)
+        defaults.set(place.chosen.path, forKey: pathDefaultsKey)
         // 前の選択のときの場所を、新しい選択と組にして残さない。
-        if let panelDirectory {
+        if let panelDirectory = place.panelDirectory {
             defaults.set(panelDirectory.path, forKey: panelDirectoryDefaultsKey)
         } else {
             defaults.remove(forKey: panelDirectoryDefaultsKey)
         }
     }
 
-    /// フォルダを選ぶパネル(`remember(_:panelDirectory:)` で覚えた用途)をどこから始めるか。
+    /// 固定の保存先を覚える: ブックマークを作り(メインの外で ―― 2026-10-11 の規約監査。選んだフォルダが応答しない共有の上でもメインを
+    /// 止めない)、項目の記録へ置いてからパスを書く。作れなければ何も変えない(以前どおり)。
+    func remember(_ place: PanelPlace, records: ItemRecords) async {
+        let folderURL = place.chosen
+        // 手がかりは記録の共通の手順で作る(`BookRowAnchors.probeRequiringBookmark`)。
+        guard let answer = await FileSystem.read(at: folderURL, { try? BookRowAnchors.probeRequiringBookmark(folderURL, access: $0) }),
+              let anchors = answer else { return }
+        // 選んだばかりのブックマークがいちばん新しいので、記録のものを置き換える(`ItemRecords.register`)。
+        records.register(folderURL.path, anchors: anchors, owner: .exportFolder, recording: .kept)  // 本の痕跡ではない(書き出しの保存先)
+        remember(place)
+    }
+
+    /// フォルダを選ぶパネル(`remember(_:)` で覚えた用途)をどこから始めるか。
     ///
     /// 以前は覚えたフォルダそのものから始めていたので、FolderA の中で FolderB を選ぶと、次のパネルが FolderB の**中に入った状態**で
     /// 開いた(2026-09-17、ユーザー指摘)。よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、
@@ -143,8 +138,8 @@ struct LastUsedFolderMemory {
     /// なら、読む所の無かったブックマークを消すだけ。値の写しだけでファイルに触れない。
     func adoptLegacyBookmark(into records: ItemRecords?) {
         guard let data = (defaults.value(forKey: defaultsKey) as Data?) else { return }
-        if let records, let path = lastFolderPath(), records.anchorsNow(for: [path])[path]?.bookmarkData == nil {
-            records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder, recording: .kept)
+        if let records, let path = lastFolderPath() {
+            records.register(path, anchors: BookRowAnchors(bookmarkData: data), owner: .exportFolder, recording: .kept, precedence: .recorded)
         }
         defaults.remove(forKey: defaultsKey)
     }
@@ -184,12 +179,19 @@ extension LastUsedFolderMemory {
 /// 前に見ていた所から始めるため(2026-09-17、ユーザー指摘)。
 struct PanelPlace {
     let chosen: URL
-    let seen: URL
+    /// パネルを閉じた時点で見ていた場所。フォルダを選ぶパネルでなければ nil。
+    let panelDirectory: URL?
+    /// 見ていた場所。分からなければ、選んだフォルダの親。
+    var seen: URL { panelDirectory ?? chosen.deletingLastPathComponent() }
 
-    /// - Parameter seen: `NSOpenPanel.directoryURL`。分からなければ、選んだフォルダの親。
-    init(chosen: URL, seen: URL?) {
+    init(chosen: URL, seen: URL? = nil) {
         self.chosen = chosen
-        self.seen = seen ?? chosen.deletingLastPathComponent()
+        panelDirectory = seen
+    }
+
+    /// `panel` で `chosen` を選んだ(パネルの閉じた所で呼ぶ)。
+    init(chosen: URL, in panel: NSOpenPanel) {
+        self.init(chosen: chosen, seen: panel.directoryURL)
     }
 
     /// いまのフォルダ `current` が前に選んだままなら、見ていた場所。別のものになっていれば nil(前のパネルとは関係が無い)。

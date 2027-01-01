@@ -343,6 +343,23 @@ struct BookExportViewModelTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path) == ["book.cbz"], "書きかけが残った")
     }
 
+    @Test("出力先にリンク切れのリンクがあるときも、置き換える前に尋ねる")
+    func aBrokenLinkAtTheDestinationIsAskedAbout() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let viewModel = env.makeViewModel()
+        let destination = env.temporary.file("book.cbz")
+        try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: env.temporary.file("gone.cbz"))
+        let book = env.book("book.cbz")
+        viewModel.resolveOverwrite(.skip, applyToRemaining: true)
+
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        await #expect(throws: BookExportViewModel.ExportSkippedByUser.self) {
+            try await viewModel.write(prepared, to: env.temporary.url)
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: destination.path) == env.temporary.file("gone.cbz").path)
+    }
+
     @Test("書き出しに失敗したら、一時ファイルも出力先の中途半端なファイルも残さない")
     func aFailedExportLeavesNothingBehind() async throws {
         let env = try Environment()

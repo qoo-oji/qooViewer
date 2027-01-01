@@ -39,7 +39,7 @@ struct MetadataEditorModelTests {
         try Data("a".utf8).write(to: url)
         library.metadata.upsertAll([BookMetadataStore.BatchEntry(
             bookID: url.path, values: BookMetadataValues(title: "架空の題"), anchors: .probe(url), state: .locked)])
-        #expect(library.metadata.records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
+        #expect(library.metadata.records.anchors(for: url.path)?.bookmarkData != nil)
     }
 
     @Test("行が消えた知らせに付け替えの知らせが続けば一覧を作り直さず、続かなければ次の番で作り直す(MD-2)", arguments: [true, false])

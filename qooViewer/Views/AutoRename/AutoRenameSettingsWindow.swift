@@ -371,7 +371,7 @@ private struct AutoRenameRuleEditor: View {
                         )
                         WindowSheet.beginChoosing(panel) { urls in
                             guard let url = urls?.first else { return }
-                            let seen = panel.directoryURL
+                            let place = PanelPlace(chosen: url, in: panel)
                             Task {
                                 let result = await service.addTarget(folder: url, toRule: ruleID)
                                 let locale = self.locale
@@ -386,7 +386,7 @@ private struct AutoRenameRuleEditor: View {
                                 // 次の「フォルダを追加…」は、よく使う項目の「＋」と同じく**パネルを閉じた時点で見ていた場所**から始める
                                 // (FileBrowserTreeView.Coordinator.addFavorite)。
                                 if result == .added {
-                                    lastAddedTarget = PanelPlace(chosen: url, seen: seen)
+                                    lastAddedTarget = place
                                 }
                             }
                         }

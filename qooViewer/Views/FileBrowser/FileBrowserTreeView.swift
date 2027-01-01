@@ -1466,7 +1466,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
             WindowSheet.beginChoosing(panel) { [actions] urls in
                 guard let granted = urls?.first,
                       actions.preferences?.fileBrowserFeatureEnabled ?? true else { return }
-                let panelDirectory = panel.directoryURL
+                let place = PanelPlace(chosen: granted, in: panel)
                 RunningWorkRegistry.start(.save) {
                     await actions.folderAccess?.add(url: granted)
                     // 許可の追加を待つ間にファイルブラウザ機能が切られていたら足さない(許可は機能のものではないので残す)。
@@ -1476,8 +1476,8 @@ struct FileBrowserTreeView: NSViewRepresentable {
                     // 次の「＋」は**パネルを閉じた時点で見ていた場所**から始める(2026-09-15、ユーザー判断)。FolderB の中まで入って
                     // 何も選ばずに「追加」したなら FolderB の中から。
                     // 以前の案は「足したフォルダの親」(granted.deletingLastPathComponent())で、入ってから追加しても FolderA に
-                    // 戻る。要望があればそちらへ戻すかもしれないので、戻すときはこの右辺を親に替えるだけでよい。
-                    actions.state?.lastAddedFavoriteLocation = PanelPlace(chosen: granted, seen: panelDirectory)
+                    // 戻る。要望があればそちらへ戻すかもしれないので、戻すときは `place` を `PanelPlace(chosen: granted)` に替えるだけでよい。
+                    actions.state?.lastAddedFavoriteLocation = place
                 }
             }
         }

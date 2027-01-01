@@ -587,7 +587,7 @@ final class BookOpening: ObservableObject {
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
                 let movedCandidates: [String] = if let identifier, let itemRecords = self.appState?.metadataStore?.records {
-                    await itemRecords.keys(sharing: identifier)
+                    itemRecords.keys(sharing: identifier)
                 } else {
                     []
                 }

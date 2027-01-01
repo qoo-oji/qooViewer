@@ -369,7 +369,7 @@ nonisolated struct ConflictFacts: Sendable {
                 // 再帰しない(以前は入れ子の関数の再帰。取っ手を入れ子の関数に持ち込まず、積み上げで同じ順に辿る ―― 各フォルダの中は名前の順、
                 // 両方にあるフォルダはその場で中へ。`FileItems.merge` と同じ形)。読めないフォルダは以前と同じく飛ばす。
                 var stack: [(from: URL, to: URL, names: [String], next: Int)] = []
-                if let names = try? FileItems.directoryEntryNames(source, access: access) { stack.append((source, destination, names.sorted(), 0)) }
+                if let names = try? access.allNames(in: source) { stack.append((source, destination, names.sorted(), 0)) }
                 while var frame = stack.popLast() {
                     guard frame.next < frame.names.count else { continue }
                     let name = frame.names[frame.next]
@@ -383,7 +383,7 @@ nonisolated struct ConflictFacts: Sendable {
                     case .new, .replace: note(name)
                     case .keep: break
                     case .descend:
-                        if let names = try? FileItems.directoryEntryNames(child, access: access) { stack.append((child, target, names.sorted(), 0)) }
+                        if let names = try? access.allNames(in: child) { stack.append((child, target, names.sorted(), 0)) }
                     }
                 }
                 keptByMerge = kept

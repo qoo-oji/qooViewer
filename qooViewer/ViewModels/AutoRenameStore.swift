@@ -45,12 +45,9 @@ final class AutoRenameStore: ObservableObject {
         // 確かめるより前に済ませるため、作った直後に同期で。
         let legacy = rules.flatMap(\.targets).filter { $0.volumeUUID != nil }
         guard !legacy.isEmpty else { return }
-        let known = self.records.anchorsNow(for: legacy.map(\.path))
         var entries: [String: BookRowAnchors?] = [:]
-        for target in legacy where known[target.path]?.mountVolume == nil {
-            entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID)
-        }
-        self.records.register(entries, owner: .autoRenameTarget, recording: .kept)
+        for target in legacy { entries[target.path] = BookRowAnchors(mountVolume: target.volumeUUID) }
+        self.records.register(entries, owner: .autoRenameTarget, recording: .kept, precedence: .recorded)
         changeTargets(.forgetVolume)
     }
 
@@ -63,7 +60,7 @@ final class AutoRenameStore: ObservableObject {
         let legacy = Dictionary(rules.flatMap(\.targets).compactMap { target in target.bookmark.map { (target.path, $0) } },
                                 uniquingKeysWith: { first, _ in first })
         guard !legacy.isEmpty else { return }
-        let known = records.anchorsNow(for: Array(legacy.keys))
+        let known = records.anchors(for: Array(legacy.keys))
         let wanted = legacy.filter { known[$0.key]?.bookmarkData == nil }
         let mounts = FileSystem.volumes()
         let folders = wanted.filter { !mounts.isOnDisconnectedVolume(FileSystem.fileURL(path: $0.key, isFolder: true)) }.map { ($0.key, $0.value) }
@@ -82,7 +79,7 @@ final class AutoRenameStore: ObservableObject {
         let current = Set(rules.flatMap(\.targets).map(\.path))
         var entries: [String: BookRowAnchors?] = [:]
         for ((path, _), data) in created where current.contains(path) { if let data = data ?? nil { entries[path] = BookRowAnchors(bookmarkData: data) } }
-        records.register(entries, owner: .autoRenameTarget, recording: .kept)
+        records.register(entries, owner: .autoRenameTarget, recording: .kept, precedence: .recorded)
         changeTargets(.forgetBookmark)
     }
 
@@ -342,7 +339,7 @@ final class AutoRenameStore: ObservableObject {
     /// 古いパスの記録は残す(ほかの規則の同じパスの対象・ほかの機能が使っているかもしれない。使われなくなれば起動時の `keep` が消す)。
     func relocate(targetIDs: Set<UUID>, to path: String, anchors: BookRowAnchors?) {
         let normalized = PlaceKey.spelling(of: path)
-        records.register(normalized, anchors: anchors, owner: .autoRenameTarget, recording: .kept, replacesIdentifier: true)
+        records.register(normalized, anchors: anchors, owner: .autoRenameTarget, recording: .kept, precedence: .incomingWithIdentifier)
         var changed = false
         for ruleIndex in rules.indices {
             var targets = rules[ruleIndex].targets

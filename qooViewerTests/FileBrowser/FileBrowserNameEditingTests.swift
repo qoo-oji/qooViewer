@@ -26,8 +26,9 @@ struct FileBrowserNameEditingTests {
         #expect(!FileBrowserNameEditing.canBegin(
             entry, displayedFolder: folder?.deletingLastPathComponent(), state: fixture.state, allowsFileChanges: true
         ), "画面が別のフォルダの一覧のまま始まる")
-        #expect(await FileBrowserNameEditing.itemExists(at: entry.url))
-        #expect(!(await FileBrowserNameEditing.itemExists(at: fixture.url("ghost.txt"))), "ディスクから消えた項目で始まる")
+        let itemExists = FileBrowserNameEditCheck().itemExists
+        #expect(await itemExists(entry.url))
+        #expect(!(await itemExists(fixture.url("ghost.txt"))), "ディスクから消えた項目で始まる")
     }
 
     @Test("名前の編集は、ディスクの確かめ(メインの外)の答えを待ってから始め、答えの前に一覧が変わったら始めない")

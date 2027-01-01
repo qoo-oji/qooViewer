@@ -53,7 +53,7 @@ struct FolderMemoryTests {
         let subject = memory(fixture)
         #expect(subject.folderPanelStartDirectory() == nil)
         #expect(subject.folderPanelStartDirectory(current: fixture.alpha)?.path == fixture.alpha.deletingLastPathComponent().path)
-        subject.remember(fixture.alpha, panelDirectory: fixture.beta)
+        subject.remember(PanelPlace(chosen: fixture.alpha, seen: fixture.beta))
         #expect(subject.folderPanelStartDirectory()?.path == fixture.beta.path)
         #expect(subject.folderPanelStartDirectory(current: fixture.alpha)?.path == fixture.beta.path)
         #expect(subject.folderPanelStartDirectory(current: fixture.beta)?.path == fixture.beta.deletingLastPathComponent().path)
@@ -71,7 +71,7 @@ struct FolderMemoryTests {
     func aRememberedFolderComesBack() async throws {
         let fixture = try Fixture("folder-memory-round")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
         #expect(await subject.lastFolder(records: fixture.records)?.path == fixture.alpha.path)
     }
 
@@ -80,7 +80,7 @@ struct FolderMemoryTests {
     func theRememberedFolderIsJudgedByTheCommonProcedure() async throws {
         let fixture = try Fixture("folder-memory-judged")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
         let moved = fixture.temporary.file("alpha-moved")
         try FileManager.default.moveItem(at: fixture.alpha, to: moved)
         #expect(await subject.lastFolder(records: fixture.records)?.path == moved.path)
@@ -90,7 +90,7 @@ struct FolderMemoryTests {
         try FileManager.default.moveItem(at: moved, to: trash.appendingPathComponent("alpha"))
         #expect(await subject.lastFolder(records: fixture.records) == nil)
 
-        await subject.remember(fixture.beta, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.beta), records: fixture.records)
         try FileManager.default.removeItem(at: fixture.beta)
         #expect(await subject.lastFolder(records: fixture.records) == nil)
     }
@@ -99,26 +99,26 @@ struct FolderMemoryTests {
     func theFixedFolderRecordCarriesItsIdentifier() async throws {
         let fixture = try Fixture("folder-memory-anchors")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, records: fixture.records)
-        let anchors = try #require(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path])
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
+        let anchors = try #require(fixture.records.anchors(for: fixture.alpha.path))
         #expect(anchors.fileNodeIdentifier != nil)
         #expect(anchors.bookmarkData != nil)
 
         let missing = fixture.temporary.file("missing")
-        await subject.remember(missing, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: missing), records: fixture.records)
         #expect(subject.lastFolderPath() == fixture.alpha.path)
-        #expect(fixture.records.anchorsNow(for: [missing.path]).isEmpty)
+        #expect(fixture.records.anchors(for: [missing.path]).isEmpty)
     }
 
     @Test("保存されるのはパスの文字列ではなくブックマーク(サンドボックスで次の起動でも開けるように)")
     func whatIsStoredIsABookmark() async throws {
         let fixture = try Fixture("folder-memory-bookmark")
         let subject = memory(fixture, key: "test.bookmarkShape")
-        await subject.remember(fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
 
         // 置き場所は項目の記録(窓口 C。2026-12-13)。UserDefaults にはパスだけ。
         #expect(fixture.suite.storedDomain["test.bookmarkShape"] == nil)
-        let data = try #require(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path]?.bookmarkData)
+        let data = try #require(fixture.records.anchors(for: fixture.alpha.path)?.bookmarkData)
         // ブックマークとして解決でき、同じ場所を指す。
         var isStale = false
         let resolved = try URL(
@@ -131,10 +131,10 @@ struct FolderMemoryTests {
     func panelMemoriesKeepNoBookmark() async throws {
         let fixture = try Fixture("folder-memory-panel-only")
         let panelOnly = memory(fixture, key: "test.panelOnly")
-        panelOnly.remember(fixture.alpha, panelDirectory: fixture.temporary.url)
+        panelOnly.remember(PanelPlace(chosen: fixture.alpha, seen: fixture.temporary.url))
         #expect(fixture.suite.storedDomain["test.panelOnly"] == nil)
         #expect(panelOnly.lastFolderPath() == fixture.alpha.path)
-        #expect(fixture.records.anchorsNow(for: [fixture.alpha.path]).isEmpty)
+        #expect(fixture.records.anchors(for: [fixture.alpha.path]).isEmpty)
 
         // 以前の形: ブックマークとパスを UserDefaults に。
         let legacy = try fixture.beta.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
@@ -154,7 +154,7 @@ struct FolderMemoryTests {
     func theDisplayPathIsStoredSeparately() async throws {
         let fixture = try Fixture("folder-memory-path")
         let subject = memory(fixture, key: "test.withPath")
-        await subject.remember(fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
 
         // 未接続のボリュームで秒単位ブロックしうる解決を、環境設定の画面のためだけに走らせない。
         #expect(subject.lastFolderPath() == fixture.alpha.path)
@@ -168,7 +168,7 @@ struct FolderMemoryTests {
     func theFolderPanelStartsWhereThePanelWasClosed() async throws {
         let fixture = try Fixture("folder-memory-panel-start")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, panelDirectory: fixture.temporary.url, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha, seen: fixture.temporary.url), records: fixture.records)
         #expect(subject.folderPanelStartDirectory()?.path == fixture.temporary.url.path)
         // 前回選んだものと同じ保存先を渡されたときも同じ。
         #expect(subject.folderPanelStartDirectory(current: fixture.alpha)?.path == fixture.temporary.url.path)
@@ -178,7 +178,7 @@ struct FolderMemoryTests {
     func theFolderPanelStartsInsideWhenItWasClosedInside() async throws {
         let fixture = try Fixture("folder-memory-panel-inside")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, panelDirectory: fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha, seen: fixture.alpha), records: fixture.records)
         #expect(subject.folderPanelStartDirectory()?.path == fixture.alpha.path)
     }
 
@@ -187,7 +187,7 @@ struct FolderMemoryTests {
         let fixture = try Fixture("folder-memory-panel-other")
         let subject = memory(fixture)
         let inner = try fixture.temporary.directory("beta/inner")
-        await subject.remember(fixture.alpha, panelDirectory: fixture.alpha, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha, seen: fixture.alpha), records: fixture.records)
         #expect(subject.folderPanelStartDirectory(current: inner)?.path == fixture.beta.path)
     }
 
@@ -196,9 +196,9 @@ struct FolderMemoryTests {
         let fixture = try Fixture("folder-memory-panel-legacy")
         let subject = memory(fixture)
         let inner = try fixture.temporary.directory("alpha/inner")
-        await subject.remember(fixture.beta, panelDirectory: fixture.beta, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.beta, seen: fixture.beta), records: fixture.records)
         // 場所を渡さずに覚え直すと、前の選択のときの場所は残らない。
-        await subject.remember(inner, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: inner), records: fixture.records)
         #expect(subject.folderPanelStartDirectory()?.path == fixture.alpha.path)
         #expect(memory(fixture, key: "test.nothing").folderPanelStartDirectory() == nil)
     }
@@ -207,8 +207,8 @@ struct FolderMemoryTests {
     func rememberingAgainReplacesIt() async throws {
         let fixture = try Fixture("folder-memory-replace")
         let subject = memory(fixture)
-        await subject.remember(fixture.alpha, records: fixture.records)
-        await subject.remember(fixture.beta, records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
+        await subject.remember(PanelPlace(chosen: fixture.beta), records: fixture.records)
         #expect(await subject.lastFolder(records: fixture.records)?.path == fixture.beta.path)
         #expect(subject.lastFolderPath() == fixture.beta.path)
     }
@@ -218,8 +218,8 @@ struct FolderMemoryTests {
         let fixture = try Fixture("folder-memory-keys")
         let epub = memory(fixture, key: "test.epub")
         let pdf = memory(fixture, key: "test.pdf")
-        await epub.remember(fixture.alpha, records: fixture.records)
-        await pdf.remember(fixture.beta, records: fixture.records)
+        await epub.remember(PanelPlace(chosen: fixture.alpha), records: fixture.records)
+        await pdf.remember(PanelPlace(chosen: fixture.beta), records: fixture.records)
 
         #expect(await epub.lastFolder(records: fixture.records)?.path == fixture.alpha.path)
         #expect(await pdf.lastFolder(records: fixture.records)?.path == fixture.beta.path)
@@ -281,7 +281,7 @@ struct FolderMemoryTests {
         let defaults = fixture.suite.defaults
         let records = fixture.records
         let path = fixture.alpha.path
-        func bookmark() -> Data? { records.anchorsNow(for: [path])[path]?.bookmarkData }
+        func bookmark() -> Data? { records.anchors(for: path)?.bookmarkData }
         await LastActiveBookStore.record(url: fixture.alpha, records: records, defaults: defaults).value
         let first = try #require(bookmark())
         // 何も変わっていなければ書き直さない(効率の監査 C9)。目印の値に変えておき、残ることを確かめる。
@@ -322,14 +322,14 @@ struct FolderMemoryTests {
         let stored = fixture.suite.storedDomain
         #expect(stored["qooViewer.lastActiveBookBookmark"] == nil)
         #expect(stored["qooViewer.lastActiveBookPath"] as? String == fixture.alpha.path)
-        let data = try #require(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path]?.bookmarkData)
+        let data = try #require(fixture.records.anchors(for: fixture.alpha.path)?.bookmarkData)
         var isStale = false
         let resolved = try URL(
             resolvingBookmarkData: data, options: .withSecurityScope, relativeTo: nil,
             bookmarkDataIsStale: &isStale)
         #expect(resolved.path == fixture.alpha.path)
         // 記録の共通の手順(`BookRowAnchors.probeRequiringBookmark`)で、ファイル番号もいっしょに控える。
-        #expect(fixture.records.anchorsNow(for: [fixture.alpha.path])[fixture.alpha.path]?.fileNodeIdentifier != nil)
+        #expect(fixture.records.anchors(for: fixture.alpha.path)?.fileNodeIdentifier != nil)
     }
 
     @Test("以前の形(ブックマークだけ)の記録も、次に記録するまでは開き直せる")

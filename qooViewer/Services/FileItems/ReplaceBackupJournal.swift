@@ -95,7 +95,7 @@ nonisolated final class ReplaceBackupJournal: @unchecked Sendable {
                 outcomes.append(.alreadyClean)
                 continue
             }
-            if FileItems.itemExists(at: target, access: access) {
+            if access.exists(target, followingLinks: false) {
                 outcomes.append(.orphaned(
                     backup: backup, target: target,
                     reason: locale.text("An item with the same name already exists.")

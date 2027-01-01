@@ -21,8 +21,9 @@ final class FileCutClipboard: ObservableObject {
 
     init() {}
 
-    /// ⌘X(`paths` が空なら ⌘C: 記憶を下ろす)。ペーストボードへ書いた**後で**呼ぶ。
-    func set(_ paths: Set<String>, on pasteboard: NSPasteboard) {
+    /// ペーストボードの中身を `objects` に替え、カットの記憶を合わせる(⌘X なら `paths`。⌘C・文字のコピーなら記憶を下ろす)。
+    func write(_ objects: [any NSPasteboardWriting], to pasteboard: NSPasteboard, cutting paths: Set<String> = []) {
+        pasteboard.replaceContents(with: objects)
         changeCount = paths.isEmpty ? nil : pasteboard.changeCount
         if self.paths != paths { self.paths = paths }
     }
@@ -56,6 +57,14 @@ final class FileCutClipboard: ObservableObject {
         let displaced = change.displacedPathSet
         guard paths.contains(where: { FileSystemChange.mayAffect($0, displaced: displaced) }) else { return }
         clear()
-    }
+    }}
 
+extension NSPasteboard {
+    /// 中身を `objects` に替える。一般のペーストボードは `FileCutClipboard.write` から(カットの記憶を一緒に直す)。
+    /// - Returns: 書けたか。
+    @discardableResult
+    func replaceContents(with objects: [any NSPasteboardWriting]) -> Bool {
+        clearContents()
+        return writeObjects(objects)
+    }
 }

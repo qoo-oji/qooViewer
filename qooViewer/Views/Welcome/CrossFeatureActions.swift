@@ -244,23 +244,11 @@ enum SmartLibraryTargetAdding {
 
 @MainActor
 enum HomeBookOpenWith {
-    /// 選んだアプリで本を開く。スコープを開けたまま渡し(本の許可はブックマークが持つことがある)、
-    /// アプリが受け取り終えてから閉じる。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
+    /// 選んだアプリで本を開く。失敗はアラートで知らせる(アプリの起動を待つ間に画面が消えていてもよいように、
     /// ビューの状態は使わない)。
     static func open(_ url: URL, withApplicationAt application: URL, locale: Locale) {
-        let scope = FileSystem.beginAccess(url)
-        Task { @MainActor in
-            defer { scope.end() }
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.activates = true
-            do {
-                _ = try await NSWorkspace.shared.open([url], withApplicationAt: application, configuration: configuration)
-            } catch {
-                let alert = NSAlert(
-                    OpenWithApplications.failureTitle(application: application, locale: locale), error.localizedDescription,
-                    .plain(locale.text("OK")))
-                WindowSheet.begin(alert, for: NSApp.keyWindow ?? NSApp.mainWindow) { _ in }
-            }
+        OpenWithApplications.open([url], withApplicationAt: application, locale: locale) { title, message in
+            WindowSheet.begin(NSAlert(title, message, .plain(locale.text("OK"))), for: NSApp.keyWindow ?? NSApp.mainWindow) { _ in }
         }
     }
 

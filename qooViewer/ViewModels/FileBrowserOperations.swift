@@ -906,9 +906,7 @@ final class FileBrowserOperations: ObservableObject {
     private func write(_ entries: [FileBrowserEntry], cut: Bool) {
         let urls = entries.filter { !$0.isVolume }.map(\.url)
         guard !urls.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.writeObjects(urls.map { $0 as NSURL })
-        state?.cutClipboard.set(cut ? Self.paths(of: urls) : [], on: pasteboard)
+        state?.cutClipboard.write(urls.map { $0 as NSURL }, to: pasteboard, cutting: cut ? Self.paths(of: urls) : [])
         state?.refreshPasteboardState()
     }
 

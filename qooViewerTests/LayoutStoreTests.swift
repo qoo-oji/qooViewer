@@ -412,7 +412,7 @@ struct LayoutStoreTests {
         // ブックマークは画像の記録(窓口 C)に置き、行は画像のパスだけを持つ(2026-12-13)。
         #expect(settings(library, source.book)?.externalCoverPath == coverFile.path)
         #expect(settings(library, source.book)?.externalCoverBookmarkData == nil)
-        #expect(library.layouts.records.anchorsNow(for: [coverFile.path])[coverFile.path]?.bookmarkData != nil)
+        #expect(library.layouts.records.anchors(for: coverFile.path)?.bookmarkData != nil)
         #expect(library.layouts.externalCoverPaths == [coverFile.path])
         let resolved = await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id)
         #expect(resolved.map { PlaceKey($0) } == PlaceKey(coverFile))
@@ -437,13 +437,18 @@ struct LayoutStoreTests {
             row.externalCoverFileName = "cover.jpg"
         }
         #expect(settings(library, source.book)?.hasCoverOverride == true)
+        // 同じ画像を、別の本が先に記録している。
+        let newer = try coverFile.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil)
+        library.layouts.records.register(
+            coverFile.path, anchors: BookRowAnchors(bookmarkData: newer), owner: .externalCover, recording: .kept)
 
         let resolved = try #require(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id))
         #expect(PlaceKey(resolved) == PlaceKey(coverFile))
         let row = try #require(settings(library, source.book))
         #expect(row.externalCoverBookmarkData == nil)
         let path = try #require(row.externalCoverPath)
-        #expect(library.layouts.records.anchorsNow(for: [path])[path]?.bookmarkData != nil)
+        #expect(library.layouts.records.anchors(for: path)?.bookmarkData == newer, "移し替えが新しい記録を上書きした")
         // 2 回目は記録から解く。
         #expect(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id).map { PlaceKey($0) } == PlaceKey(coverFile))
     }

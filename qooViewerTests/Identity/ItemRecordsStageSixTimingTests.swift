@@ -33,11 +33,11 @@ struct ItemRecordsStageSixTimingTests {
             records.register(entries, owner: .collection)
         }
         var read = 0
-        let anchors = clock.measure { read = records.anchorsNow(for: keys).count }
+        let anchors = clock.measure { read = records.anchors(for: keys).count }
         #expect(read == count)
         var matched = 0
         let match = clock.measure {
-            for index in 0..<count where !records.bookmarksNow(sharing: Self.identifier(index)).isEmpty { matched += 1 }
+            for index in 0..<count where !records.bookmarks(sharing: Self.identifier(index)).isEmpty { matched += 1 }
         }
         #expect(matched == count)
         var moves: [String: String] = [:]
@@ -49,7 +49,7 @@ struct ItemRecordsStageSixTimingTests {
         let keep = clock.measure {
             records.keep(kept.union(moves.values), owner: .collection)
         }
-        #expect(records.keysNow(sharing: Self.identifier(0)) == ["/s6-moved/0.cbz"])
+        #expect(records.keys(sharing: Self.identifier(0)) == ["/s6-moved/0.cbz"])
         Self.report("register=\(register) anchors=\(anchors) match=\(match) rekey=\(rekey) keep=\(keep)")
     }
 }

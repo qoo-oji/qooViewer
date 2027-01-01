@@ -6,7 +6,7 @@ import StackNestViewerKit
 ///
 /// ■ 機能から見えるもの
 /// 鍵(機能が今持っている鍵の文字列。本なら bookID)と値の型 `BookRowAnchors` と、下の口だけ。記録の型(`ItemRecord`・
-/// `ItemRecordRow`)は見せない。読む口は async にしてある(置き場所がメインの外へ移っても呼び出し元が変わらない)。
+/// `ItemRecordRow`)は見せない。読む口は同期(行の窓口は写しをメモリに持つ)。
 ///
 /// ■ 置き場所
 /// 行の窓口 `Records` の表 `ItemRecordRow`(2026-12-15、DB 操作の共通部品化の段 6。以前は共用の `ModelContext` を直に取得していた)。
@@ -58,33 +58,44 @@ struct ItemRecords {
         }
     }
 
+    /// 渡した手がかりと、記録がもう持つ手がかりの、どちらを採るか(`register`)。
+    enum Precedence {
+        /// 渡したもの(本を開いた・フォルダを選んだ所で、いま作ったもの)。
+        case incoming
+        /// 渡したもの。識別子も置き換える(行を作り直す所。付け替え先の手がかりが分かっている)。
+        case incomingWithIdentifier
+        /// 記録がもう持つもの。空いている欄だけを埋める(以前の置き場所からの移行・足りない分の補い)。
+        case recorded
+    }
+
     let records: Records
 
     // MARK: - 書く(値だけ。ファイルに触れない)
 
     /// 鍵の記録に手がかりを書き、札を付ける。
     ///
-    /// - ブックマークは渡されたら置き換える(開いた時点の新しいもの。以前は行ごとに作った時点のものが残っていた)。
-    /// - 載っているボリューム(`mountVolume`)も渡されたら置き換える(その項目がそこに在るのを見た時点の値)。
+    /// - ブックマークと載っているボリューム(`mountVolume`)は、記録がもう持っていれば `precedence` で決める。
     /// - 名前(一覧に出す名前)は、ファイルを指さない鍵の記録にだけ書く(2026-12-21)。
     /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
     ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
-    ///   上書きしない)。`replacesIdentifier` は、行を作り直す所(付け替え先の手がかりが分かっている所)が置き換えるときに使う。
+    ///   上書きしない)。置き換えるのは `.incomingWithIdentifier` だけ。
     /// - Returns: 記録の手がかりか札を変えたか(保存は窓口が書いた回の終わりに送る)。
     @discardableResult
     func register(
-        _ key: String, anchors: BookRowAnchors?, owner: Owner, recording: Recording, replacesIdentifier: Bool = false
+        _ key: String, anchors: BookRowAnchors?, owner: Owner, recording: Recording, precedence: Precedence = .incoming
     ) -> Bool {
-        register([key: anchors], owner: owner, recording: recording, replacesIdentifier: replacesIdentifier)
+        register([key: anchors], owner: owner, recording: recording, precedence: precedence)
     }
 
-    /// まとめて登録する(`register(_:anchors:owner:recording:replacesIdentifier:)` と同じ決まり。引くのは 1 回の問い合わせ)。
+    /// まとめて登録する(`register(_:anchors:owner:recording:precedence:)` と同じ決まり。引くのは 1 回の問い合わせ)。
     /// `.discarded` なら何もせず false。
     @discardableResult
     func register(
-        _ entries: [String: BookRowAnchors?], owner: Owner, recording: Recording, replacesIdentifier: Bool = false
+        _ entries: [String: BookRowAnchors?], owner: Owner, recording: Recording, precedence: Precedence = .incoming
     ) -> Bool {
         guard recording == .kept, !entries.isEmpty else { return false }
+        /// 欄の今の値を、渡された値に替えてよいか。
+        func yields(_ recorded: (some Any)?) -> Bool { precedence != .recorded || recorded == nil }
         var changed = false
         // 鍵 → 記録(id が nil なのはこの回に足す記録)。同じ鍵の別の綴りが 2 つ来ても 1 つにまとまる。
         var current = records(forKeys: Array(entries.keys)).mapValues { (id: Optional($0.id), row: $0.row) }
@@ -93,26 +104,26 @@ struct ItemRecords {
             let placeKey = PlaceKey(path: key).value
             var row = current[placeKey]?.row ?? ItemRecordRow(key: placeKey, spelling: key)
             var rowChanged = current[placeKey] == nil
-            if let data = anchors?.bookmarkData, row.bookmarkData != data {
+            if let data = anchors?.bookmarkData, row.bookmarkData != data, yields(row.bookmarkData) {
                 row.bookmarkData = data
                 rowChanged = true
             }
-            if let volume = anchors?.mountVolume, row.mountVolume != volume {
+            if let volume = anchors?.mountVolume, row.mountVolume != volume, yields(row.mountVolume) {
                 row.mountVolume = volume
                 rowChanged = true
             }
             // 名前はファイルを指さない鍵の記録だけ(ファイルの本の名前は鍵のパスから作る ―― `names(for:)`。手で書いた JSON の欄も入れない)。
-            if let name = anchors?.name, !PlaceKey.pointsToFile(key), row.name != name {
+            if let name = anchors?.name, !PlaceKey.pointsToFile(key), row.name != name, yields(row.name) {
                 row.name = name
                 rowChanged = true
             }
             // 渡し直しを頼む券も同じ(渡されたら置き換える。券の付かない渡され方では前の券を残す)。
-            if let ticket = anchors?.reopenTicket, !PlaceKey.pointsToFile(key), Self.ticket(of: row) != ticket {
+            if let ticket = anchors?.reopenTicket, !PlaceKey.pointsToFile(key), Self.ticket(of: row) != ticket, yields(row.reopenTicket) {
                 row.reopenTicket = try? JSONEncoder().encode(ticket)
                 rowChanged = true
             }
             if let identifier = anchors?.fileNodeIdentifier,
-               replacesIdentifier || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+               precedence == .incomingWithIdentifier || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
                row.fileNodeIdentifier != identifier || row.volumeUUID != identifier.volumeUUID {
                 row.fileNodeIdentifier = identifier
                 rowChanged = true
@@ -268,25 +279,7 @@ struct ItemRecords {
     // MARK: - 読む
 
     /// 鍵ごとの手がかり(記録の無い鍵は入らない)。
-    func anchors(for keys: [String]) async -> [String: BookRowAnchors] {
-        anchorsNow(for: keys)
-    }
-
-    /// 鍵 1 つの手がかり。
-    func anchors(for key: String) async -> BookRowAnchors? {
-        anchorsNow(for: [key])[key]
-    }
-
-    /// `identifier` と同じファイルノードを指す記録の鍵(登録したときの綴り)。新しく書かれた順。
-    func keys(sharing identifier: FileNodeIdentifier) async -> [String] {
-        keysNow(sharing: identifier)
-    }
-
-    // MARK: - 同期の読み(移す途中の所だけ)
-
-    /// **同期の読み。** 行の取り消しの写し・既存の同期の流れの中でだけ使う(新しいコードは async の口を使う)。
-    /// DB の作り直しで消す前提の口なので、呼び出し元を増やさない。
-    func anchorsNow(for keys: [String]) -> [String: BookRowAnchors] {
+    func anchors(for keys: [String]) -> [String: BookRowAnchors] {
         var result: [String: BookRowAnchors] = [:]
         let rows = records(forKeys: keys)
         for key in keys {
@@ -297,13 +290,17 @@ struct ItemRecords {
         return result
     }
 
+    /// 鍵 1 つの手がかり。
+    func anchors(for key: String) -> BookRowAnchors? {
+        anchors(for: [key])[key]
+    }
+
     private static func ticket(of row: ItemRecordRow) -> StackNestReopenTicket? {
         row.reopenTicket.flatMap { try? JSONDecoder().decode(StackNestReopenTicket.self, from: $0) }
     }
 
     /// 一覧に出す本の名前(鍵 → 名前。2026-12-21)。ファイルを指す鍵は今どおりパスから(`BookFileName.displayName`)、指さない鍵
-    /// (StackNest から渡された本)は記録の名前(記録が無ければ鍵の文字列)。**同期の読み**: 呼ぶ所(編集ウインドウの行・ブックマークの
-    /// 本の一覧の組み立て・一括の名前変更・履歴の一覧)は今ある同期の流れ。記録を引くのはファイルを指さない鍵だけで、ほとんどの回は 0 件。
+    /// (StackNest から渡された本)は記録の名前(記録が無ければ鍵の文字列)。記録を引くのはファイルを指さない鍵だけで、ほとんどの回は 0 件。
     func names(for keys: [String]) -> [String: String] {
         let nonFileKeys = keys.filter { !PlaceKey.pointsToFile($0) }
         let rows = nonFileKeys.isEmpty ? [:] : records(forKeys: nonFileKeys)
@@ -316,8 +313,8 @@ struct ItemRecords {
         return result
     }
 
-    /// 同期の読み(`anchorsNow` のコメント)。
-    func keysNow(sharing identifier: FileNodeIdentifier) -> [String] {
+    /// `identifier` と同じファイルノードを指す記録の鍵(登録したときの綴り)。新しく書かれた順。
+    func keys(sharing identifier: FileNodeIdentifier) -> [String] {
         nodeMatches(identifier).sorted { $0.updatedAt > $1.updatedAt }.map(\.spelling)
     }
 
@@ -405,9 +402,8 @@ struct ItemRecords {
         return touched
     }
 
-    /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。同期の読み(`anchorsNow` のコメント。
-    /// 呼ぶのは同期の流れの中だけなので、async の版は置かない ―― 2026-12-13 に呼び出し元の無い版を消した)。
-    func bookmarksNow(sharing identifier: FileNodeIdentifier) -> [Data] {
+    /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。
+    func bookmarks(sharing identifier: FileNodeIdentifier) -> [Data] {
         nodeMatches(identifier).compactMap(\.bookmarkData)
     }
 

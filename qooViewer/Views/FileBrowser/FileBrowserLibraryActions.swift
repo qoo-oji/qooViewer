@@ -177,18 +177,11 @@ extension FileBrowserActions {
     func open(_ entries: [FileBrowserEntry], withApplicationAt application: URL) {
         let urls = entries.filter { !$0.isVolume }.map { effective($0).url }
         guard !urls.isEmpty else { return }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        Task { [weak self] in
-            do {
-                _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: configuration)
-            } catch {
-                // 失敗の報告は presenter(ウインドウごと)へ。アプリの起動を待つ間にウインドウが閉じていれば何もしない。
-                self?.state?.operations.presenter?.showProblem(
-                    FileBrowserProblem(title: OpenWithApplications.failureTitle(application: application, locale: locale), message: error.localizedDescription)
-                )
-            }
+        OpenWithApplications.open(
+            urls, withApplicationAt: application, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent
+        ) { [weak self] title, message in
+            // 失敗の報告は presenter(ウインドウごと)へ。アプリの起動を待つ間にウインドウが閉じていれば何もしない。
+            self?.state?.operations.presenter?.showProblem(FileBrowserProblem(title: title, message: message))
         }
     }
 

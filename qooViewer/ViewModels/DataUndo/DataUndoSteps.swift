@@ -149,7 +149,7 @@ extension BookRelocationNotice {
         let moves = Dictionary(
             rows.compactMap { row in newBookID(for: row.bookID).map { (row.bookID, $0) } }, uniquingKeysWith: { $1 })
         guard !moves.isEmpty else { return rows }
-        let anchors = records.anchorsNow(for: moves.flatMap { [$0, $1] })
+        let anchors = records.anchors(for: moves.flatMap { [$0, $1] })
         let mounts = FileSystem.volumes()
         var sameVolume: [[String]: Bool] = [:]  // 答えはフォルダの組ごとに 1 つ(1 冊ずつ調べると 1 万冊で 0.9 秒メインを止めた)
         let copied = moves.filter { old, new in

@@ -160,9 +160,9 @@ struct BookExportFormatSettingsView: View {
             startingAt: format.fixedFolder.folderPanelStartDirectory() ?? format.lastUsedFolder.folderPanelStartDirectory()
         )
         guard let folder = await WindowSheet.chooseURLs(panel)?.first else { return false }
+        let place = PanelPlace(chosen: folder, in: panel)
         await Self.folderSaves.add {
-            await format.fixedFolder.remember(
-                folder, panelDirectory: panel.directoryURL, records: ItemRecords(records: Records.required(records)))
+            await format.fixedFolder.remember(place, records: ItemRecords(records: Records.required(records)))
         }.value
         fixedFolderGeneration &+= 1
         return true

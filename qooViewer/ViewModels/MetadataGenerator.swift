@@ -272,10 +272,10 @@ final class MetadataGenerator {
 
             let previousInputs = sameRules ? inputs : [:]
             let previousOverridden = sameRules ? self.overridden : []
-            let next = await Task.detached(priority: .userInitiated) {
+            let next = await Task.offMain(priority: .userInitiated) {
                 Self.inputs(for: listed, records: records, reusing: previousInputs,
                             previouslyOverridden: previousOverridden, rules: rules)
-            }.value
+            }
 
             var nextProposals = sameRules ? self.proposals : [:]
             var changed = Set<String>()

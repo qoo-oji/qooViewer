@@ -70,14 +70,14 @@ struct BookSourceFactsTests {
         #expect(harness.bookmarks(for: book).count == 1)
         // 識別子とブックマークは項目ごとの記録(窓口 C)に入る。
         let records = harness.library.layouts.records
-        let afterBookmark = try #require(records.anchorsNow(for: [book.id])[book.id])
+        let afterBookmark = try #require(records.anchors(for: book.id))
         #expect(afterBookmark.fileNodeIdentifier == Self.sentinelIdentifier)
         #expect(afterBookmark.bookmarkData == Self.sentinelBookmark)
 
         harness.library.layouts.setReadingDirectionOverride(for: viewer.book, .leftToRight)
         let settings = try #require(harness.library.layouts.bookLayoutSettings(forBookID: book.id))
         #expect(settings.recordedSourceModificationDate == Self.sentinelDate)
-        let afterLayout = try #require(records.anchorsNow(for: [book.id])[book.id])
+        let afterLayout = try #require(records.anchors(for: book.id))
         #expect(afterLayout.fileNodeIdentifier == Self.sentinelIdentifier)
         #expect(afterLayout.bookmarkData == Self.sentinelBookmark)
     }
@@ -104,7 +104,7 @@ struct BookSourceFactsTests {
         library.layouts.setCoverCropAnchor(forBookID: "/nowhere/anchored.cbz", anchors: anchors, anchor: .center)
 
         #expect(library.layouts.bookLayoutSettings(forBookID: "/nowhere/anchored.cbz") != nil)
-        let recorded = try #require(library.layouts.records.anchorsNow(for: ["/nowhere/anchored.cbz"])["/nowhere/anchored.cbz"])
+        let recorded = try #require(library.layouts.records.anchors(for: ["/nowhere/anchored.cbz"])["/nowhere/anchored.cbz"])
         #expect(recorded.fileNodeIdentifier == Self.sentinelIdentifier)
         #expect(recorded.bookmarkData == Self.sentinelBookmark)
     }

@@ -62,7 +62,7 @@ actor FileItems {
             case .new:
                 item = PendingItem(target: target)
             case .numbered(let naming):
-                let name = naming { tried.contains($0) || itemExists(at: folder.appendingPathComponent($0), access: access) }
+                let name = naming { tried.contains($0) || access.exists(folder.appendingPathComponent($0), followingLinks: false) }
                 item = PendingItem(target: folder.appendingPathComponent(name))
             case .replacing, .overwriting:
                 // 置き換えるものを書く場所。`target` に何も無ければ本来の名前。
@@ -74,7 +74,7 @@ actor FileItems {
                     while FileOperationPreflight.nameBytesAtDestination(base) > 240 { base.removeLast() }
                     let folder = target.deletingLastPathComponent()
                     let name = FileNameValidation.nextAvailableName(for: base + ".part", isDirectory: false) {
-                        itemExists(at: folder.appendingPathComponent($0), access: access)
+                        access.exists(folder.appendingPathComponent($0), followingLinks: false)
                     }
                     let beside = folder.appendingPathComponent(name)
                     if case .overwriting = placing {
@@ -175,7 +175,7 @@ actor FileItems {
                         }
                     } catch {
                         for url in locked { setLocked(url, true, access: access) }
-                        guard !itemExists(at: target, access: access) else { throw error }
+                        guard !access.exists(target, followingLinks: false) else { throw error }
                         // NAS・FAT では、macOS が元を「元の名前.sb-…」へ動かした後で止まり、戻せないことがある。書き終えた方まで片付けない。
                         item.didPlace()
                         try moveIntoPlace(item.url, to: target, unlocking: true, access: access)
@@ -279,12 +279,12 @@ actor FileItems {
         }
         let created = try await FileSystem.run { access in
             try FileOperationPreflight.checkBeforePlacing(PlaceLoad(url), access: access)
-            guard !Self.itemExists(at: url, access: access) else { throw FileOperationError.alreadyExists(url) }
+            guard !access.exists(url, followingLinks: false) else { throw FileOperationError.alreadyExists(url) }
             do {
                 try access.createFolder(url, intermediate: false, failsIfExists: true)
             } catch {
                 // 確かめてから作るまでの間に誰かが作った場合も、ここで「既にある」として断る。
-                if Self.itemExists(at: url, access: access) { throw FileOperationError.alreadyExists(url) }
+                if access.exists(url, followingLinks: false) { throw FileOperationError.alreadyExists(url) }
                 throw Self.failure(error, item: url)
             }
             return url
@@ -329,7 +329,7 @@ actor FileItems {
         of item: URL, naming: @escaping (_ shownName: String, _ isTaken: (String) -> Bool) -> String, environment: FileOperationEnvironment,
         access: borrowing FileAccess
     ) throws -> TransferReceipt {
-        guard itemExists(at: item, access: access) else { throw FileOperationError.itemMissing(item) }
+        guard access.exists(item, followingLinks: false) else { throw FileOperationError.itemMissing(item) }
         try FileOperationPreflight.checkBeforePlacing(PlaceLoad(item), access: access)
         let data = try access.bookmark(for: item, use: .aliasFileContents)
         // 基は Finder に見えている名前(拡張子を隠していれば無し。FinderAliasName の型コメント)。
@@ -397,7 +397,7 @@ actor FileItems {
                     let sink: ProgressSink? = options.progress
                     let mounts = FileSystem.volumes()
                     for item in items {
-                        guard Self.itemExists(at: item, access: access) else { throw FileOperationError.itemMissing(item) }
+                        guard access.exists(item, followingLinks: false) else { throw FileOperationError.itemMissing(item) }
                         if isMove, let refusal = Self.changeRefusal(for: item, .move, mounts: mounts, environment: environment, access: access) { throw refusal }
                         // 宛先が、運ぶフォルダ自身かその配下でないこと。
                         if access.kind(of: item, followingLinks: false) == .folder {
@@ -501,7 +501,7 @@ actor FileItems {
                             var outcome = MergeOutcome()
                             let rootNames: [String]
                             do {
-                                rootNames = try Self.directoryEntryNames(item, access: access).sorted()
+                                rootNames = try access.allNames(in: item).sorted()
                             } catch {
                                 outcome.failure = FailedItem(url: item, reason: Self.failureReason(error))
                                 return outcome
@@ -531,7 +531,7 @@ actor FileItems {
                                         // 両方にあるフォルダ同士: その中を先に(名前の順に)まとめる。
                                         let innerNames: [String]
                                         do {
-                                            innerNames = try Self.directoryEntryNames(childSource, access: access).sorted()
+                                            innerNames = try access.allNames(in: childSource).sorted()
                                         } catch {
                                             outcome.failure = FailedItem(url: childSource, reason: Self.failureReason(error))
                                             return outcome
@@ -695,7 +695,7 @@ actor FileItems {
         let target = item.deletingLastPathComponent().appendingPathComponent(validName)
         let environment = environment
         let receipt = try await FileSystem.run { access in
-            guard Self.itemExists(at: item, access: access) else { throw FileOperationError.itemMissing(item) }
+            guard access.exists(item, followingLinks: false) else { throw FileOperationError.itemMissing(item) }
             try FileOperationPreflight.checkBeforePlacing(PlaceLoad(target), access: access)
             if let refusal = Self.changeRefusal(for: item, .rename, environment: environment, access: access) { throw refusal }
             let replacing: Replacing
@@ -813,7 +813,7 @@ actor FileItems {
         var outcome = DeletionOutcome()
         for item in items {
             let failure: String? = await FileSystem.run { access in
-                guard Self.itemExists(at: item, access: access) else {
+                guard access.exists(item, followingLinks: false) else {
                     return AppLanguage.currentLocale.text("The item could not be found.")
                 }
                 // **消してはいけない・消せないと分かっているものは、1 つも消さずに断る**(`changeRefusal`)。
@@ -868,7 +868,7 @@ actor FileItems {
                 guard FileIdentity.matches(trashURL, receipt.identity, access: access) else {
                     return AppLanguage.currentLocale.text("The item is no longer in the Trash.")
                 }
-                guard Self.itemExists(at: receipt.originalURL.deletingLastPathComponent(), access: access) else {
+                guard access.exists(receipt.originalURL.deletingLastPathComponent(), followingLinks: false) else {
                     return AppLanguage.currentLocale.text("The original folder no longer exists.")
                 }
                 // ほかの移動と同じ道(`carry`)で戻す: 開いている本は断り、元の場所が塞がっていれば上書きせず、ゴミ箱が別のボリューム
@@ -951,7 +951,7 @@ actor FileItems {
             // ボリュームを指すシンボリックリンクを消すのはリンクだけで、中へは降りない)。**ファイルに触る**ので `FileSystem` の上で呼ぶ。
             let mounts = mounts ?? FileSystem.volumes()
             let resolved = ItemFacts.resolvingParentLinks(item, access: access)
-            if containsMountPoint(path: resolved.path, mounts: mounts) || containsMountPoint(path: item.path, mounts: mounts) {
+            if mounts.containsMountPoint(atOrUnder: resolved.path) || mounts.containsMountPoint(atOrUnder: item.path) {
                 return change == .delete || change == .trash ? .volumeCannotBeDeleted(item) : .volumeCannotBeMoved(item)
             }
         }
@@ -973,7 +973,7 @@ actor FileItems {
         let policy = decision.policy
         // 存在は**リンクを辿らずに**見る。fileExists はリンクを辿るので、リンク切れのシンボリックリンクが
         // 名前を占めていると「空いている」と誤判定し、直後の EXCL が EEXIST で失敗する。
-        guard itemExists(at: target, access: access) else { return .decided(.new) }
+        guard access.exists(target, followingLinks: false) else { return .decided(.new) }
         // 同じ場所へ運ぼうとしている(自分のフォルダへのドロップ)。移動なら方針によらず何もしない
         // (「両方残す」で `name 2` へ改名してしまわない)。コピーは「両方残す」なら複製、それ以外は何もしない
         // (「置き換える」で自分自身を置き換えると、運ぶ元ごと消える)。
@@ -1141,7 +1141,7 @@ actor FileItems {
 
     /// 結合の決め方(`transfer` と、尋ねる前に残る項目を数える `ConflictFacts.keptItems`)。
     nonisolated static func mergeStep(_ source: URL, onto target: URL, access: borrowing FileAccess) -> MergeStep {
-        if !itemExists(at: target, access: access) { return .new }
+        if !access.exists(target, followingLinks: false) { return .new }
         if isMergeableFolder(source, access: access), isMergeableFolder(target, access: access) { return .descend }
         // `a` の変更日が `b` より新しいか(結合で残す方を決める。読めなければ新しくないとみなす ―― 既存を残す側に倒す)。途中で止まった書きかけは、
         // 更新日に関わらず古い方(もう一度結合すれば、完全なものになる)。
@@ -1216,7 +1216,7 @@ actor FileItems {
                 try unlock(sourceURL, original, access)
                 pending.append((relative, true))
                 // 積む順の逆に取り出されるので、`._` を先に積んで後に消す。
-                let names = try directoryEntryNames(copyURL, access: access).sorted { $0.hasPrefix("._") && !$1.hasPrefix("._") }
+                let names = try access.allNames(in: copyURL).sorted { $0.hasPrefix("._") && !$1.hasPrefix("._") }
                 pending.append(contentsOf: names.map { (relative.isEmpty ? $0 : relative + "/" + $0, false) })
                 continue
             }
@@ -1260,11 +1260,6 @@ actor FileItems {
             try access.remove(sourceURL, isDirectory ? .emptyFolderOnly : .fileOnly)
             onErase()
         }
-    }
-
-    /// フォルダの中の名前(`.` と `..` を除き、**`._*` も含めて** ―― 窓口の一覧の `includesSystemCompanions`、`readdir`)。開けなければ投げる。
-    nonisolated static func directoryEntryNames(_ folder: URL, access: borrowing FileAccess) throws -> [String] {
-        try access.list(folder, ListOptions(includesHidden: true, includesSystemCompanions: true)).map(\.name)
     }
 
     /// 別ボリュームへ写した元を消す前に、写した後に元が変わっていないかをどう確かめるか(`removeTransferredSource`)。
@@ -1329,7 +1324,7 @@ actor FileItems {
     // MARK: - 消してよいか(ブロッキング側)
 
     /// `item`(フォルダなら中のフォルダも)のうち、中身を消せない最初のフォルダ(読めない・書けない・入れない)。無ければ nil。
-    /// **リンクの先へは入らない**(lstat。`removeItem` はリンク自体しか消さない)。名前は `readdir` で取る(`._*` も。`directoryEntryNames`)。
+    /// **リンクの先へは入らない**(lstat。`removeItem` はリンク自体しか消さない)。名前は `readdir` で取る(`._*` も。`FileAccess.allNames`)。
     /// 自分のスタックで歩く(深い木でスレッドのスタックを使い切らない)。
     ///
     /// 積むのは**フォルダ(と種類の分からないもの)だけ**(`readdir` の `d_type`。2026-10-05 の監査 A1-4)。以前はファイルも全部積んで 1 つずつ
@@ -1393,7 +1388,7 @@ actor FileItems {
 
     /// 外したロックを、まだそこにあるものだけ掛け直す。
     private nonisolated static func relock(_ urls: some Sequence<URL>, access: borrowing FileAccess) {
-        for url in urls where itemExists(at: url, access: access) { setLocked(url, true, access: access) }
+        for url in urls where access.exists(url, followingLinks: false) { setLocked(url, true, access: access) }
     }
 
     /// その項目自身か、フォルダなら中のどれかがロックされているか(見つけた時点で打ち切る)。
@@ -1530,16 +1525,6 @@ actor FileItems {
     nonisolated static func isSameEntry(_ a: URL, _ b: URL, access: borrowing FileAccess) -> Bool {
         if PlaceKey(a) == PlaceKey(b) { return true }
         return PlaceKey.Candidate(path: a.path) == PlaceKey.Candidate(path: b.path) && ItemFacts.isSameEntry(a, b, access: access)  // 同じ実体か(デバイスとファイル番号)は窓口 B(2026-12-13 まで自前の lstat)
-    }
-
-    /// `path` の文字列だけで、マウントポイントそのものか配下にマウントポイントを含むかを答える(ファイルに触らない。画面の淡色用)。
-    nonisolated static func containsMountPoint(path: String, mounts: VolumeTable) -> Bool {
-        mounts.containsMountPoint(atOrUnder: path)
-    }
-
-    /// シンボリックリンク自体も「ある」と数える(fileExists はリンクを辿るので、リンク切れを「無い」と誤る)。
-    nonisolated static func itemExists(at url: URL, access: borrowing FileAccess) -> Bool {
-        access.exists(url, followingLinks: false)
     }
 
     /// 名前の違いが大文字小文字と Unicode の正規化(NFC / NFD)だけか(改名の「自分自身」の判定)。

@@ -44,17 +44,16 @@ nonisolated enum BookListMigration {
             let entries = (stored ?? []).filter { !$0.path.isEmpty }.uniqued(by: \.path)
             var isSaved = true
             if existing.isEmpty, !entries.isEmpty {
-                let known = ItemRecords(records: records).anchorsNow(for: entries.map(\.path))
                 let now = Date()
                 var rows: [RecentBookRow] = []
-                var anchors: [String: BookRowAnchors?] = [:]
+                var bookmarks: [String: BookRowAnchors] = [:]
                 for (index, entry) in entries.enumerated() {
                     rows.append(RecentBookRow(bookID: entry.path, openedAt: now.addingTimeInterval(-Double(index)), isDirectory: entry.isDirectory))
-                    let lacks = known[entry.path]?.bookmarkData == nil
-                    anchors.updateValue(lacks ? entry.bookmark.map { BookRowAnchors(bookmarkData: $0) } : nil, forKey: entry.path)
+                    bookmarks[entry.path] = entry.bookmark.map { BookRowAnchors(bookmarkData: $0) }
                 }
                 // 移し替えは既にある記録の置き場所を変えるだけ(新しい痕跡ではない。常に `.kept` ―― 要求 Q38)。
-                records.insert(rows, anchors: anchors, recording: .kept)
+                records.insert(rows, anchors: [:], recording: .kept)
+                ItemRecords(records: records).register(bookmarks, owner: .history, recording: .kept, precedence: .recorded)
                 isSaved = records.waitForWrites()
             }
             if isSaved {

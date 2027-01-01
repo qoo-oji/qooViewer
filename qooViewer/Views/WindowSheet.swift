@@ -156,7 +156,7 @@ enum WindowSheet {
         if let folder = memory.panelStartFolder() { panel.directoryURL = folder }
         beginChoosing(panel) { urls in
             guard let url = urls?.first else { return }
-            memory.remember(url.deletingLastPathComponent())
+            memory.remember(PanelPlace(chosen: url.deletingLastPathComponent()))
             chosen(url)
         }
     }

@@ -468,7 +468,7 @@ final class AutoRenameService: ObservableObject {
             let watchStartingAt = FileSystem.currentWatchPosition()
             let targets = store.rules.flatMap(\.targets)
             // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
-            let recorded = await store.records.anchors(for: targets.map(\.path))
+            let recorded = store.records.anchors(for: targets.map(\.path))
             guard isCurrent(generation) else { return }
             let inputs = targets.map { target in
                 AutoRenameTargetProbe.Input(
@@ -553,7 +553,7 @@ final class AutoRenameService: ObservableObject {
             if !groups.isEmpty {
                 // 移った先を追うブックマークは対象フォルダの記録(窓口 C)から。場所の割り出しは窓口 C(`ItemStatus.judge` ―― スコープは確かめる
                 // 間だけ開いて閉じる。提案の「更新」は下の権限・よく使う項目の判定を通ったものだけ)。
-                let recorded = await store.records.anchors(for: Array(groups.keys))
+                let recorded = store.records.anchors(for: Array(groups.keys))
                 if isCurrent(generation) {
                     let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
                     let originals = Array(bookmarks.keys)

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 
 @testable import qooViewer
@@ -110,5 +111,34 @@ struct RunningWorkRegistryTests {
             #expect(wasCounted && !registry.isRunning())
         }
         #expect(library.bookmarks.bookmarks(forBookID: "/nowhere/Sample.cbz").count == 1)
+    }
+}
+
+/// メインの外で計算して待つ口(`Task.offMain`)。
+@MainActor
+struct OffMainTests {
+    private enum Failure: Error { case broken }
+
+    @Test("メインの外で計算し、答えも失敗もそのまま返す")
+    func returnsTheAnswerAndTheFailure() async {
+        #expect(await Task.offMain(priority: .userInitiated) { pthread_main_np() } == 0)
+        await #expect(throws: Failure.broken) {
+            try await Task.offMain(priority: .userInitiated) { () throws(Failure) -> Int in throw .broken }
+        }
+    }
+
+    @Test("待つ側を取り消すと、中の計算にも届く")
+    func passesTheCancellationOn() async {
+        let waiting = Task {
+            await Task.offMain(priority: .userInitiated) { () -> Bool in
+                // 何も流れて来ない列は、取り消されたときだけ終わる。
+                let (stream, continuation) = AsyncStream<Void>.makeStream()
+                for await _ in stream {}
+                continuation.finish()
+                return Task.isCancelled
+            }
+        }
+        waiting.cancel()
+        #expect(await waiting.value)
     }
 }

@@ -419,9 +419,7 @@ final class SmartLibraryCatalog: ObservableObject {
             } else {
                 proposals = [:]
             }
-            let books = await Task.detached(priority: .userInitiated) {
-                Self.assemble(snapshot: snapshot, scan: scan, proposals: proposals)
-            }.value
+            let books = await Task.offMain(priority: .userInitiated) { Self.assemble(snapshot: snapshot, scan: scan, proposals: proposals) }
             guard !Task.isCancelled, generation == self.generation else { return }
             // 組み立てている間に探し直しを頼まれていたら、古い結果で上書きしない(頼まれた探し直しが前の結果を使ってしまう)。
             // 覚えるのは絞る前の結果。絞った結果を覚えると、シークレットフォルダから外した本が探し直すまで戻らない。

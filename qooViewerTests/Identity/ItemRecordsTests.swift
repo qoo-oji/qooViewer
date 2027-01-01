@@ -24,7 +24,7 @@ struct ItemRecordsTests {
         records.register("/books/a/", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .collection)
 
         #expect(library.records.all(ItemRecordRow.self).count == 1)
-        let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
+        let anchors = try #require(records.anchors(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
     }
@@ -37,8 +37,8 @@ struct ItemRecordsTests {
         let key = "/books/a"
         let inodeNumber: Int64 = 5
         records.register(key, anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(inodeNumber)), owner: .layout)
-        #expect(records.anchorsNow(for: [key])[key]?.fileNodeIdentifier == Self.identifier(inodeNumber))
-        #expect(records.keysNow(sharing: Self.identifier(inodeNumber)) == [key])
+        #expect(records.anchors(for: key)?.fileNodeIdentifier == Self.identifier(inodeNumber))
+        #expect(records.keys(sharing: Self.identifier(inodeNumber)) == [key])
     }
 
     @Test("識別子は、無いか UUID が無いときだけ書く(同じパスで入れ替わったファイルで上書きしない)。置き換えを頼まれたら置き換える")
@@ -48,14 +48,14 @@ struct ItemRecordsTests {
         let records = library.layouts.records
         records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(1, uuid: nil)), owner: .layout)
         records.backfill("/books/a", identifier: Self.identifier(1))
-        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
+        #expect(records.anchors(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
 
         #expect(!records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(2)), owner: .layout))
-        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
+        #expect(records.anchors(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
 
         records.register("/books/a", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(2)), owner: .layout,
-                         replacesIdentifier: true)
-        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(2))
+                         precedence: .incomingWithIdentifier)
+        #expect(records.anchors(for: ["/books/a"])["/books/a"]?.fileNodeIdentifier == Self.identifier(2))
     }
 
     @Test("同じファイルノードを指す鍵を引ける(移動した本の元のパスを探す口)")
@@ -67,11 +67,11 @@ struct ItemRecordsTests {
                          owner: .bookmark)
         records.register("/books/other", anchors: BookRowAnchors(fileNodeIdentifier: Self.identifier(6)), owner: .bookmark)
 
-        #expect(await records.keys(sharing: Self.identifier(5)) == ["/books/old"])
-        #expect(records.bookmarksNow(sharing: Self.identifier(5)) == [Self.bookmarkA])
+        #expect(records.keys(sharing: Self.identifier(5)) == ["/books/old"])
+        #expect(records.bookmarks(sharing: Self.identifier(5)) == [Self.bookmarkA])
         // st_dev だけ変わった(挿す順番が変わった)同じボリュームの同じノードも同じもの。
-        #expect(await records.keys(sharing: Self.identifier(5, device: 99)) == ["/books/old"])
-        #expect(await records.keys(sharing: Self.identifier(5, uuid: "VOL-B")).isEmpty)
+        #expect(records.keys(sharing: Self.identifier(5, device: 99)) == ["/books/old"])
+        #expect(records.keys(sharing: Self.identifier(5, uuid: "VOL-B")).isEmpty)
     }
 
     @Test("付け替え: 記録が新しい鍵へ移り、付け替え先の手がかりで置き換わる。先に記録があれば空欄を埋めて 1 つにまとめる")
@@ -87,7 +87,7 @@ struct ItemRecordsTests {
         records.rekey(["/books/a": "/books/b", "/books/c": "/books/d"],
                       locators: ["/books/b": BookRowAnchors(bookmarkData: Self.bookmarkB)])
 
-        let anchors = records.anchorsNow(for: ["/books/a", "/books/b", "/books/c", "/books/d"])
+        let anchors = records.anchors(for: ["/books/a", "/books/b", "/books/c", "/books/d"])
         #expect(anchors["/books/a"] == nil)
         #expect(anchors["/books/c"] == nil)
         #expect(anchors["/books/b"]?.bookmarkData == Self.bookmarkB)
@@ -96,7 +96,7 @@ struct ItemRecordsTests {
         #expect(library.records.all(ItemRecordRow.self).count == 2)
         // まとめた記録は両方の札を持つ(片方の keep で消えない)。
         records.keep([], owner: .collection)
-        #expect(records.anchorsNow(for: ["/books/d"])["/books/d"] != nil)
+        #expect(records.anchors(for: ["/books/d"])["/books/d"] != nil)
     }
 
     @Test("載っているボリューム(mountVolume)は渡したときだけ書き、同じボリュームの中の付け替えでは残り、別のボリュームへの付け替えでは消える")
@@ -112,13 +112,13 @@ struct ItemRecordsTests {
         records.register("/folders/b", anchors: BookRowAnchors(mountVolume: "VOLUME-1"), owner: .autoRenameTarget)
         // 渡さなければ変えない。
         records.register("/folders/a", anchors: BookRowAnchors(bookmarkData: Self.bookmarkA), owner: .autoRenameTarget)
-        #expect(records.anchorsNow(for: ["/folders/a"])["/folders/a"]?.mountVolume == "VOLUME-1")
+        #expect(records.anchors(for: ["/folders/a"])["/folders/a"]?.mountVolume == "VOLUME-1")
 
         // パスはマウント先と名前を繋いで作る(実在しそうな絶対パスを書かない ―― check-private-terms.sh)。
         let otherVolumePath = mounts.all[1].rootPath + "/b"
         records.rekey(["/folders/a": "/folders/a-renamed", "/folders/b": otherVolumePath], mounts: mounts)
-        #expect(records.anchorsNow(for: ["/folders/a-renamed"])["/folders/a-renamed"]?.mountVolume == "VOLUME-1")
-        let moved = try #require(records.anchorsNow(for: [otherVolumePath])[otherVolumePath])
+        #expect(records.anchors(for: ["/folders/a-renamed"])["/folders/a-renamed"]?.mountVolume == "VOLUME-1")
+        let moved = try #require(records.anchors(for: otherVolumePath))
         #expect(moved.mountVolume == nil)
     }
 
@@ -132,7 +132,7 @@ struct ItemRecordsTests {
 
         records.rekey(["/books/a": "/books/b", "/books/b": "/books/a"])
 
-        let anchors = records.anchorsNow(for: ["/books/a", "/books/b"])
+        let anchors = records.anchors(for: ["/books/a", "/books/b"])
         #expect(anchors["/books/a"]?.fileNodeIdentifier == Self.identifier(2))
         #expect(anchors["/books/b"]?.fileNodeIdentifier == Self.identifier(1))
     }
@@ -148,11 +148,11 @@ struct ItemRecordsTests {
 
         records.keep(["/books/a/"], owner: .layout)
 
-        let anchors = records.anchorsNow(for: ["/books/a", "/books/b"])
+        let anchors = records.anchors(for: ["/books/a", "/books/b"])
         #expect(anchors["/books/a"] != nil)
         #expect(anchors["/books/b"] != nil, "ブックマークの札が残っている")
         records.keep([], owner: .bookmark)
-        #expect(records.anchorsNow(for: ["/books/b"])["/books/b"] == nil)
+        #expect(records.anchors(for: ["/books/b"])["/books/b"] == nil)
     }
 
     @Test("移行: 4 つの表の行の手がかりを 1 つの記録へまとめる(UUID つきの識別子・空でないブックマークを選ぶ)。記録があればしない")
@@ -179,7 +179,7 @@ struct ItemRecordsTests {
         let records = library.layouts.records
         let defaults = library.backupDefaults
         #expect(records.migrateIfNeeded(defaults: defaults) == 2)
-        let anchors = records.anchorsNow(for: ["/books/a", "/books/z"])
+        let anchors = records.anchors(for: ["/books/a", "/books/z"])
         #expect(anchors["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors["/books/a"]?.bookmarkData == Self.bookmarkA)
         #expect(anchors["/books/z"]?.bookmarkData == nil)
@@ -210,14 +210,14 @@ struct ItemRecordsTests {
 
         let defaults = library.backupDefaults
         #expect(records.migrateIfNeeded(defaults: defaults) == 2)
-        let anchors = records.anchorsNow(for: ["/books/a", "/books/b", "/folders/target"])
+        let anchors = records.anchors(for: ["/books/a", "/books/b", "/folders/target"])
         #expect(anchors["/books/a"]?.bookmarkData == Self.bookmarkA)
         #expect(anchors["/books/a"]?.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors["/books/b"]?.bookmarkData == fresh, "先に書いた新しいブックマークを残す")
         #expect(anchors["/folders/target"]?.mountVolume == "VOL-T")
         // 札も付いた(`keep` で外れない)。
         records.keep([], owner: .history)
-        #expect(records.anchorsNow(for: ["/books/b"])["/books/b"] != nil, "メタデータの札が付いている")
+        #expect(records.anchors(for: ["/books/b"])["/books/b"] != nil, "メタデータの札が付いている")
         #expect(library.records.all(ItemRecordRow.self).count == 3)
         // 印が付いたので次の起動では動かない。
         #expect(records.migrateIfNeeded(defaults: defaults) == 0)
@@ -242,7 +242,7 @@ struct ItemRecordsTests {
 
         let records = library.layouts.records
         #expect(records.migrateIfNeeded(defaults: library.backupDefaults) == 1)
-        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"]?.bookmarkData == Self.bookmarkB)
+        #expect(records.anchors(for: ["/books/a"])["/books/a"]?.bookmarkData == Self.bookmarkB)
     }
 
     @Test("付け替え: 別々の古い鍵 2 つが記録の無い同じ新しい鍵へ移っても、記録は 1 つ(2026-12-13 のレビューの L3)")
@@ -256,12 +256,12 @@ struct ItemRecordsTests {
         records.rekey(["/books/x": "/books/n", "/books/y": "/books/n"])
 
         #expect(library.records.all(ItemRecordRow.self).count == 1)
-        let anchors = try #require(records.anchorsNow(for: ["/books/n"])["/books/n"])
+        let anchors = try #require(records.anchors(for: ["/books/n"])["/books/n"])
         #expect(anchors.fileNodeIdentifier == Self.identifier(1))
         #expect(anchors.bookmarkData == Self.bookmarkA)
         // 両方の札が残る。
         records.keep([], owner: .layout)
-        #expect(records.anchorsNow(for: ["/books/n"])["/books/n"] != nil)
+        #expect(records.anchors(for: ["/books/n"])["/books/n"] != nil)
     }
 
     @Test("1 万件をまとめて登録・付け替え・keep しても、記録は鍵ごとに 1 つ")
@@ -282,8 +282,8 @@ struct ItemRecordsTests {
         records.keep(Set((0..<count).filter { $0 < count / 2 }.map { "/books/\($0)" } + moves.values), owner: .collection)
 
         #expect(library.records.all(ItemRecordRow.self).count == count / 2 + count / 4)
-        #expect(records.keysNow(sharing: Self.identifier(4)) == ["/moved/4"])
-        #expect(records.keysNow(sharing: Self.identifier(Int64(count - 1))).isEmpty)
+        #expect(records.keys(sharing: Self.identifier(4)) == ["/moved/4"])
+        #expect(records.keys(sharing: Self.identifier(Int64(count - 1))).isEmpty)
     }
 
     // MARK: - 札ごとの書き手と起動の片付け(2026-12-17、計画 test-ports-and-sync-folder-plan-2026-12-17 の表 1 の 3)
@@ -305,7 +305,7 @@ struct ItemRecordsTests {
         let suite = PreferencesSuite(label: "item-records-export-owners")
         let memory = LastUsedFolderMemory(defaultsKey: "test.fixedExportFolder", defaults: suite.defaults)
 
-        await memory.remember(exports, records: records)
+        await memory.remember(PanelPlace(chosen: exports), records: records)
         try await library.layouts.setExternalCover(forBookID: folder.file("book.cbz").path, anchors: nil, fileURL: cover)
         #expect(Self.owners(library, exports.path)?.contains(",exportFolder,") == true)
         #expect(Self.owners(library, cover.path)?.contains(",externalCover,") == true)

@@ -36,11 +36,7 @@ enum HomeBookPasteboard {
         guard !urls.isEmpty else { return }
         let scope = FileSystem.beginAccess(scopedURLs)
         defer { scope.end() }
-        pasteboard.clearContents()
-        pasteboard.writeObjects(urls.map { $0 as NSURL })
-        // ⌘C と同じ: 前のカットの記憶を下ろす(FileBrowserOperations.write)。ファイルブラウザが無くても、記憶はペーストの前に
-        // changeCount で確かめ直される(FileCutClipboard.validate)。
-        fileBrowser?.cutClipboard.set([], on: pasteboard)
+        (fileBrowser?.cutClipboard ?? .shared).write(urls.map { $0 as NSURL }, to: pasteboard)
         fileBrowser?.refreshPasteboardState()
     }
 }

@@ -147,7 +147,7 @@ struct BookListRowsTests {
         #expect(bookIDs(CoverRedoRow.self, in: records) == [moved.path])
         #expect(stores.metadataCorpusStore.collectionBookIDs == [moved.path, trashed.path])
         #expect(changes.count >= 1)
-        let anchors = ItemRecords(records: records).anchorsNow(for: [moved.path])[moved.path]
+        let anchors = ItemRecords(records: records).anchors(for: moved.path)
         #expect(anchors?.bookmarkData != nil)
 
         // アプリの外で見つけた移動(同じ時点の写し)。

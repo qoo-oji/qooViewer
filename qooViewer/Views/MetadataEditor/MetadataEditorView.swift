@@ -906,8 +906,7 @@ struct MetadataBookTableView: View {
             })
             items.append(.item(title: "Copy File Name".ui) {
                 let names = ids.sorted().map(BookFileName.fileName)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+                FileCutClipboard.shared.write([names.joined(separator: "\n") as NSString], to: .general)
             })
             return items
         }

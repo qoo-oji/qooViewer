@@ -959,7 +959,8 @@ class BookExportViewModel: ObservableObject {
         try Task.checkCancellation()
         // 出力先への問い合わせ・置き換えは FileSystem の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
         // その間アプリごと止まった)。
-        if await Self.fileExists(destinationFileURL) {
+        // 置く `place` と同じく、リンクは辿らない(リンク切れのリンクも「元からあるもの」と数える)。
+        if await FileSystem.run({ access in access.exists(destinationFileURL, followingLinks: false) }) {
             let decision: OverwriteDecision
             let displayName = row.displayName
             if let remembered = rememberedOverwriteDecision {
@@ -986,10 +987,6 @@ class BookExportViewModel: ObservableObject {
         // 削除された直後に読み出しが失敗し、元の本も出力も両方失われていた。
         // 失敗・中止なら書きかけを消し終えてから伝わる(取り消した本の後片付けへ進ませない。TW-4)。
         try await fileOperations.place(at: destinationFileURL) { try await self.export(prepared, to: $0) }
-    }
-
-    private nonisolated static func fileExists(_ url: URL) async -> Bool {
-        await FileSystem.run { access in access.exists(url, followingLinks: true) }
     }
 
     /// 出力ファイルへ書き出す言語タグ(EPUBのdc:language、CBZのComicInfo.xmlのLanguageISO)。

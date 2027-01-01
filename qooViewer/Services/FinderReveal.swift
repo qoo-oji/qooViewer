@@ -115,8 +115,7 @@ nonisolated enum FinderReveal {
     static func showInfo(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.qooProject.qooViewer.showInfo"))
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects(urls.map { $0 as NSURL }),
+        guard pasteboard.replaceContents(with: urls.map { $0 as NSURL }),
               NSPerformService("Finder/Show Info", pasteboard) else {
             // Finder が応じなかったとき(実測では起きていない)。黙っていると押しても何も起きないように見えるので鳴らす。
             UserFeedback.beep()

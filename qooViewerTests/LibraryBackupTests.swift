@@ -173,11 +173,11 @@ struct LibraryBackupTests {
         library.records.insert(ReadingStateRow(bookID: book.path, lastPageIndex: 1))
         let records = library.layouts.records
         records.register(book.path, anchors: BookRowAnchors.probe(book).withoutIdentifier, owner: .history, recording: .kept)
-        #expect(records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == nil)
+        #expect(records.anchors(for: book.path)?.fileNodeIdentifier == nil)
 
         let (file, _) = await library.buildExportFile(.everything)
         let exported = try #require(file.readingStates?.first?.fileNodeIdentifier)
-        #expect(records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == exported)
+        #expect(records.anchors(for: book.path)?.fileNodeIdentifier == exported)
     }
 
     @Test("「起動時のフォルダ: よく使う項目」は、別の Mac へ・上書きで取り込んでも同じ項目を指す(2026-10-04 の監査 ST-12)")

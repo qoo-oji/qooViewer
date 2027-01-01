@@ -218,11 +218,11 @@ struct FileOperationVolumeTests {
         await #expect(throws: FileOperationError.self) {
             _ = try await service.transfer([folder], to: volume.url, .copy, options: .init(conflictPolicy: .ask))
         }
-        #expect(!FileItems.itemExists(at: volume.file("Unreadable")))
+        #expect(!FileSystem.exists(volume.file("Unreadable")))
         await #expect(throws: FileOperationError.self) {
             _ = try await service.transfer([folder], to: volume.url, .move, options: .init(conflictPolicy: .ask))
         }
-        #expect(!FileItems.itemExists(at: volume.file("Unreadable")))
+        #expect(!FileSystem.exists(volume.file("Unreadable")))
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("01.cbz").path), "元は触らない")
     }
 

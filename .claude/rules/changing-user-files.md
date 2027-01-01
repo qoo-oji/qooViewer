@@ -70,7 +70,7 @@ paths:
 - Moving, renaming, deleting and writing go through `FileItems.shared` (only it reports to `FileSystemChangeCenter`); file browser commands reach it through `FileBrowserOperations`. New UI that mirrors the file system subscribes to `FileSystemChangeCenter`.
 - Writing into a user folder uses only `beginPlacing` / `finishPlacing`: real name, marked unfinished, fsynced; on failure delete only what it created. "Replace" writes `<name>.part` first, then trashes the original and renames; if the rename fails the original goes back, and if it cannot be trashed nothing is replaced. A cross-volume move erases sources last, after `settleBeforeErasing`. Scanners skip items marked unfinished.
 - Refusals come from `FileItems.changeRefusal` before anything is deleted. A recursive delete never descends into a mount. Open books are refused, also after every confirmation; match them with `PlaceKey.Candidate` and `FileIdentity`, never raw path strings. "Delete Immediately" always asks first. Read-only mode also makes drags out copy-only and refuses writing xattrs (Always Open With).
-- List names with `readdir` (`FileItems.directoryEntryNames`); a partial read is an error. On FAT/exFAT compare size and mtime, never ctime. No delete experiments on FAT/exFAT images.
+- List names with `readdir` (`FileAccess.allNames`); a partial read is an error. On FAT/exFAT compare size and mtime, never ctime. No delete experiments on FAT/exFAT images.
 - SMB: write with `F_NOCACHE`, open read-write before `F_FULLFSYNC`; verify on a real share (`.claude/skills/drive-app/references/network-and-volumes.md`).
 - A book in the Trash counts as missing: use `ItemStatus.usableURL`; `trackedURL` only to identify saved data. Never relocate saved data to a path in the Trash.
 

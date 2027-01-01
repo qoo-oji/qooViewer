@@ -18,7 +18,7 @@ import CoreImage
 /// 自体は取れない)。
 ///
 /// nonisolated: ImageDecoder.swiftと同じ理由(Xcode 26既定のMainActor自動分離の対象外にする)。
-/// PageLoader(actor)のTask.detached、およびactor自身の直接呼び出し(PDF描画経路)の両方から
+/// PageLoader(actor)の`Task.offMain`、およびactor自身の直接呼び出し(PDF描画経路)の両方から
 /// 呼ばれるため、どのアクターからでも呼べる必要がある。
 nonisolated enum ContrastCorrector {
     /// levelsCorrectedが使い回すCIContext(生成コストが高いため。同メソッドのコメント参照)。

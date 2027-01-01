@@ -253,6 +253,13 @@ nonisolated extension ZipCompressor {
     }
 }
 
+nonisolated extension FileSystem {
+    /// 項目そのものが在るか(リンクは辿らない)。
+    static func exists(_ url: URL) -> Bool {
+        onCurrentThread { $0.exists(url, followingLinks: false) }
+    }
+}
+
 nonisolated extension FileItems {
     // 段 6(2026-12-18): 利用者の項目の部品へ移した問い合わせ(取っ手を受け取る)。
     @discardableResult
@@ -264,20 +271,12 @@ nonisolated extension FileItems {
         FileSystem.onCurrentThread { isLocked(url, access: $0) }
     }
 
-    static func itemExists(at url: URL) -> Bool {
-        FileSystem.onCurrentThread { itemExists(at: url, access: $0) }
-    }
-
     static func lockedItems(atOrUnder url: URL, stopAtFirst: Bool = false) -> [URL] {
         FileSystem.onCurrentThread { lockedItems(atOrUnder: url, stopAtFirst: stopAtFirst, access: $0) }
     }
 
     static func removeTransferredSource(_ source: URL, copiedTo copy: URL, changeCheck: SourceChangeCheck = .matchesContents) throws {
         try FileSystem.onCurrentThread { try removeTransferredSource(source, copiedTo: copy, changeCheck: changeCheck, access: $0) }
-    }
-
-    static func directoryEntryNames(atPath path: String) throws -> [String] {
-        try FileSystem.onCurrentThread { try directoryEntryNames(FileSystem.fileURL(path: path, isFolder: true), access: $0) }
     }
 
     static func firstUnremovableFolder(under item: URL) -> URL? {

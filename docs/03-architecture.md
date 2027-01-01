@@ -351,7 +351,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 | `Models/NameSorting.swift` | Finder と同じ名前順(`sortedByName`)・値が無いことのある 2 つの前後(`Optional.compare` / `precedes`) |
 | `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・打たれたパス(`typedPath`。末尾の空白は残す)・名前の重複(`isSameName`) |
 | `Models/UniquedSequence.swift` | 先のものを残して重複を除く(`uniqued(by:)`) |
-| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`)・頼まれた順に 1 つずつ(`SerialWork`。前の仕事の `Task` を控えて待つ書き方をしない) |
+| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`。結果を待つ計算は `Task.detached` を直に書かない)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`)・頼まれた順に 1 つずつ(`SerialWork`。前の仕事の `Task` を控えて待つ書き方をしない) |
 | `Services/ResultWaiters.swift`・`Services/ConcurrencySlots.swift` | 同じ結果を待つ人の束・同時に走らせる数の枠(待ちの取り消しは待ちごとの id で) |
 | `Models/RecencyOrdered.swift`・`Models/CappedMemo.swift` | 使った順に手放す入れ物・上限で丸ごと忘れる控え |
 | `Models/UndoHistory.swift`・`Models/NavigationHistory.swift` | 取り消し / やり直しの積み場所・戻る / 進む |

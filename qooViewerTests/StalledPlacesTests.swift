@@ -575,7 +575,7 @@ struct StalledPlacesTests {
         let records = try TestItemRecords.make()
         let folder = places.stalled.deletingLastPathComponent()
         let memory = LastUsedFolderMemory(defaultsKey: "stalled-folder", defaults: suite.defaults)
-        await memory.remember(folder, records: records)
+        await memory.remember(PanelPlace(chosen: folder), records: records)
         #expect(await places.run { await memory.lastFolder(records: records) } == nil)
         let slow = Task { await FileSystem.$stalling.withValue(places.stall) { await memory.lastFolder(records: records) } }
         #expect(await eventuallyHere { places.stall.waitingCount == 2 })

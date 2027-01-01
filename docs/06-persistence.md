@@ -32,7 +32,7 @@
 | メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | SwiftData `CorpusBook`(行の窓口 `Records`、値は `CorpusBookRow`。本ごとに 1 行で、コレクションの本・スマートライブラリの本・探した対象フォルダの印を持つ。2026-12-16 の段 11 ―― 以前は Application Support/MetadataCorpus/corpus.json。起動の移し替えが表に無い本の行だけを足してファイルを消す ―― 2026-12-18 まで表が空のときだけ移していた) | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた)。付け替えは `BookRecordRelocator.apply`、ゴミ箱へ送った・消した本を外すのは `AppStores.fileSystemChangeSubscription`、外した対象フォルダの本は読みから除き、行は起動の片付け(`dropSmartLibraryBooks`)で消す |
 | フォルダ選択パネルの前回位置・固定の保存先 | UserDefaults(パス)+ 固定の保存先のブックマークだけ項目の記録(札 `.exportFolder`) | `LastUsedFolderMemory` | パネルの前回位置はパスだけ(以前はブックマークも書いていたが、読む所が無かった。起動時に消す) |
 | 環境設定で最後に開いていた画面 | UserDefaults | `SettingsNavigator.selectedPaneDefaultsKey` | ― |
-| コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら古いものから(調べる間隔は書き足した量で決める。`DiskCacheBudget` ―― ほかのディスクのキャッシュと同じ。2026-12-28 までは枚数)。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
+| コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら最後に使ったのが古いものから(書き込み・刈り込みは `DiskCache` ―― ほかのディスクのキャッシュと同じ)。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
 | サムネイル | `~/Library/Caches/...` | `ThumbnailDiskCache` | 既定 OFF、上限 200MB |
 | ファイルブラウザの絵 | `~/Library/Caches/<bundle id>/FileBrowserThumbnails/<2 文字>/<鍵のハッシュ>.jpg` | `FileBrowserThumbnailDiskCache` | **既定 ON**、上限 200MB(環境設定「キャッシュ」)。鍵はボリューム + inode + 更新日時 + サイズ(→ [15](15-file-browser.md#サムネイル段階-7a7b2026-09-14)) |
 | 本の構造とページ寸法 | `~/Library/Caches/...` | `BookPageListCache` | 環境設定「キャッシュ」で削除 |
@@ -452,7 +452,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 渡し忘れて、控えに元のパスの項目が残った ―― 同日のコードレビュー)。`bookID` をまとめて書き換える口(`applyBookRelocation` など)は
 `revision` を進めて控えを捨てる。
 
-保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarksNow(sharing:)`)を引く。
+保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarks(sharing:)`)を引く。
 記録は鍵と iノードを窓口の欄の索引で引く(段 6。2026-12-13〜段 5 はモデルの `#Index` と `#Predicate` の取得。`#Index` はスキーマを
 変えないために残す)ので、以前の各ストアの行の索引(`fileNodeIndex()` → `FileNodeIndex`、2026-10-05 の効率の監査 A5)は 2026-12-13 に外した。
 
@@ -602,9 +602,9 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 
 **ブックマークの解決と作成はメインの外で**(2026-10-11 の規約監査): `lastFolder(records:)` は `FileSystem.read(at:)` で解き
 (応答しなければ nil ―― 呼び出し側はパネルへ落とす。以前は 5 秒で諦め、眠っていた NAS だと決めてある保存先があるのにパネルが出た。
-待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileSystem` の上でブックマークを作る
-(どちらも async。パネルの前回位置の `remember(_:panelDirectory:)` はパスを書くだけ)。続けて選び直したときに遅い方が後から
-上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)。パネルの
+待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:records:)` も `FileSystem` の上でブックマークを作る
+(どちらも async。パネルの前回位置の `remember(_:)` はパスを書くだけ)。続けて選び直したときに遅い方が後から
+上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)。パネルを閉じた時点の場所は `PanelPlace(chosen:in:)` だけが読む。パネルの
 開始位置は解かずに記録したパスから作る(`panelStartFolder()`)。書き出しウインドウの「書き出す」ボタンの題は記憶があるかだけを見る
 (`hasRememberedFolder`。以前は描くたびにメインで解いていた)。
 

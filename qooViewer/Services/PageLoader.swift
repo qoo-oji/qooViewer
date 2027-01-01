@@ -575,9 +575,7 @@ actor PageLoader {
                 let data = isWhole
                     ? await rawData(for: source) : try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount)
                 guard let data else { continue }
-                let header = await Task.detached(priority: urgency == .soon ? .utility : .userInitiated) {
-                    ImageDecoder.headerInfo(of: data)
-                }.value
+                let header = await Task.offMain(priority: urgency == .soon ? .utility : .userInitiated) { ImageDecoder.headerInfo(of: data) }
                 if let header { return header }
             }
             return nil
@@ -650,10 +648,7 @@ actor PageLoader {
         // メモリにある間だけで、元ファイルから作る経路(thumbnail/gridThumbnail)が別途書く。
         let thumbnailDerivedFromPageImage: PagePixelBuffer?
         if let pageImage = imageCache.peek(forKey: pageCacheID) {
-            let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
-                pageImage.downscaled(toFit: maxPixelSize)
-            }
-            thumbnailDerivedFromPageImage = await task.value
+            thumbnailDerivedFromPageImage = await Task.offMain(priority: .userInitiated) { pageImage.downscaled(toFit: maxPixelSize) }
         } else {
             thumbnailDerivedFromPageImage = nil
         }
@@ -775,9 +770,9 @@ actor PageLoader {
             guard let rotation else { return (raw, fileExtension) }
             let orientation = PageRotation.orientation(for: rotation)
             // 回せなければ nil ―― 記録した向きを捨てて元の向きで出すことはしない。
-            return await Task.detached(priority: .userInitiated) {
+            return await Task.offMain(priority: .userInitiated) {
                 OrientationBaking.bakedForExport(raw, orientationOverride: orientation, asPNG: asPNG)
-            }.value.map { ($0, fileExtension) }
+            }.map { ($0, fileExtension) }
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
@@ -788,7 +783,7 @@ actor PageLoader {
         )
         // 向きを揃えられなければ投げる(2026-12-27): 違う向きのページを黙って出さない。2026-11-23 には、1 ページのために本全体を失敗させない
         // よう回す前の画像を出すと決めていたが、回せないのは壊れて復号できない画像と上限を超える画像だけと実測で分かった。
-        return try await Task.detached(priority: .userInitiated) {
+        return try await Task.offMain(priority: .userInitiated) {
             // 時計回りの回転と同じ変換の向きの指定(時計回り 90° は 6)。
             let orientation = OrientationBaking.orientation(forClockwiseRotation: parts.rotation)
             let data: Data?
@@ -803,7 +798,7 @@ actor PageLoader {
             }
             guard let data else { throw PDFImageExtractor.ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber) }
             return (data, format.fileExtension)
-        }.value
+        }
     }
 
     /// PDF でないページを書き出す形式。網越しのページの名前は仮のもの(exportableImageFileExtension(at:)のコメント)なので、中身
@@ -922,7 +917,7 @@ actor PageLoader {
             // 直近の数ページぶん持つ(StackNestSessions の型コメント)。取り消し(releaseAllResources)は Task の取り消しで届く。
             task = Task(priority: .utility) { [weak self] in
                 guard let data = try? await remote.pageData(at: entryPath, priority: .probe) else { return nil }
-                let header = await Task.detached(priority: .utility) { ImageDecoder.headerInfo(of: data) }.value
+                let header = await Task.offMain(priority: .utility) { ImageDecoder.headerInfo(of: data) }
                 guard let header else { return nil }
                 await self?.noteHeaderInfo(header, byteCount: data.count, for: source)
                 return (width: header.pixelWidth, height: header.pixelHeight)
@@ -1155,7 +1150,7 @@ actor PageLoader {
                         let pageID = page.id
                         let thumbnailCache = diskCaches.thumbnails
                         // 解析・デコードはactorの外で行う(pageSize(at:)と同じ理由)。
-                        let task = Task.detached(priority: .utility) { () -> ImageDecoder.HeaderInfo? in
+                        let header = await Task.offMain(priority: .utility) { () -> ImageDecoder.HeaderInfo? in
                             let header = ImageDecoder.headerInfo(of: data)
                             if let diskKey,
                                await !thumbnailCache.hasThumbnail(bookKey: diskKey, pageID: pageID),
@@ -1166,7 +1161,7 @@ actor PageLoader {
                             }
                             return header
                         }
-                        if let header = await task.value {
+                        if let header {
                             noteHeaderInfo(header, byteCount: data.count, for: page.source)
                             let size = (width: header.pixelWidth, height: header.pixelHeight)
                             notePageSize(size, for: page)
@@ -1816,10 +1811,7 @@ actor PageLoader {
     /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
     /// `nonisolated static`: actorの状態に触らないことを型で示す(actorの外で走らせるため)。
     private nonisolated static func renderBuffer(from image: CGImage) async -> PagePixelBuffer? {
-        let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
-            PagePixelBuffer(rendering: image)
-        }
-        return await task.value
+        await Task.offMain(priority: .userInitiated) { PagePixelBuffer(rendering: image) }
     }
 
     /// 画像ファイル・書庫の中の画像 1 枚のバイト列を(渡されていなければ)読み、`decode` に渡す。
@@ -1834,9 +1826,9 @@ actor PageLoader {
         guard let data = fetched, !Task.isCancelled else { return nil }
         let wantsHeader = Self.headerCacheKey(for: source).map { headerInfoCache[$0] == nil } ?? false
         let orientation = rotation.map(PageRotation.orientation(for:))
-        let (image, header) = await Task.detached(priority: .userInitiated) { () -> (Image?, ImageDecoder.HeaderInfo?) in
+        let (image, header) = await Task.offMain(priority: .userInitiated) { () -> (Image?, ImageDecoder.HeaderInfo?) in
             (decode(data, orientation), wantsHeader ? ImageDecoder.headerInfo(of: data) : nil)
-        }.value
+        }
         if let header { noteHeaderInfo(header, byteCount: data.count, for: source) }
         return image
     }
@@ -1848,7 +1840,7 @@ actor PageLoader {
     ///
     /// フォルダ内画像・アーカイブ内画像は、rawDataでバイト列を取り出したうえで、デコード自体
     /// (CPU負荷が高い)をactorの外のバックグラウンドタスクで行う。一方PDFのページ描画は、
-    /// CGPDFDocument/CGPDFPageというCore Graphicsの参照型をactorの外(Task.detached、
+    /// CGPDFDocument/CGPDFPageというCore Graphicsの参照型をactorの外(Task.offMain、
     /// @Sendableクロージャ)へ持ち出さずに使うため、actor内で直接CGImageまで作る
     /// (1ページ分の描画は画像デコードほど重くなく、actorを長時間ブロックする心配は小さい)。
     /// - Parameter prefetched: 呼び出し側が先に取り寄せたバイト列(網越しのページ。decodedPixels がデコードの枠を取る前に取る)。
@@ -1880,10 +1872,7 @@ actor PageLoader {
         // decodeTaskと同じくactorの外(バックグラウンドタスク)へ逃がし、他のページの
         // リクエストをここで足止めしないようにする。ContrastCorrector.applyはカラーページの
         // 判定・除外も内部で行うため、ここでは常に呼ぶだけでよい。
-        let correctionTask = Task.detached(priority: .userInitiated) { () -> CGImage in
-            ContrastCorrector.apply(to: decoded)
-        }
-        return await correctionTask.value
+        return await Task.offMain(priority: .userInitiated) { ContrastCorrector.apply(to: decoded) }
     }
 
     /// この本が持っている`ComicInfo.xml`を解析して返す(無ければnil)。

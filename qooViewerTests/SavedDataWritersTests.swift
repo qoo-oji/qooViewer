@@ -37,11 +37,11 @@ struct SavedDataWritersTests {
         let anchors = BookRowAnchors(bookmarkData: Data([1]))
 
         #expect(library.bookmarks.addBookmarks([], forBookID: bookID, anchors: anchors, recording: .kept) == 0)
-        #expect(ItemRecords(records: library.records).anchorsNow(for: [bookID])[bookID] == nil)
+        #expect(ItemRecords(records: library.records).anchors(for: bookID) == nil)
         // 対になる確認: 足せば手がかりも書く。
         library.bookmarks.addBookmarks(
             [BookmarkRow(bookID: bookID, pageIndex: 0, pageKey: "1", name: "一")], forBookID: bookID, anchors: anchors, recording: .kept)
-        #expect(ItemRecords(records: library.records).anchorsNow(for: [bookID])[bookID]?.bookmarkData == Data([1]))
+        #expect(ItemRecords(records: library.records).anchors(for: bookID)?.bookmarkData == Data([1]))
     }
 
     @Test("保存データの読み込みは、ブックマークをページそのもので比べる(番号が重なる別のページは足し、番号だけ古い同じページは足さない)")

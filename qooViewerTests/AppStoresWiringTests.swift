@@ -200,7 +200,7 @@ struct AppStoresWiringTests {
         }
         harness.defaults.set(places[1].path, forKey: "qooViewer.lastActiveBookPath")
         func bookmark(_ index: Int) -> String? {
-            records.anchorsNow(for: [places[index].path])[places[index].path]?.bookmarkData.map { String(decoding: $0, as: UTF8.self) }
+            records.anchors(for: [places[index].path])[places[index].path]?.bookmarkData.map { String(decoding: $0, as: UTF8.self) }
         }
         let moves = [
             FileSystemChange.Relocation(from: places[1], to: places[2]), .init(from: places[0], to: places[1]),
@@ -226,7 +226,7 @@ struct AppStoresWiringTests {
         let shelf = try harness.temporary.directory("shelf").standardizedFileURL
         let exports = try harness.temporary.directory("shelf/exports").standardizedFileURL
         let memory = LastUsedFolderMemory(defaultsKey: "qooViewer.pref.fixedExportFolderBookmark.epub", defaults: harness.defaults)
-        await memory.remember(exports, panelDirectory: shelf, records: records)
+        await memory.remember(PanelPlace(chosen: exports, seen: shelf), records: records)
         let favorite = stores.favoriteLocations.add(exports).id
 
         let inApp = harness.temporary.file("shelf-2").standardizedFileURL
@@ -264,7 +264,7 @@ struct AppStoresWiringTests {
         records.register(first.path, anchors: BookRowAnchors(bookmarkData: Data("1".utf8)), owner: .folderSetting)
         await stores.receiveFoundMoves([.init(from: place, to: third), .init(from: first, to: place)]).done?.value
         #expect(stores.metadataStore.metadata(forBookID: book.id)?.title == "T")
-        #expect(records.anchorsNow(for: [third.path])[third.path]?.bookmarkData == nil)
+        #expect(records.anchors(for: third.path)?.bookmarkData == nil)
     }
 
     @Test("本として開いて見つけたフォルダの移動にも、同じフォルダのよく使う項目・固定の保存先が付いていく")
@@ -277,7 +277,7 @@ struct AppStoresWiringTests {
         let moved = harness.temporary.file("moved").standardizedFileURL
         try FixtureFolder.make(at: folder, pages: [.init("p1.png", number: 1)])
         let memory = LastUsedFolderMemory(defaultsKey: "qooViewer.pref.fixedExportFolderBookmark.epub", defaults: harness.defaults)
-        await memory.remember(folder, records: records)
+        await memory.remember(PanelPlace(chosen: folder), records: records)
         stores.favoriteLocations.add(folder)
         let anchors = BookRowAnchors.probe(folder)
         _ = stores.metadataStore.upsert(bookID: folder.path, author: "", title: "T", series: "", seriesIndex: "", anchors: anchors)

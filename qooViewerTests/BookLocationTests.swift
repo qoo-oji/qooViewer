@@ -222,6 +222,6 @@ extension BookLocationTests {
         let expected = FileNodeIdentifier.current(for: trashed)
         #expect(found.map { $0?.isFound } == [true, false])
         #expect(found[0]?.identifier == expected)
-        #expect(records.anchorsNow(for: [book.path])[book.path]?.fileNodeIdentifier == expected)
+        #expect(records.anchors(for: book.path)?.fileNodeIdentifier == expected)
     }
 }

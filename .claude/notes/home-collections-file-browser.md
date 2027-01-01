@@ -97,7 +97,7 @@ fails; not replaced at all if it cannot be trashed). A move across volumes erase
 second way to write, name, check or clean up — extend this one. `ReplaceBackupJournal` / `ReplaceBackupRecovery` only restore what versions up to 1.94
 left behind (skipped under tests); nothing writes new records. SMB, measured on a NAS: write with `F_NOCACHE` (not `COPYFILE_NOCACHE`: macOS 26.4+ only) or modification dates
 turn into "now", and open read-write before `F_FULLFSYNC` (a read-only handle gets EACCES); disposable volumes do not show either (`.claude/skills/drive-app/references/network-and-volumes.md`). Anything that deletes a tree item by item lists names with `readdir`
-(`FileItems.directoryEntryNames`, `Services/FileItems/`; it throws when `readdir` fails partway — never treat that as an empty or shorter folder): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
+(`FileAccess.allNames`, `Services/FileSystem/Listing.swift`; it throws when `readdir` fails partway — never treat that as an empty or shorter folder): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such
 experiments on FAT/exFAT disk images from parallel agents. A recursive delete refuses *before* deleting anything it could not finish
 (`FileItems.changeRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then

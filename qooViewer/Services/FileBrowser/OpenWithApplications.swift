@@ -215,10 +215,25 @@ final class OpenWithApplications {
         }
     }
 
-    /// 失敗を知らせる題(「“%@”で開けませんでした」)。名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中を
-    /// メインで読まない。`applications(for:isDirectory:isPackage:)` と同じ扱い)。
-    static func failureTitle(application: URL, locale: Locale) -> String {
-        locale.text("The items couldn’t be opened with “%@”.", shared.details[application.path]?.name ?? nameFromFileName(application))
+    /// 選んだアプリで開く。スコープを開けたまま渡し(ホームの本の許可はブックマークが持つことがある)、アプリが受け取り終えてから閉じる。
+    /// - Parameter onFailure: 開けなかったことを知らせる(題と説明)。アプリの起動を待つ間に、頼んだ画面が消えていることがある。
+    static func open(
+        _ urls: [URL], withApplicationAt application: URL, locale: Locale, onFailure: @escaping @MainActor (String, String) -> Void
+    ) {
+        let scope = FileSystem.beginAccess(urls)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        Task {
+            defer { scope.end() }
+            do {
+                _ = try await NSWorkspace.shared.open(urls, withApplicationAt: application, configuration: configuration)
+            } catch {
+                // 名前はメインの外で読んで覚えたもの、無ければファイル名から(アプリの中をメインで読まない。
+                // `applications(for:isDirectory:isPackage:)` と同じ扱い)。
+                let name = shared.details[application.path]?.name ?? nameFromFileName(application)
+                onFailure(locale.text("The items couldn’t be opened with “%@”.", name), error.localizedDescription)
+            }
+        }
     }
 
     /// 並べ方の本体(テストのための口)。

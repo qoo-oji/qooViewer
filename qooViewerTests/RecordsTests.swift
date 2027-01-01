@@ -411,7 +411,7 @@ struct RecordsTests {
         for (key, byte) in [("/books/layout", 0x01), ("/books/mark", 0x02), ("/books/meta", 0x03), ("/books/item", 0x04)] as [(String, UInt8)] {
             #expect(records.recordForTesting(key)?.bookmarkData == Data([byte]), "\(key) の手がかり")
         }
-        #expect(records.anchorsNow(for: ["/books/batch-a"])["/books/batch-a"]?.bookmarkData == marked)
+        #expect(records.anchors(for: ["/books/batch-a"])["/books/batch-a"]?.bookmarkData == marked)
         #expect(records.recordForTesting("/books/batch-b")?.owners == ",bookmark,")
         #expect(records.recordForTesting("/books/batch-b")?.bookmarkData == nil)
     }

@@ -142,7 +142,7 @@ enum LibraryImportExportService {
                         .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
                     guard !bookmarks.isEmpty else { continue }
                     // この本の識別子と名前は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-                    let anchors = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]
+                    let anchors = stores.bookmarks.itemRecords.anchors(for: group.bookID)
                     var fileNodeIdentifier = anchors?.fileNodeIdentifier
                     guard let book = await loadBook(
                         bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
@@ -220,7 +220,7 @@ enum LibraryImportExportService {
                 // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
                 var entries: [ExportedBookLayoutEntry] = []
                 // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-                let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
+                let anchors = stores.layouts.records.anchors(for: Array(stores.layouts.layoutBookIDs))
                 for bookID in stores.layouts.layoutBookIDs {
                     let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
                     let overrides = stores.layouts.pageOverrides(forBookID: bookID)
@@ -268,7 +268,7 @@ enum LibraryImportExportService {
             // 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
             let rows = stores.metadata.allMetadata()
             // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
-            let anchors = stores.metadata.records.anchorsNow(for: rows.map(\.bookID))
+            let anchors = stores.metadata.records.anchors(for: rows.map(\.bookID))
             file.metadata = rows
                 .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
                 // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
@@ -296,7 +296,7 @@ enum LibraryImportExportService {
             var missing: [(path: [Int], bookID: String)] = []
             var libraries: [ExportedLibrary] = []
             // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-            let anchors = stores.collections.records.anchorsNow(for: Array(stores.collections.knownBookIDs))
+            let anchors = stores.collections.records.anchors(for: Array(stores.collections.knownBookIDs))
             for library in stores.collections.libraries {
                 var collections: [ExportedCollection] = []
                 // 並びそのものには指定を効かせない(applyingPins: false)。ここは差分を取りやすく
@@ -350,7 +350,7 @@ enum LibraryImportExportService {
             var entries: [ExportedBookReadingState] = []
             var missing: [(index: Int, bookID: String)] = []
             // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-            let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
+            let anchors = stores.layouts.records.anchors(for: states.map(\.bookID))
             for state in states {
                 let identifier = anchors[state.bookID]?.fileNodeIdentifier
                 if identifier == nil { missing.append((entries.count, state.bookID)) }

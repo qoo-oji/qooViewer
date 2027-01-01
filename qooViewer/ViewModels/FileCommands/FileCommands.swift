@@ -711,7 +711,7 @@ final class CreateFolderCommand: FileCommand {
         // 一覧は `readdir` で(`contentsOfDirectory` は `._*` を黙って省くので、exFAT などで `._` だけが残ったフォルダを空とみなして
         // ゴミ箱へ送った ―― .claude/rules/changing-user-files.md。2026-10-11 の規約監査)。
         let listing: Result<Bool, any Error> = await FileSystem.run { access in
-            Result { try FileItems.directoryEntryNames(target, access: access).isEmpty }
+            Result { try access.allNames(in: target).isEmpty }
         }
         let isEmpty: Bool
         switch listing {

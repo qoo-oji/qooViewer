@@ -439,6 +439,21 @@ struct FileSystemChangeTests {
         #expect(fixture.clipboard.paths.isEmpty)
     }
 
+    @Test("文字をコピーすると、ペーストボードの中身が替わり、カットの記憶もその場で下りる")
+    func copyingTextDropsTheCutMemory() {
+        let clipboard = FileCutClipboard()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        clipboard.write([URL(fileURLWithPath: "/tmp/a.txt") as NSURL], to: pasteboard, cutting: ["/tmp/a.txt"])
+        #expect(clipboard.paths == ["/tmp/a.txt"])
+
+        clipboard.write(["a.txt\nb.txt" as NSString], to: pasteboard)
+
+        #expect(clipboard.paths.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "a.txt\nb.txt")
+        #expect(!FileURLTransfer.hasFileURLs(in: pasteboard))
+    }
+
     /// カットの記憶は `standardizedFileURL` の書き方(`/var/…`)、知らせは実体の書き方(`/private/var/…`)。書き方が違っても
     /// 外れた項目として下ろす(2026-10-04。サンドボックス無しで走る CI だけで `partlyDisplacedCutIsForgottenAsAWhole` が落ちた ――
     /// 手元はコンテナの tmp でリンクを含まない)。
@@ -447,7 +462,7 @@ struct FileSystemChangeTests {
         let clipboard = FileCutClipboard()
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        clipboard.set(["/var/folders/qv/T/root/a.txt", "/var/folders/qv/T/root/inner"], on: pasteboard)
+        clipboard.write([], to: pasteboard, cutting: ["/var/folders/qv/T/root/a.txt", "/var/folders/qv/T/root/inner"])
         let change = FileSystemChange(relocations: [
             .init(from: URL(fileURLWithPath: "/private/var/folders/qv/T/root/a.txt"), to: URL(fileURLWithPath: "/private/var/folders/qv/T/root/b.txt"))
         ])

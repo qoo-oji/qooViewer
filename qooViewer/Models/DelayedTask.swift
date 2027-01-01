@@ -22,13 +22,15 @@ extension Task where Success == Void, Failure == Never {
 }
 
 nonisolated extension Task where Success == Never, Failure == Never {
-    /// 途中で打ち切れる計算をメインの外でする。`Task.detached` は外側の取り消しを受け継がないので、手で渡す
-    /// (`work` は `Task.isCancelled` を見る)。
-    static func offMain<Value: Sendable>(
-        priority: TaskPriority, _ work: @escaping @Sendable () async -> Value
-    ) async -> Value {
-        let task = Task<Value, Never>.detached(priority: priority) { await work() }
-        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    /// 呼んだ側(メイン・actor)の外で計算し、終わりを待つ。`Task.detached` は外側の取り消しを受け継がないので、手で渡す
+    /// (途中で打ち切れる計算は、`work` が `Task.isCancelled` を見る)。
+    static func offMain<Value: Sendable, Problem: Error>(
+        priority: TaskPriority, _ work: sending @escaping () async throws(Problem) -> Value
+    ) async throws(Problem) -> Value {
+        let task = Task<Result<Value, Problem>, Never>.detached(priority: priority) {
+            do throws(Problem) { return .success(try await work()) } catch { return .failure(error) }
+        }
+        return try await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }.get()
     }
 
     /// `interval` おきに `condition` を見に行き、真になるか取り消されるまで待つ。終わりの知らせが来ない相手(押したままのボタン・

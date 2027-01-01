@@ -288,6 +288,28 @@ struct CollectionTileImageStoreTests {
         #expect(fileCount(in: harness.directory) == 2)
     }
 
+    @Test("容量の上限を超えたら、作った順ではなく、最後に使ったのが古いものから捨てる")
+    func trimmingDropsTheLeastRecentlyUsedSheets() async throws {
+        let harness = try makeHarness("tiles-trim")
+        var requests: [CollectionTileImageRequest] = []
+        for (number, daysAgo) in [(UInt8(1), 9.0), (2, 8), (3, 7)] {
+            let request = try await makeRequest(harness, numbers: [number])
+            #expect(await harness.tiles.image(for: request, pixelSize: 256) != nil)
+            let file = harness.directory.appendingPathComponent(CollectionTileImageStore.entryName(for: request))
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: -daysAgo * 86400)], ofItemAtPath: file.path)
+            requests.append(request)
+        }
+        // 開き直した後(メモリには無い)、いちばん前に作ったものを使う。
+        let reopened = CollectionTileImageStore(coverStore: harness.covers, folder: DocumentFolder(testRoot: harness.directory))
+        #expect(await reopened.image(for: requests[0], pixelSize: 256) != nil)
+
+        await reopened.configure(isEnabled: true, maxTotalBytes: await reopened.totalBytes() - 1)
+
+        let left = try FileManager.default.contentsOfDirectory(atPath: harness.directory.path)
+        #expect(Set(left) == Set([requests[0], requests[2]].map(CollectionTileImageStore.entryName)))
+    }
+
     // MARK: - 後始末
 
     @Test("invalidate は、そのコレクションの札をディスクからもメモリからも捨てる")

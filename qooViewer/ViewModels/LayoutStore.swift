@@ -767,7 +767,7 @@ final class LayoutStore: ObservableObject {
         let data: Data
         if let legacy {
             data = legacy
-        } else if let path = settings.externalCoverPath, let recorded = await records.anchors(for: path)?.bookmarkData {
+        } else if let path = settings.externalCoverPath, let recorded = records.anchors(for: path)?.bookmarkData {
             data = recorded
         } else {
             return nil
@@ -779,7 +779,8 @@ final class LayoutStore: ObservableObject {
         if let legacy, let url, let entry = settingsEntry(forBookID: bookID),
            entry.row.externalCoverPath == nil, entry.row.externalCoverBookmarkData == legacy {
             // 以前の列から記録への移し替え(新しい痕跡ではない)なので、記録する側で書く。
-            records.register(url.path, anchors: BookRowAnchors(bookmarkData: legacy), owner: .externalCover, recording: .kept)
+            records.register(url.path, anchors: BookRowAnchors(bookmarkData: legacy), owner: .externalCover, recording: .kept,
+                             precedence: .recorded)
             // 今すぐ保存する(記録の登録も一緒に)。更新日は進めない(以前と同じ)。
             rows.update(BookLayoutRow.self, id: entry.id, recording: .kept) { row in
                 row.externalCoverPath = url.path

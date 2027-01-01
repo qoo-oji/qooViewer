@@ -492,14 +492,7 @@ final class RecentFilesStore: ObservableObject {
             }
             rows.delete(removing)
             // 移った先のパスへブックマークを(記録が持たない鍵にだけ。札も付ける)。
-            if !carrying.isEmpty {
-                let known = records.anchorsNow(for: Array(carrying.keys))
-                var registering: [String: BookRowAnchors?] = [:]
-                for (path, bookmark) in carrying {
-                    registering[path] = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: bookmark) : .some(nil)
-                }
-                records.register(registering, owner: .history, recording: .kept)
-            }
+            records.register(carrying.mapValues { BookRowAnchors(bookmarkData: $0) }, owner: .history, recording: .kept, precedence: .recorded)
             trimToLimit()
             publish(stored())
         }

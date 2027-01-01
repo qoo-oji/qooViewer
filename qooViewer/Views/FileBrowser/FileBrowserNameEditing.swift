@@ -15,7 +15,7 @@ import AppKit
 /// `FileBrowserNameClickRename` が持つ、(2) 始める直前に `canBegin` で確かめる、(3) 編集中に届いた一覧から項目が消えていたら
 /// `FileBrowserPaneDisplay.holdsSyncWhileEditing` で編集を取りやめる、の 3 つをリスト・アイコンの両方に入れた。ツリーは名前を編集しない。
 enum FileBrowserNameEditing {
-    /// 名前の編集を始めてよいか(ディスクのほかの条件)。ディスクにまだあるかは `itemExists(at:)` で、メインの外で確かめる ―― 両方の
+    /// 名前の編集を始めてよいか(ディスクのほかの条件)。ディスクにまだあるかは `FileBrowserNameEditCheck` が、メインの外で確かめる ―― 両方の
     /// 一覧は、この判定を通った後に確かめを待ち、答えが来てからもう一度この判定を通して始める(答えの前に一覧が変わった・ほかの操作が
     /// 入ったら始めない。計画 fs-commonization の表 2 の 3 ―― 以前はローカルのボリュームでだけメインで lstat し、ネットワークでは確かめなかった)。
     /// - Parameters:
@@ -31,23 +31,18 @@ enum FileBrowserNameEditing {
         // 画面が状態に追いついている(一覧の取り込みを待たせている間の古い行ではない)。
         return state.currentFolder == displayedFolder && state.entry(withID: entry.id) != nil
     }
-
-    /// 項目がディスクにまだあるか(一覧の読み直しより先に、ディスクから消えた・移った ―― ドラッグで移した直後など)。リンクは辿らない
-    /// (壊れたリンクもリンクとしてはある)。**メインの外で**確かめる(応答しない共有では答えが来ず、編集が始まらないだけ)。
-    nonisolated static func itemExists(at url: URL) async -> Bool {
-        await FileSystem.run { access in access.exists(url, followingLinks: false) }
-    }
 }
 
 /// 名前の編集を始める前の、ディスクにまだあるかの確かめ(リストとアイコン表示が 1 つずつ持つ。2026-12-18 の E8 ―― 2 つの表示が同じ
-/// 確かめ方をそれぞれ書いていた)。確かめはメインの外で(`FileBrowserNameEditing.itemExists`)、答えの後に呼び出し側の判定を
+/// 確かめ方をそれぞれ書いていた)。確かめはメインの外で、答えの後に呼び出し側の判定を
 /// もう一度通してから始める(答えの前に一覧が変わった・ほかの操作が入ったら始めない)。
 @MainActor
 final class FileBrowserNameEditCheck {
     /// 答えを待っている確かめ(テストが待つ)。
     private(set) var task: Task<Void, Never>?
-    /// 項目がディスクにまだあるか(テストで差し替える)。
-    var itemExists: @Sendable (URL) async -> Bool = FileBrowserNameEditing.itemExists(at:)
+    /// 項目がディスクにまだあるか(テストで差し替える)。一覧の読み直しより先に、ディスクから消えた・移ったことがある(ドラッグで移した
+    /// 直後など)。リンクは辿らない(壊れたリンクもリンクとしてはある)。応答しない共有では答えが来ず、編集が始まらないだけ。
+    var itemExists: @Sendable (URL) async -> Bool = { url in await FileSystem.run { access in access.exists(url, followingLinks: false) } }
 
     /// - Parameters:
     ///   - recheck: 答えの後に、その項目の今の位置を判定し直す(始めてはいけなければ nil)。

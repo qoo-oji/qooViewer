@@ -289,7 +289,7 @@ final class FileBrowserActions {
         // どれかがマウントポイントそのものか、配下にマウントポイントを含むか。
         let mounts = FileSystem.volumes()
         if entries.contains(where: {
-            FileItems.containsMountPoint(path: $0.url.path, mounts: mounts) || FileItems.isProtectedLocation($0.url)
+            mounts.containsMountPoint(atOrUnder: $0.url.path) || FileItems.isProtectedLocation($0.url)
         }) { return false }
         // どれかが、中身を変えられない表示中のフォルダの中の項目か。
         guard let state, !state.isCurrentFolderWritable, let folder = state.currentFolder else { return true }
@@ -321,9 +321,7 @@ final class FileBrowserActions {
         // 載せない(ペーストは淡色になる)ので、前のカットの覚えも捨てる。
         guard let state, !entries.isEmpty else { return }
         let pasteboard = state.operations.pasteboard
-        pasteboard.clearContents()
-        pasteboard.setString(FileBrowserOperations.pathnames(of: entries.map(\.url)), forType: .string)
-        state.cutClipboard.set([], on: pasteboard)
+        state.cutClipboard.write([FileBrowserOperations.pathnames(of: entries.map(\.url)) as NSString], to: pasteboard)
         state.refreshPasteboardState()
     }
 

@@ -259,7 +259,7 @@ enum ExportDestinationPanel {
             startingAt: format.lastUsedFolder.folderPanelStartDirectory(current: startingAt)
         )
         guard let folder = await WindowSheet.chooseURLs(panel, for: window)?.first else { return nil }
-        format.lastUsedFolder.remember(folder, panelDirectory: panel.directoryURL)
+        format.lastUsedFolder.remember(PanelPlace(chosen: folder, in: panel))
         return folder
     }
 }
