@@ -62,7 +62,7 @@ final class InMemoryLibrary {
     //
     // どれも `UserDefaults` に載っているので、**このライブラリ専用の領域(suite)**を渡す。
     // 既定(`.standard`)のままだと、テストが利用者のスマートコレクション・よく使う項目・
-    // 自動リネームの規則・環境設定を書き換えてしまう(CLAUDE.md: テストは共有の状態に触らない)。
+    // 自動リネームの規則・環境設定を書き換えてしまう(.claude/rules/tests-and-verification-ports.md: テストは共有の状態に触らない)。
     let smartLibrary: SmartLibraryStore
     let favoriteLocations: FavoriteLocationStore
     let autoRename: AutoRenameStore

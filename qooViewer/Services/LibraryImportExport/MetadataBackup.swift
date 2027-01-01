@@ -27,11 +27,11 @@ extension LibraryImportExportService {
         // ディスクI/Oになる(BookMetadataStore.upsertAll(_:)のコメント参照)。
         // 他のカテゴリと同じく、ファイルノード識別子による照合を優先し、解決できた場合は
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め、
-        // 解決はまとめて FileSystem の上で(`locateAll`)。
+        // 解決はまとめて FileSystem の上で(`StoredBookLocator`)。
         let follower = BookIDFollower()  // 書くまでに移った本は、移った先へ
-        let located = await locateAll(await gatherHints(
-            entries.map { ($0.bookID, $0.fileNodeIdentifier) }, records: stores.layouts.records
-        ), identifies: false)
+        let located = await StoredBookLocator.check(
+            entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
+        ).map(\.status.trackedURL)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
         // 「足す」で変えない行・記録するかは、書く直前に決める(合間にメインを譲るので、その間に利用者が手を入れうる)。
@@ -39,12 +39,8 @@ extension LibraryImportExportService {
             var rows: [BookMetadataStore.BatchEntry] = []
             var sourceImported = Set<String>()
             for (entry, found) in batch {
-                let bookID = follower.current(of: found?.url.path ?? entry.bookID)
-                let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-                guard recording == .kept else {
-                    summary.secretFolderSkippedBookIDs.insert(bookID)
-                    continue
-                }
+                let bookID = follower.current(of: found?.path ?? entry.bookID)
+                guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
                 // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
                 // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
                 // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
@@ -54,7 +50,7 @@ extension LibraryImportExportService {
                 rows.append(BookMetadataStore.BatchEntry(bookID: bookID, values: entry.values,
                                                           fieldsVersion: entry.importedFieldsVersion,
                                                           state: entry.importedState, recording: recording))
-                if let url = found?.url, url.path == bookID { locatorTargets[bookID] = url }
+                if let url = found, url.path == bookID { locatorTargets[bookID] = url }
                 if entry.importedSourceMetadata == true { sourceImported.insert(bookID) }
             }
             // ファイルの書誌を取り込み済みの印(行の値とは別に持つので、書いた後で立てる)は、区切りごとに立てる ―― 最後にまとめて

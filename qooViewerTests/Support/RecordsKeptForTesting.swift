@@ -29,13 +29,13 @@ extension Records {
 
 extension ItemRecords {
     @discardableResult
-    func register(_ key: String, anchors: BookRowAnchors?, owner: Owner, replacesIdentifier: Bool = false) -> Bool {
-        register(key, anchors: anchors, owner: owner, recording: .kept, replacesIdentifier: replacesIdentifier)
+    func register(_ key: String, anchors: BookRowAnchors?, owner: Owner, precedence: Precedence = .incoming) -> Bool {
+        register(key, anchors: anchors, owner: owner, recording: .kept, precedence: precedence)
     }
 
     @discardableResult
-    func register(_ entries: [String: BookRowAnchors?], owner: Owner, replacesIdentifier: Bool = false) -> Bool {
-        register(entries, owner: owner, recording: .kept, replacesIdentifier: replacesIdentifier)
+    func register(_ entries: [String: BookRowAnchors?], owner: Owner, precedence: Precedence = .incoming) -> Bool {
+        register(entries, owner: owner, recording: .kept, precedence: precedence)
     }
 
     func backfill(_ key: String, identifier: FileNodeIdentifier) { backfill(key, identifier: identifier, recording: .kept) }
@@ -46,7 +46,7 @@ extension DocumentFolder {
         try FileSystem.onCurrentThread { try write(data, as: name, recording: .kept, creatingFolders: creatingFolders, using: $0) }
     }
 
-    func saveLatest(_ name: String, make: @escaping @Sendable () throws -> DocumentSave,
+    @MainActor func saveLatest(_ name: String, make: @escaping @Sendable () throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
         saveLatest(name, recording: .kept, make: { _ in try make() }, done: done)
     }
@@ -221,11 +221,13 @@ extension LayoutStore {
     }
 
     func setPageLayoutState(for book: MangaBook, pageKey: String, state: PageLayoutState?) {
-        setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: .kept)
+        guard let state else { return clearPageLayoutStates(for: book, pageKeys: [pageKey]) }
+        setPageLayoutStates(for: book, [pageKey: state])
     }
 
+    /// 並びは固定しない(固定も確かめるテストは、アプリと同じく `allPageKeys` を渡す)。
     func setPageLayoutStates(for book: MangaBook, _ changes: [String: PageLayoutState]) {
-        setPageLayoutStates(for: book, changes, recording: .kept)
+        setPageLayoutStates(for: book, changes, allPageKeys: [], recording: .kept)
     }
 
     func applyImportedLayout(

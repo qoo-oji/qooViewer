@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import Synchronization
 import Testing
 
 @testable import qooViewer
@@ -136,7 +137,101 @@ struct FileSystemChangeTests {
         #expect(received.first?.relocatedPath(for: "/v/a") == "/v/c")
     }
 
+    @Test("箱は、前の付け替えが済むまで次を配らずに溜め、済んだら起きた順のまま 1 つにまとめて配る。flush は待たない")
+    func centerWaitsForTheRelocationBeforeDelivering() async {
+        let center = FileSystemChangeCenter()
+        let relocating = OneShotSignal(), delivered = OneShotSignal()
+        var received: [[String]] = []
+        let subscription = center.changes.sink { change in
+            received.append(change.relocations.map(\.to.lastPathComponent))
+            // 受け手(`BookRecordRelocator.apply`)と同じく、配られたその場で列に並べる。最初の 1 回だけ、済むのを遅らせる。
+            let isFirst = received.count == 1
+            center.relocations.add { if isFirst { #expect(await relocating.wait()) } }
+            if change.relocations.last?.to.lastPathComponent == "last" { delivered.fire() }
+        }
+        defer { subscription.cancel() }
+        func report(_ name: String) {
+            center.report(FileSystemChange(relocations: [
+                .init(from: URL(fileURLWithPath: "/v/old-\(name)"), to: URL(fileURLWithPath: "/v/\(name)")),
+            ]))
+        }
+
+        report("a")
+        #expect(await eventuallyHere { received.count == 1 })
+        // 付け替えが済まない間に、回を分けて届いたぶんは配らない。
+        for name in ["b", "c"] {
+            report(name)
+            // 待ち: 周回 ―― 知らせを配る番が回ってきても、配られないことを見る。
+            for _ in 0..<5 { await Task.yield() }
+        }
+        #expect(received == [["a"]])
+        // 操作を終えた側は待たずに配れる。
+        center.flush()
+        #expect(received == [["a"], ["b", "c"]])
+        report("d")
+        report("last")
+        relocating.fire()
+        #expect(await delivered.wait())
+        #expect(received == [["a"], ["b", "c"], ["d", "last"]])
+    }
+
     // MARK: エンジン
+
+    @Test("一括リネームとその取り消しは、終わりを待たずに、1 件済むごとに知らせる(途中で落ちても、済んだ分の付け替えが進んでいる)")
+    func bulkRenameReportsEachItem() async throws {
+        let temporary = try TemporaryDirectory("fs-change-bulk")
+        let root = try temporary.directory("root")
+        let items = try (0..<5).map { index in
+            let url = root.appendingPathComponent("a\(index).txt")
+            try Data("a".utf8).write(to: url)
+            return url
+        }
+        let received = Mutex<[String]>([])
+        let service = FileItems(changeObserver: { change in
+            received.withLock { $0.append(change.relocations.map(\.to.lastPathComponent).joined(separator: ",")) }
+        })
+        let command = BulkRenameFileCommand(
+            renames: items.enumerated().map { (item: $1, newName: "b\($0).txt") }, fileOps: service)
+
+        _ = try await command.execute(in: nil)
+        #expect(received.withLock { $0 } == (0..<5).map { "b\($0).txt" })
+        _ = try await command.undo(in: FileCommandContext())
+        #expect(received.withLock { Array($0.dropFirst(5)) } == (0..<5).reversed().map { "a\($0).txt" })
+    }
+
+    @Test("移動・コピー・フォルダの結合・ゴミ箱から戻す操作も、終わりを待たずに、1 件済むごとに知らせる。置き換えた項目の分は、その 1 件と同じ知らせに入る")
+    func transfersReportEachItem() async throws {
+        let temporary = try TemporaryDirectory("fs-change-each")
+        let source = try temporary.directory("source"), destination = try temporary.directory("destination")
+        for path in ["source/a.txt", "source/b.txt", "source/Book/1.jpg", "source/Book/2.jpg", "destination/a.txt"] {
+            let url = temporary.file(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(path.utf8).write(to: url)
+        }
+        _ = try temporary.directory("copies/Book")
+        /// 知らせ 1 回ぶん: 移った・できた・置き換えてゴミ箱へ送った・ゴミ箱から戻した項目の名前。
+        let received = Mutex<[[[String]]]>([])
+        let service = FileItems(
+            environment: .pseudoTrash(at: try temporary.directory("PseudoTrash")),
+            changeObserver: { change in
+                let places = [change.relocations.map(\.to), change.created, change.replacedIntoTrash.map(\.from), change.returnedFromTrash.map(\.to)]
+                received.withLock { $0.append(places.map { $0.map(\.lastPathComponent) }) }
+            })
+        func taken() -> [[[String]]] { received.withLock { value in defer { value = [] }; return value } }
+        let files = ["a.txt", "b.txt"].map { source.appendingPathComponent($0) }
+
+        _ = try await service.transfer(files, to: try temporary.directory("copies"), .copy)
+        #expect(taken() == [[[], ["a.txt"], [], []], [[], ["b.txt"], [], []]])
+        _ = try await service.transfer(
+            [source.appendingPathComponent("Book")], to: temporary.file("copies"), .copy, options: TransferOptions(conflictPolicy: .merge))
+        #expect(taken() == [[[], ["1.jpg"], [], []], [[], ["2.jpg"], [], []]])
+        let moved = try await service.transfer(files, to: destination, .move, options: TransferOptions(conflictPolicy: .replace))
+        #expect(taken() == [[["a.txt"], [], ["a.txt"], []], [["b.txt"], [], [], []]])
+        let trashed = try await service.moveToTrash(moved.receipts.map(\.destination))
+        _ = taken()
+        _ = await service.restoreFromTrash(trashed.receipts)
+        #expect(taken() == [[[], ["a.txt"], [], ["a.txt"]], [[], ["b.txt"], [], ["b.txt"]]])
+    }
 
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")
     func serviceReportsEveryKindOfChange() async throws {
@@ -344,6 +439,21 @@ struct FileSystemChangeTests {
         #expect(fixture.clipboard.paths.isEmpty)
     }
 
+    @Test("文字をコピーすると、ペーストボードの中身が替わり、カットの記憶もその場で下りる")
+    func copyingTextDropsTheCutMemory() {
+        let clipboard = FileCutClipboard()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        clipboard.write([URL(fileURLWithPath: "/tmp/a.txt") as NSURL], to: pasteboard, cutting: ["/tmp/a.txt"])
+        #expect(clipboard.paths == ["/tmp/a.txt"])
+
+        clipboard.write(["a.txt\nb.txt" as NSString], to: pasteboard)
+
+        #expect(clipboard.paths.isEmpty)
+        #expect(pasteboard.string(forType: .string) == "a.txt\nb.txt")
+        #expect(!FileURLTransfer.hasFileURLs(in: pasteboard))
+    }
+
     /// カットの記憶は `standardizedFileURL` の書き方(`/var/…`)、知らせは実体の書き方(`/private/var/…`)。書き方が違っても
     /// 外れた項目として下ろす(2026-10-04。サンドボックス無しで走る CI だけで `partlyDisplacedCutIsForgottenAsAWhole` が落ちた ――
     /// 手元はコンテナの tmp でリンクを含まない)。
@@ -352,7 +462,7 @@ struct FileSystemChangeTests {
         let clipboard = FileCutClipboard()
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
-        clipboard.set(["/var/folders/qv/T/root/a.txt", "/var/folders/qv/T/root/inner"], on: pasteboard)
+        clipboard.write([], to: pasteboard, cutting: ["/var/folders/qv/T/root/a.txt", "/var/folders/qv/T/root/inner"])
         let change = FileSystemChange(relocations: [
             .init(from: URL(fileURLWithPath: "/private/var/folders/qv/T/root/a.txt"), to: URL(fileURLWithPath: "/private/var/folders/qv/T/root/b.txt"))
         ])

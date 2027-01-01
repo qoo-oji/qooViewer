@@ -119,7 +119,7 @@ nonisolated enum BookLoader {
         }
 
         let limits = NestedArchiveResolver.Limits.standard(inMemoryBytes: nestedArchiveMemoryLimitBytes)
-        // 走査はブロッキングする I/O なので FileSystem の上で(CLAUDE.md「Blocking file I/O goes through FileSystem」。2026-10-06 の応答性の点検
+        // 走査はブロッキングする I/O なので FileSystem の上で(CLAUDE.md。2026-10-06 の応答性の点検
         // R7 ―― 以前は `Task.detached` で、応答しない共有の本を開くと協調スレッドプールのスレッドを 1 本塞いだ。プールが尽きると
         // 無関係な Task まで止まり、読み込み中の札の時限(`Task.sleep`)も発火しなくなる)。呼び出し側の Task(BookOpening.openTask)の
         // 中止は FileSystem が中の `Cancellation` へ橋渡しし、走査は区切りごとに `checkLoadCancellation()` で見る(以前の `Task.detached` は

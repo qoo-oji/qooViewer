@@ -164,15 +164,10 @@ struct CacheSettingsView: View {
         // 画面を開いたとき、設定を変えたとき、削除したときに測り直す。
         .task(id: usageTaskID) {
             pageLists.bytes = await BookPageListCache.shared.totalBytes()
+            // トグルや上限の変更による削除・刈り込みが済んでから測る(AppPreferences.diskCacheConfigurations)。
+            await preferences.diskCacheConfigurations.thumbnails.settle()
             thumbnails.bytes = await ThumbnailDiskCache.shared.totalBytes()
-            fileBrowserThumbnails.bytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
-            // トグルや上限の変更による削除・刈り込みは、環境設定とは別のタスクで進んでいる
-            // (AppPreferences.applyThumbnailDiskCacheSettings → ThumbnailDiskCache.configure)。
-            // どちらが先に終わるかは決まっていないので、一拍おいてもう一度だけ読み直し、
-            // 古い数字が画面に残ったままにならないようにする。
-            try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled else { return }
-            thumbnails.bytes = await ThumbnailDiskCache.shared.totalBytes()
+            await preferences.diskCacheConfigurations.fileBrowserThumbnails.settle()
             fileBrowserThumbnails.bytes = await FileBrowserThumbnailDiskCache.shared.totalBytes()
         }
         // 前面に戻ったとき(キーになったとき)だけ数える。離れた・閉じたときは測り直さない(2026-10-05 の効率の監査 C15。以前は
@@ -206,8 +201,8 @@ struct CacheSettingsView: View {
                     .monospacedDigit()
                 Button("Delete", role: .destructive) {
                     usage.wrappedValue.isDeleting = true
-                    Task {
-                        // removeAll()の完了を待ってから測り直すので、CacheSettingsView.bodyのような読み直しは要らない。
+                    RunningWorkRegistry.start(.save) {
+                        // removeAll()の完了を待ってから測り直す。
                         await removeAll()
                         usage.wrappedValue.isDeleting = false
                         usageRefreshToken += 1

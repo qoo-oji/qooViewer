@@ -20,32 +20,40 @@ struct BookOpeningCheckTests {
                 bookmarkData: bookmark))
 
         let materials = await StoredBookLocator.materials(forBookIDs: ["/books/unknown.cbz", "/books/a.cbz"], records: records)
-        #expect(materials.map(\.recordedPath) == ["/books/unknown.cbz", "/books/a.cbz"])
-        #expect(materials.map(\.bookmark) == [nil, bookmark])
-        #expect(materials.map(\.volumeUUID) == [nil, "VOLUME"])
+        #expect(materials.map(\.bookID) == ["/books/unknown.cbz", "/books/a.cbz"])
+        #expect(materials.map(\.bookmarks) == [[], [bookmark]])
+        #expect(materials.map { $0.identifier?.volumeUUID } == [nil, "VOLUME"])
     }
 
-    @Test("確かめは 1 冊ごとに答え(在る・無い・繋がっていないボリューム)、先に待つものが返らなければ「応答しない」")
+    @Test("確かめは 1 冊ごとに答え(在る・無い・繋がっていないボリューム)、覆う許可の解決が返らなければ、ブックマークの無いその本だけが「応答しない」")
     func theCheckAnswersEachBookAndTimesOut() async throws {
         let temporary = try TemporaryDirectory("opening-check")
         let present = temporary.file("present.cbz")
         try Data().write(to: present)
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
         let materials = [present.path, temporary.file("gone.cbz").path, offline].map {
-            ItemStatus.Material(recordedPath: $0, bookmark: nil)
+            StoredBookLocator.Material(bookID: $0)
         }
         for purpose in [BookmarkPurpose.background, .userOpen] {
-            let answer = await StoredBookLocator.check(materials, purpose: purpose)
+            let answer = await StoredBookLocator.check(materials, purpose: purpose).map(\.status)
             #expect(answer.map { $0.usableURL?.lastPathComponent } == ["present.cbz", nil, nil])
             #expect(answer.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
         }
 
-        // 先に待つもの(フォルダの許可の解決)が返らないときも、同じ期限で戻る。
-        let never = Gate()
-        let stall = StallTesting(holding: temporary.file("nothing"))
-        let check = Task { await FileSystem.$stalling.withValue(stall) {
-            await StoredBookLocator.check(materials, purpose: .background, after: { await never.wait() })
-        } }
+        // 覆う許可の解決が返らない(応答しない共有の上の許可)。同じ期限で戻り、巻き込むのはその許可の下の、ブックマークの無い本だけ。
+        let suite = PreferencesSuite(label: "opening-check")
+        let granted = try temporary.directory("granted")
+        let covered = granted.appendingPathComponent("book.cbz")
+        try Data().write(to: covered)
+        #expect(await FolderAccessStore(defaults: suite.defaults).add(url: granted))
+        let bookmark = try present.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        let stall = StallTesting(holding: granted)
+        defer { stall.release() }
+        let mixed = [covered.path, present.path].map { StoredBookLocator.Material(bookID: $0) }
+        let check = FileSystem.$stalling.withValue(stall) {
+            let access = FolderAccessStore(defaults: suite.defaults)
+            return Task { await StoredBookLocator.check([mixed[0], mixed[1]], grants: access).map(\.status) }
+        }
         var answer: [ItemStatus]?
         Task { answer = await check.value }
         // 待ちに入っても、見切りの時計はまだ預けられていないことがある(仕事のほうが先に走る)ので、答えが出るまで進める。
@@ -53,8 +61,21 @@ struct BookOpeningCheckTests {
             stall.passStallLimit()
             return answer != nil
         })
-        #expect(answer?.map { BookOpenFailure($0) } == [.timedOut, .timedOut, .timedOut])
-        never.open()
+        #expect(answer?.map { BookOpenFailure($0) } == [.timedOut, nil])
+
+        // ブックマークのある本は、その許可を待たない(時計を進めなくても答える)。上で見切った場所は裏の解決が読み直さずに終わる
+        // (`FileSystem.each`)ので、まだ見切っていない別の場所を止める。
+        let other = try temporary.directory("other")
+        let otherBook = other.appendingPathComponent("book.cbz")
+        let otherSuite = PreferencesSuite(label: "opening-check-other")
+        #expect(await FolderAccessStore(defaults: otherSuite.defaults).add(url: other))
+        let otherStall = StallTesting(holding: other)
+        defer { otherStall.release() }
+        let waiting = FileSystem.$stalling.withValue(otherStall) { FolderAccessStore(defaults: otherSuite.defaults) }
+        #expect(await eventuallyHere { otherStall.waitingCount == 1 })
+        let marked = await StoredBookLocator.check([.init(bookID: otherBook.path, bookmarks: [bookmark])], grants: waiting)[0].status
+        #expect(marked.usableURL?.lastPathComponent == "present.cbz")
+        #expect(waiting.isResolving(covering: otherBook))
     }
 
     // MARK: - 理由

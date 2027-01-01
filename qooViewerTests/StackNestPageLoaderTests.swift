@@ -102,7 +102,7 @@ struct StackNestPageLoaderTests {
         await loader.releaseOccupiedDecodeSlotsForTesting(occupied)
         #expect(await display.value == 1)
         // 先読みも片付けてから(フィクスチャを閉じた後で通信が走らないよう)終える。
-        #expect(await Self.waitUntil { await !loader.isPrefetching })
+        #expect(await Self.waitUntil { await loader.prefetchTasks.isEmpty })
         await loader.releaseAllResources()
     }
 
@@ -196,7 +196,7 @@ struct StackNestPageLoaderTests {
         defer { fixture.close() }
         // 作業フォルダの中のディスクキャッシュ(`.shared` は使わない)を有効にしておく(DiskCacheInjectionTests と同じ)。
         let caches = BookDiskCaches(folder: DocumentFolder(testRoot: fixture.temporary.file("caches")))
-        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024, generation: 1)
+        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024)
         let book = try await FixtureBook.load(fixture.referenceURL)
         let loader = PageLoader(book: book, usesThumbnailDiskCache: true, diskCaches: caches)
         let thumbnail = await loader.thumbnail(at: 0)
@@ -336,7 +336,7 @@ struct StackNestPageLoaderTests {
         gates.forEach { $0.open() }
         for task in thumbnails { _ = await task.value }
         #expect(await display.value == 9)
-        #expect(await Self.waitUntil { await !loader.isPrefetching })
+        #expect(await Self.waitUntil { await loader.prefetchTasks.isEmpty })
         await loader.releaseAllResources()
     }
 

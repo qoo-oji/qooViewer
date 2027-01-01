@@ -77,7 +77,7 @@ struct WindowChromeModifier: ViewModifier {
     /// 決め打ちかどうかで答えが変わる(下の scheme)ので、変わったら引き直す。
     @EnvironmentObject private var preferences: AppPreferences
     @State private var appAppearanceRevision = 0
-    /// 弱く持つ ―― View の値が閉じたウインドウを生かし続けないように(CLAUDE.md「Menu bar ↔ viewer bridging」の
+    /// 弱く持つ ―― View の値が閉じたウインドウを生かし続けないように(.claude/rules/menu-bar.md の
     /// リークの話と同じ用心)。
     weak var window: NSWindow?
 

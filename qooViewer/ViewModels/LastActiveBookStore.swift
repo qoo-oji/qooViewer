@@ -51,7 +51,7 @@ enum LastActiveBookStore {
         let recorded = (defaults.value(forKey: pathDefaultsKey) as String?) != nil ? lastRecorded[key] : nil
         recordGenerations[key, default: 0] &+= 1
         let generation = recordGenerations[key]
-        return Task { @MainActor in
+        return RunningWorkRegistry.start(.save) {
             if let recorded, recorded.path == url.path {
                 let node = await FileSystem.read(at: url, urgency: .soon) { access in FileNodeIdentifier.current(for: url, access: access) } ?? nil
                 if node != nil, node == recorded.node { return }
@@ -92,7 +92,7 @@ enum LastActiveBookStore {
     /// 記録が消される(`clear`)ため。2026-12-13 より前の記録(パスが無くブックマークだけ)は、次に記録するまでそちらを返す。
     static func recordedBookmarkData(records: ItemRecords, defaults: SavedSettings = .app) -> Data? {
         guard let path = recordedPath(defaults: defaults) else { return (defaults.value(forKey: legacyDefaultsKey) as Data?) }
-        return records.anchorsNow(for: [path])[path]?.bookmarkData
+        return records.anchors(for: path)?.bookmarkData
     }
 
     /// アプリが動かした・アプリの外で見つけた移動(`FileSystemChange`)に、記録した本のパスを付いていかせる。記録の付け替え

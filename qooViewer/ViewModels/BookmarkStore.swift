@@ -400,14 +400,18 @@ final class BookmarkStore: ObservableObject {
     /// 移った先へ書く(ページの鍵も ―― フォルダの本の鍵は絶対パス)。`recording` は書く瞬間に、書く先の本で決める(要求 Q38)。
     /// - Returns: 書いた先の本とページの鍵。
     func addBookmark(toUnopenedBook bookID: String, pageIndex: Int, pageKey: String?, name: String, records: ItemRecords,
-                     recording: (String) -> Recording) async -> (bookID: String, pageKey: String?) {
+                     recording: @escaping (String) -> Recording) async -> (bookID: String, pageKey: String?) {
         let follower = BookIDFollower(bookID)
-        let identifier = await StoredBookLocator.fileNodeIdentifier(forBookID: bookID, records: records)
-        let target = follower.current
-        let targetKey = pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: target) ?? $0 }
-        addBookmark(bookID: target, pageIndex: pageIndex, pageKey: targetKey, name: name,
-                    anchors: BookRowAnchors(fileNodeIdentifier: follower.unlessMoved(identifier)), recording: recording(target))
-        return (target, targetKey)
+        return await RunningWorkRegistry.start(.save) { [self] in
+            let identifier = await StoredBookLocator.check([bookID], records: records) { _, status, access in
+                status.trackedURL.flatMap { FileNodeIdentifier.current(for: $0, access: access) }
+            }[0].value
+            let target = follower.current
+            let targetKey = pageKey.map { PageKeyRelocation.relocated($0, fromBookID: bookID, toBookID: target) ?? $0 }
+            addBookmark(bookID: target, pageIndex: pageIndex, pageKey: targetKey, name: name,
+                        anchors: BookRowAnchors(fileNodeIdentifier: follower.unlessMoved(identifier)), recording: recording(target))
+            return (target, targetKey)
+        }.value
     }
 
     /// 1 冊に複数のブックマークをまとめて追加する(目次の取り込み・保存データの読み込み)。組み直しと知らせはこの本につき 1 回

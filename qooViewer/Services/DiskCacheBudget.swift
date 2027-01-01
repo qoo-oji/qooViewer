@@ -1,6 +1,6 @@
 import Foundation
 
-/// アプリの置き場に持つディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・ページ一覧)の、設定と刈り込みの帳簿
+/// アプリの置き場に持つディスクキャッシュ(ページのサムネイル・ファイルブラウザの絵・ページ一覧・コレクションのタイル)の、設定と刈り込みの帳簿
 /// (2026-12-18。.claude/plans/duplicate-implementations-audit-2026-12-18.md の B5)。3 つのキャッシュが同じ規則をそれぞれ写して
 /// いたものをまとめた。キャッシュ(actor)はこれを 1 つ持ち、何をするか(消す・刈り込む)はここが決め、ファイルに触るのは
 /// キャッシュが FileSystem の上で行う(読み書きを actor の上で行わないため ―― ThumbnailDiskCache.folder のコメント)。
@@ -9,7 +9,7 @@ import Foundation
 /// - `configure` が届くまでは無効(起動直後、設定を読む前に書き始めない)。
 /// - OFF になったらその場で消す。有効化された・上限が下がったときは、書き込みを待たずに刈り込む。起動後の最初の 1 回は、値が
 ///   変わっていなくても後始末を走らせる(以前の版が黙って作った数百 MB を残さないため ―― ThumbnailDiskCache の報告)。
-/// - 古い世代の `configure` は捨てる(AppPreferences は didSet のたびに独立した Task で送ってくるので、到着順が保証されない)。
+/// - `configure` は変えた順に届く(AppPreferences がキャッシュごとの列に並べる)。
 /// - 書き込みのたびには刈り込まない(点検はディレクトリの全走査)。起動後の最初の書き込みと、そこから `trimThreshold` 書き足した
 ///   ときだけ点検する。
 nonisolated struct DiskCacheBudget: Sendable {
@@ -27,13 +27,12 @@ nonisolated struct DiskCacheBudget: Sendable {
 
     private(set) var configuration: Configuration
     private var hasConfigured: Bool
-    private var lastConfigurationGeneration: UInt64 = 0
     /// 起動後に一度でも容量の刈り込みを行ったか。
     private var hasTrimmed = false
     /// 前回の刈り込み以降に書き込んだバイト数。
     private var bytesWrittenSinceTrim = 0
 
-    /// - Parameter configured: 設定を受け取り済みとして始める(テストの置き場・設定の無いページ一覧のキャッシュ)。
+    /// - Parameter configured: 設定を受け取り済みとして始める(テストの置き場・設定の無いページ一覧・コレクションのタイル)。
     init(_ configuration: Configuration, configured: Bool = false) {
         self.configuration = configuration
         hasConfigured = configured
@@ -42,10 +41,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     var isEnabled: Bool { configuration.isEnabled }
 
     /// 環境設定「キャッシュ」の内容を受け取る。
-    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を既に受け取っていれば無視する。
-    mutating func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) -> FollowUp {
-        guard generation > lastConfigurationGeneration else { return .nothing }
-        lastConfigurationGeneration = generation
+    mutating func configure(isEnabled: Bool, maxTotalBytes: Int) -> FollowUp {
         let previous = configuration
         let isFirst = !hasConfigured
         hasConfigured = true
@@ -100,7 +96,7 @@ nonisolated struct DiskCacheBudget: Sendable {
     }
 }
 
-/// ページのサムネイル・ファイルブラウザの絵・ページ一覧の 3 つのディスクキャッシュが共有する、設定と後始末(作る・刈り込む・合計・全削除)。
+/// ページのサムネイル・ファイルブラウザの絵・ページ一覧・コレクションのタイルの 4 つのディスクキャッシュが共有する、設定と後始末(作る・刈り込む・合計・全削除)。
 ///
 /// 実際に actor の隔離が要るのは帳簿(`budget`)だけなので、読み書きの本体と後始末はどれも actor の**外**(FileSystem の決まった実行先)で
 /// 行う ―― actor の上で走らせると、書き込み・走査・削除のあいだ他の本・他のウインドウの読み出しがすべて待たされる。
@@ -123,6 +119,23 @@ nonisolated extension DiskCache {
         guard let folder else { return nil }
         FileSystem.submit(urgency: .soon) { access in try? folder.create(using: access) }
         return folder
+    }
+
+    /// 1 件を読む。`read` が使えるもの(復号できた絵・復元できた一覧)を返したときだけ、使った印を付ける(刈り込みは、最後に使ったのが古い
+    /// ものから捨てる。印は古くなったときだけ付け直す ―― 窓口の `touchIfStale`)。読み出しと復号は FileSystem の決まった実行先の上で
+    /// (`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まるとアプリ中の
+    /// 非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
+    ///
+    /// 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、読むだけで印を付けてしまうため、必ず先に弾く。
+    @concurrent func load<Value: Sendable>(
+        _ name: String, _ read: @escaping @Sendable (DocumentFolder, borrowing FileAccess) -> Value?
+    ) async -> Value? {
+        guard await isEnabled, let folder else { return nil }
+        return await FileSystem.run(touching: .appContainerOnly) { access in
+            guard let value = read(folder, access) else { return nil }
+            folder.touchIfStale(name, using: access)
+            return value
+        }
     }
 
     /// 1 件を書いて、容量を点検する。書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
@@ -167,7 +180,8 @@ extension DiskCache {
     }
 
     /// 環境設定「キャッシュ」の内容を受け取る。AppPreferencesが、起動時に一度と、
-    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。後始末の完了は待たない(呼び出し元を待たせる意味が無い)。
+    /// ユーザーがトグル/スライダーを動かすたびに呼ぶ。後始末(削除・刈り込み)が済んでから戻る ―― 環境設定「キャッシュ」が、済んだ後の
+    /// 使用量を測れるように。
     ///
     /// ■ OFFにされたら「速やかに」消す
     /// これは単に書き込みを止めるだけでは足りない。この設定を入れる前のqooViewerは
@@ -178,17 +192,14 @@ extension DiskCache {
     /// ■ 上限を下げたときもその場で刈り込む
     /// 「次にサムネイルを1枚書いたら効く」では、設定した本人には効いていないように見える。
     /// 有効化された瞬間と、上限が下がった瞬間には、書き込みを待たずに点検する。
-    ///
-    /// - Parameter generation: 呼び出し側が単調増加させる世代番号。これより新しい設定を
-    ///   既に受け取っていれば、この呼び出しは無視する(DiskCacheBudget のコメント参照)。
-    func configure(isEnabled: Bool, maxTotalBytes: Int, generation: UInt64) {
+    func configure(isEnabled: Bool, maxTotalBytes: Int) async {
         // 予算(有効か・上限・世代)は置き場所が無くても受け取る。
-        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes, generation: generation)
+        let followUp = budget.configure(isEnabled: isEnabled, maxTotalBytes: maxTotalBytes)
         guard let folder else { return }
         switch followUp {
         case .nothing: return
-        case .removeAll: Task { await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) } }
-        case .trim(let limit): Task { await Self.trim(folder, toFit: limit) }
+        case .removeAll: await FileSystem.run(urgency: .soon) { access in folder.removeAll(using: access) }
+        case .trim(let limit): await Self.trim(folder, toFit: limit)
         }
     }
 

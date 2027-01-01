@@ -2,7 +2,7 @@
 """Debug ビルドの qooViewer を、画面を操作せずに動かして状態を読む(App/DebugControlPort.swift の相手)。
 
 使い方:
-  qoo-debug-control.py wait-ready [--timeout 60]
+  qoo-debug-control.py [--timeout 60] wait-ready
   qoo-debug-control.py state
   qoo-debug-control.py menu
   qoo-debug-control.py open /path/to/book [--via finder]

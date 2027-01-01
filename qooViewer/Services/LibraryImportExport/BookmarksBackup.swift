@@ -24,11 +24,7 @@ extension LibraryImportExportService {
             guard let book = loaded else {
                 // 本を読み込めないときは、JSON の鍵のまま足す(読書状態と同じ形。2026-12-21 ―― 以前は飛ばしていた)。番号はファイルの中の
                 // 並びで、本を開いたときに鍵から振り直される(BookmarkStore.resolveKeys)。名前は鍵がファイルを指さない本だけが持つ。
-                let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-                guard recording == .kept else {
-                    summary.secretFolderSkippedBookIDs.insert(bookID)
-                    continue
-                }
+                guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
                 if policy == .overwrite { stores.bookmarks.deleteAllBookmarks(forBookID: bookID) }
                 let rows = entry.bookmarks.enumerated().map { index, bookmark in
                     BookmarkRow(bookID: bookID, pageIndex: index,
@@ -52,12 +48,7 @@ extension LibraryImportExportService {
             // 場合、inodeをDB上のinodeはそのファイルパスから再取得してinodeで設定すること」参照)。
             // 読み込みと一緒に FileSystem の上で(スコープを開いたまま)求めてある(`loadBook` の `sourceFacts`。2026-10-11 の規約監査)。
             let resolvedFileNodeIdentifier = book.sourceFacts?.fileNodeIdentifier
-            // シークレットフォルダの本は、上書きで消す前に飛ばす(書く口は捨てるので、消して足せないことになる)。
-            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-            guard recording == .kept else {
-                summary.secretFolderSkippedBookIDs.insert(bookID)
-                continue
-            }
+            guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
             let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
             let excludedKeys = stores.layouts.excludedPageKeys(forBookID: bookID)
             let orderedKeys = EffectivePageOrder.pageKeys(

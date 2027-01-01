@@ -45,7 +45,7 @@ import SwiftUI
 /// - 編集中の欄 → 不透明な地なので掛けない
 ///
 /// ■ リーク
-/// 閉包・delegate・メニューの対象は `dismantleNSView` で切る(CLAUDE.md)。`NSTrackingArea` は使わない。
+/// 閉包・delegate・メニューの対象は `dismantleNSView` で切る(.claude/rules/windows-and-leaks.md)。`NSTrackingArea` は使わない。
 struct FileBrowserIconView: NSViewRepresentable {
     @ObservedObject var state: FileBrowserState
     let actions: FileBrowserActions

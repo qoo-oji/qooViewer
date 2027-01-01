@@ -222,10 +222,10 @@ struct FileOperationServiceTests {
     func degradedRenameRefusesToOverwrite() throws {
         let source = try write("new", to: "degraded/src.txt")
         let destination = try write("healthy", to: "degraded/dst.txt")
-        #expect(FileSystem.renameCheckingDestinationFirst(from: source, to: destination) == EEXIST)
+        #expect(FileSystem.onCurrentThread { $0.renameCheckingDestinationFirst(from: source, to: destination) } == EEXIST)
         #expect(try read(destination) == "healthy")
         let free = temporary.file("degraded/free.txt")
-        #expect(FileSystem.renameCheckingDestinationFirst(from: source, to: free) == 0)
+        #expect(FileSystem.onCurrentThread { $0.renameCheckingDestinationFirst(from: source, to: free) } == 0)
         #expect(try read(free) == "new")
     }
 
@@ -367,7 +367,7 @@ struct FileOperationServiceTests {
                 #expect(isLocked, "ロックごと写っている(片付けの前提)")
                 pending.discard(using: access)
             }
-            #expect(!FileItems.itemExists(at: written))
+            #expect(!FileSystem.exists(written))
         }
         #expect(FileItems.isLocked(outside), "リンクの先のロックは外さない")
         #expect(try read(outside) == "keep")
@@ -474,7 +474,7 @@ struct FileOperationServiceTests {
         try Data(count: 32 * 1024 * 1024).write(to: source)
         let original = try write("healthy", to: "cancel/dst/big.bin")
         let cancellation = Cancellation()
-        // 最初のバイトが届いたら中止する(ProgressTracker は項目の最初のバイトを間引かない)。
+        // 最初のバイトが届いたら中止する。
         let options = TransferOptions(
             conflictPolicy: .replace,
             progress: ProgressSink { if $0.completedBytes > 0 { cancellation.request() } },
@@ -613,13 +613,13 @@ struct FileOperationServiceTests {
 
         // どこまで消してから止まるかは列挙の順しだい。確かめるのは「現れた項目と、それを含むフォルダが残る」こと。
         #expect(try read(arrived) == "new")
-        #expect(!FileItems.itemExists(at: source.appendingPathComponent("extra/02.cbz")), "同じフォルダの写した項目は消えている")
+        #expect(!FileSystem.exists(source.appendingPathComponent("extra/02.cbz")), "同じフォルダの写した項目は消えている")
         #expect(FileManager.default.fileExists(atPath: copy.appendingPathComponent("extra/02.cbz").path), "写した側には触らない")
 
         // 余計なものが無ければ全部消える。
         try FileManager.default.removeItem(at: arrived)
         try FileItems.removeTransferredSource(source, copiedTo: copy)
-        #expect(!FileItems.itemExists(at: source))
+        #expect(!FileSystem.exists(source))
     }
 
     @Test("別ボリュームへ写した元の `._` ファイルも消し、空でないフォルダには rmdir を呼ばない")
@@ -633,17 +633,17 @@ struct FileOperationServiceTests {
         _ = try write("1", to: "appledouble/dst/Series/01.jpg")
         _ = try write("meta", to: "appledouble/dst/Series/._orphan")
         _ = try write("meta", to: "appledouble/dst/Series/inner/._only")
-        #expect(try FileItems.directoryEntryNames(atPath: source.path).sorted() == ["._orphan", "01.jpg", "inner"])
+        #expect(try FileSystem.onCurrentThread { try $0.allNames(in: source) }.sorted() == ["._orphan", "01.jpg", "inner"])
 
         try FileItems.removeTransferredSource(source, copiedTo: copy)
-        #expect(!FileItems.itemExists(at: source))
+        #expect(!FileSystem.exists(source))
 
         // 写した先に無い `._` が残っていれば、rmdir の前に ENOTEMPTY で止まる。
         let second = try temporary.directory("appledouble/src2/Series")
         _ = try write("meta", to: "appledouble/src2/Series/._arrived")
         let secondCopy = try temporary.directory("appledouble/dst2/Series")
         #expect(throws: (any Error).self) { try FileItems.removeTransferredSource(second, copiedTo: secondCopy) }
-        #expect(FileItems.itemExists(at: second.appendingPathComponent("._arrived")))
+        #expect(FileSystem.exists(second.appendingPathComponent("._arrived")))
     }
 
     @Test("別ボリュームへ写し始めた後に変わった元のファイルは、元の削除で消さない")
@@ -673,7 +673,7 @@ struct FileOperationServiceTests {
         #expect(throws: (any Error).self) {
             try FileItems.removeTransferredSource(single, copiedTo: singleCopy, changeCheck: .changedSince(before))
         }
-        #expect(FileItems.itemExists(at: single))
+        #expect(FileSystem.exists(single))
     }
 
     @Test("写しが無い・欠けている・種類が違うなら、どの確かめ方でも元を消さずに止める")
@@ -688,7 +688,7 @@ struct FileOperationServiceTests {
                 #expect(throws: (any Error).self, "\(check) \(copy.lastPathComponent)") {
                     try FileItems.removeTransferredSource(source, copiedTo: copy, changeCheck: reference)
                 }
-                #expect(FileItems.itemExists(at: source))
+                #expect(FileSystem.exists(source))
             }
         }
     }
@@ -715,7 +715,7 @@ struct FileOperationServiceTests {
         try setModificationDate(future.addingTimeInterval(1.5), of: truncated)
         try setModificationDate(future, of: truncatedCopy)
         try FileItems.removeTransferredSource(source, copiedTo: copy, changeCheck: .matchesCopy)
-        #expect(!FileItems.itemExists(at: source))
+        #expect(!FileSystem.exists(source))
 
         // 写した後に、更新日時を保つ書き込み(Finder のコピー・cp -p)で過去の日時の別の中身に上書きされた。
         let second = try temporary.directory("fat/src2/Card")
@@ -737,7 +737,7 @@ struct FileOperationServiceTests {
         #expect(throws: (any Error).self) {
             try FileItems.removeTransferredSource(single, copiedTo: singleCopy, changeCheck: .matchesCopy)
         }
-        #expect(FileItems.itemExists(at: single))
+        #expect(FileSystem.exists(single))
     }
 
     @Test("元の変化の確かめ方はボリュームで決める: FAT・exFAT は写しと比べ、ほかのローカルは時刻、ネットワークは中身")

@@ -322,7 +322,7 @@ struct FinderTagStoreTests {
     }
 
     // exFAT のテストは置かない: タグは `._名前` に入り、作業フォルダを消すときに `._` だけ残るフォルダの rmdir でカーネルが固まりうる
-    // (CLAUDE.md の FAT/exFAT の注意)。exFAT の足す・外す・全部外すは使い捨てのイメージで実測した(docs/14「インスペクタ」の「タグ」)。
+    // (.claude/rules/changing-user-files.md の FAT/exFAT の注意)。exFAT の足す・外す・全部外すは使い捨てのイメージで実測した(docs/14「インスペクタ」の「タグ」)。
 }
 
 /// 閉包から書き換える値(`var` を捕まえると `@Sendable` 扱いの閉包で CI だけ落ちる)。
@@ -636,6 +636,24 @@ struct HomeInspectorTagsModelTests {
         let index = { (event: String) in events.firstIndex(of: event) ?? .max }
         #expect(index("turn A b.cbz") < index("wrote a.cbz"))
         #expect(index("wrote a.cbz") < index("turn B a.cbz"))
+        #expect(FinderTagStore.read(at: targets[0].url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
+        #expect(FinderTagStore.read(at: targets[1].url) == .tags([FinderTag(rawValue: "A")]))
+    }
+
+    @Test("アプリの終了: 順番を待っている変更も、保存の数が空になるまでに書けている")
+    func queuedEditsFinishBeforeQuitting() async throws {
+        let folder = try TemporaryDirectory()
+        let targets = ["a.cbz", "b.cbz"].map { HomeInspectorTagTarget(url: folder.url.appendingPathComponent($0)) }
+        for target in targets { FileManager.default.createFile(atPath: target.url.path, contents: Data()) }
+        let saves = RunningWorkRegistry()
+        await RunningWorkRegistry.$current.withValue(saves) {
+            let model = HomeInspectorTagsModel()
+            for target in targets { await model.load(target) }
+            for (name, target) in [("A", targets[0]), ("A", targets[1]), ("B", targets[0])] {
+                model.apply(.add(name: name), to: target) { _ in nil }
+            }
+            await saves.waitUntilIdle(.save)
+        }
         #expect(FinderTagStore.read(at: targets[0].url) == .tags(["A", "B"].map(FinderTag.init(rawValue:))))
         #expect(FinderTagStore.read(at: targets[1].url) == .tags([FinderTag(rawValue: "A")]))
     }

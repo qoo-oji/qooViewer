@@ -218,17 +218,18 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 
 /// `FileSystemChange` を配る(アプリで 1 つ。`shared`)。
 ///
-/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
-/// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
+/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。知らせは**起きた順のまま 1 つにまとめ**、
+/// 前に配ったぶんの保存データの付け替えが済んでいれば次のメインの周回で、済んでいなければ済みしだい配る。付け替えは 1 回ごとに
+/// 全冊のパスを見るので、1 件ずつ配ると一括リネームの 2,000 件で 80 秒を超え、終わりに 1 回だと途中でアプリが落ちたときに全部が
+/// 付け替わらずに残る(2027-01-01 に実測)。操作を終えた側は `flush()` で待たずに配れる。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。
 /// `shared` を使うと、並んで走る別のテストの操作で一覧が読み直される。
 nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     static let shared = FileSystemChangeCenter()
 
-    /// まとめる間隔。人の目には即時で、一括リネームの数千件が 1 回になる。
-    static let coalescingInterval: Duration = .milliseconds(80)
-
+    /// 保存データの付け替えの列(`BookRecordRelocator.pending` がこれを使う)。次を配る番もここで待つ。
+    let relocations = SerialWork(counting: .save)
     private let pending = Mutex(FileSystemChange())
     private let delivery = CoalescedWork()
     private let subject = PassthroughSubject<FileSystemChange, Never>()
@@ -246,7 +247,7 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     func report(_ change: FileSystemChange) {
         guard !change.isEmpty else { return }
         pending.withLock { $0.merge(change) }
-        delivery.schedule(after: Self.coalescingInterval) { self.flush() }
+        delivery.schedule(at: .turn(in: relocations)) { self.flush() }
     }
 
     /// 溜まっている知らせを今すぐ配る(操作を終えた直後。テストもこれで待たずに確かめる)。

@@ -4,12 +4,12 @@ import Foundation
 /// ファイルブラウザの「よく使う項目」の中(サブフォルダも全部)にある**動画の絵を、起動している間に裏で先に作っておく**
 /// (改善要望7 段階 7b、2026-09-14。qooLibrary の `BackgroundThumbnailWarmer` を写したもの)。アプリで 1 つ(AppStores)。
 ///
-/// 動画の絵は QuickLook に頼むので 1 本あたりが本より重く、アイコン表示を開いてから作ると並ぶまで待たされる。
+/// 動画の絵は 1 本あたりが本より重く、アイコン表示を開いてから作ると並ぶまで待たされる。
 /// 作ったものは提供役(FileBrowserThumbnailProvider)と同じディスクキャッシュに入り、セルはそれを読むだけになる。
 ///
 /// ■ いつ動くか
 /// 起動時、よく使う項目が変わったとき、環境設定「動画のサムネイルを生成」かディスクキャッシュを ON にしたとき
-/// (`update(roots:isEnabled:)`。合図が続けて来ても 2 秒待ってから 1 回だけ回る)。どちらかを OFF にしたら止める。
+/// (`update(roots:isEnabled:)`。走っている掃引は止め、終わってから次の 1 回を回る。起動時は最初のウインドウが見えてから)。どちらかを OFF にしたら止める。
 /// ディスクキャッシュが OFF だと作っても捨てるだけなので動かない。起動している間だけ(常駐はしない)。
 /// 回っている間に増えた動画は、次に回るまで(またはアイコン表示で見えるまで)作らない。
 ///
@@ -18,7 +18,7 @@ import Foundation
 /// 同時に使うのは最大 1 本ぶん。作り済み(ディスクキャッシュにある)ものは JPEG を読まずに飛ばす。
 ///
 /// ■ 形式ごとに諦める(この起動の間だけ)
-/// 同じ拡張子が **1 度も成功しないまま 3 回失敗**したら、その拡張子はこの起動では試さない(作れる QuickLook 拡張が
+/// 同じ拡張子が **1 度も成功しないまま 3 回失敗**したら、その拡張子はこの起動では試さない(読める拡張が
 /// 無い mkv が数百本並んでいても、1 本 8 秒の待ちを繰り返さない)。**覚えておかない** ―― 拡張があるかを尋ねる公開 API は
 /// 無いので、「次の起動でまた試す」ことが「拡張を入れたら出るようになる」のいちばん確かな形になる(qooLibrary と同じ判断)。
 ///
@@ -37,7 +37,6 @@ import Foundation
 final class FileBrowserVideoThumbnailWarmer {
     /// 同じ拡張子で、1 度も成功しないまま何回失敗したら諦めるか。
     nonisolated static let formatFailureThreshold = 3
-    nonisolated static let restartDebounce: Duration = .seconds(2)
 
     /// 1 回の掃引に要るもの。掃引はメインアクターの外で走るので、Sendable な値で渡す。
     nonisolated struct Dependencies: Sendable {
@@ -76,35 +75,38 @@ final class FileBrowserVideoThumbnailWarmer {
     }
 
     private let dependencies: Dependencies
-    private let debounce: Duration
     private var roots: [URL] = []
     private var isEnabled = false
-    private(set) var sweepTask: Task<Void, Never>?
+    let sweeps = SerialWork(counting: nil, priority: .background)
     private(set) var lastReport: SweepReport?
     private var subscription: AnyCancellable?
 
-    init(dependencies: Dependencies, debounce: Duration = FileBrowserVideoThumbnailWarmer.restartDebounce) {
+    init(dependencies: Dependencies) {
         self.dependencies = dependencies
-        self.debounce = debounce
     }
 
     /// よく使う項目と環境設定の変化を受け取って動かす(AppStores が 1 度だけ呼ぶ)。
     /// **テストの中の実物のアプリでは呼ばない**(開発機の本物のよく使う項目を読み、本物のキャッシュに書いてしまう)。
-    func connect(favorites: FavoriteLocationStore, preferences: AppPreferences) {
+    /// - Parameter hasShownWindow: 最初のウインドウが見えたか。見えるまで始めない(画面を出すのを先に)。
+    func connect(
+        favorites: FavoriteLocationStore, preferences: AppPreferences, after hasShownWindow: some Publisher<Bool, Never>
+    ) {
         // ファイルブラウザ機能そのものがOFF(環境設定「ファイルブラウザを有効にする」)なら作らない ―― 見せる画面が無い。
         subscription = favorites.$items
             .combineLatest(
                 preferences.$fileBrowserVideoThumbnailsEnabled, preferences.$fileBrowserThumbnailCacheEnabled,
                 preferences.$fileBrowserFeatureEnabled
             )
-            .sink { [weak self] items, videoEnabled, cacheEnabled, featureEnabled in
+            .combineLatest(hasShownWindow.first { $0 })
+            .sink { [weak self] settings, _ in
+                let (items, videoEnabled, cacheEnabled, featureEnabled) = settings
                 self?.update(roots: items.map(\.url), isEnabled: videoEnabled && cacheEnabled && featureEnabled)
             }
     }
 
-    /// 対象と ON/OFF を渡す。変わっていなければ何もしない。変わっていれば止めて、ON なら(待ってから)回し直す。
+    /// 対象と ON/OFF を渡す。変わっていなければ何もしない。変わっていれば止めて、ON なら回し直す。
     func update(roots newRoots: [URL], isEnabled newIsEnabled: Bool) {
-        guard newRoots != roots || newIsEnabled != isEnabled || sweepTask == nil else { return }
+        guard newRoots != roots || newIsEnabled != isEnabled else { return }
         roots = newRoots
         isEnabled = newIsEnabled
         restart()
@@ -112,18 +114,11 @@ final class FileBrowserVideoThumbnailWarmer {
 
     /// 回し直す(走っている掃引は止める)。
     func restart() {
-        sweepTask?.cancel()
-        guard isEnabled, !roots.isEmpty else {
-            sweepTask = nil
-            return
-        }
+        sweeps.tasks.last?.cancel()
+        guard isEnabled, !roots.isEmpty else { return }
         let roots = self.roots
         let dependencies = self.dependencies
-        let debounce = self.debounce
-        sweepTask = Task(priority: .background) { [weak self] in
-            if debounce > .zero {
-                try? await Task.sleep(for: debounce)
-            }
+        sweeps.add { [weak self] in
             guard !Task.isCancelled else { return }
             let report = await Self.sweep(roots: roots, dependencies: dependencies)
             guard !Task.isCancelled else { return }

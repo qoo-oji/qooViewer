@@ -306,15 +306,14 @@ final class Records {
         executor.save(then: work)
     }
 
-    /// 終了の前に書き残しを書かせる知らせ(`finishWritesBeforeTermination`)。終了の時に書く所(インスペクタの書きかけのメタデータ)は
-    /// `NSApplication.willTerminateNotification` ではなくこれを受ける ―― 同じ終了の知らせでは、保存を待つ AppDelegate より後に呼ばれ、
-    /// 書いた行の保存の予約(メインのキュー)は回らないまま終わった(2026-12-17 のレビュー)。
-    static let willFinishWritesNotification = Notification.Name("qooViewer.records.willFinishWrites")
+    /// アプリの終了に入ったか(`finishWritesBeforeTermination` を呼んだ)。
+    private(set) var isTerminating = false
 
-    /// 終了の前に、書き残しのある所へ知らせて書かせ(受けた所はその場で同期に書く)、書き込みの保存を待つ。保存できたか。
+    /// 終了の前に、送った書き込みの保存を待つ。保存できたか。確定した変更を書く仕事は、ここへ来る前に済んでいる
+    /// (`AppDelegate.applicationShouldTerminate`)。
     @discardableResult
-    func finishWritesBeforeTermination(center: NotificationCenter = .default) -> Bool {
-        center.post(name: Self.willFinishWritesNotification, object: self)
+    func finishWritesBeforeTermination() -> Bool {
+        isTerminating = true
         return waitForWrites()
     }
 

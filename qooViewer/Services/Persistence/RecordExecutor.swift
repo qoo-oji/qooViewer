@@ -169,7 +169,7 @@ nonisolated final class RecordExecutor: @unchecked Sendable {
         var errorDescription: String? { "injected by RecordFaults" }
     }
 
-    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― CLAUDE.md)。親を持たない表では
+    /// 足した子の行を、親ごとにまとめて親の子の並びへつなぐ(1 行ずつ足すと逆向きの配列を毎回書き直す ―― .claude/rules/dialogs-and-failures.md)。親を持たない表では
     /// 何もしない(`unlink` も)。
     private func link(_ type: any StoredRow.Type, _ added: [(row: any StoredRow, model: any PersistentModel)]) {
         forEachParent(type, added) { type, models, parent in type.attach(models, to: parent) }

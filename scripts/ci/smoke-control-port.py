@@ -8,7 +8,7 @@
   2. フィクスチャの本(zip・7z・rar・PDF・入れ子)を開くと、manifest.json どおりのページ数で出る(実物の読み込みの経路)
   3. ページ送り・ページへの移動が効く
   4. メニューバーの木が組まれていて、どのメニューにも項目がある
-  5. 本を閉じると ViewerViewModel / PageLoader が残らない(閉じた本のリーク。docs/12)
+  5. 本を閉じると ViewerViewModel / PageLoader が残らない(閉じた本のリーク)
   6. 3 つの機能の ON/OFF の 8 通りで、ホームのモードが有効な機能のものだけになる(すべて OFF なら classic)
   7. Finder から渡す経路(application(_:open:))でも本が開く
   8. シークレットの新しい窓を開いて閉じると、窓と AppState の数が戻る
@@ -51,7 +51,7 @@ app_pid = None
 
 
 def dump_retainers(class_name):
-    """残っているインスタンスの持ち主を出す(heap / leaks。docs/12「閉じたウインドウが解放されるかの測り方」)。診断のためだけ。"""
+    """残っているインスタンスの持ち主を出す(heap / leaks。.claude/skills/investigate/references/measuring.md「閉じたウインドウのリーク」)。診断のためだけ。"""
     if not app_pid:
         return
     try:
@@ -209,7 +209,7 @@ def wait_for_recording(directory, recorded, description):
     raise SmokeFailure(f"timed out waiting for {description}")
 
 
-# メニューの淡色は制御口の `menu` では今の状態を映さないことがある(docs/12)ので、書き込みの項目が淡色にするのと同じ値
+# メニューの淡色は制御口の `menu` では今の状態を映さないことがあるので、書き込みの項目が淡色にするのと同じ値
 # (`state` の `isRecorded` = `AppState.recording(forBookID:)`)を読む。2026-12-17 に `menu` で読んで、普通の本でも淡色と返り落ちた。
 @step("a secret folder stops recording the shown book")
 def check_secret_folder(directory):

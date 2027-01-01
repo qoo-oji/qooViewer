@@ -7,7 +7,7 @@ import Testing
 /// `LayoutStore.importSourceLayoutIfNeeded(for:)`。メモリ内の SwiftData(`InMemoryLibrary`)の上で。
 ///
 /// この 1 回きりの取り込みが、EPUB / PDF を「他の形式と同じように自由に設定を変えられる本」に
-/// している要(CLAUDE.md / docs/07)。ファイルの指定は**種**であって権威ではない ―― 取り込んだ
+/// している要(.claude/rules/book-loading-and-pages.md / docs/07)。ファイルの指定は**種**であって権威ではない ―― 取り込んだ
 /// あとは DB が正典なので、2 回目の呼び出しで利用者の変更を踏み潰さないことが肝心になる。
 /// 以前はファイル側の指定が常に勝ち、切り替え自体がグレーアウトされていた(その設計は撤回済み)。
 @MainActor

@@ -6,7 +6,7 @@ import Testing
 @testable import qooViewer
 
 /// 応答の遅い StackNest でのページ送り(2026-10-19 の実測で見つけた待ち)。見開きの相方を 1 枚目と同時に表示として頼むこと、
-/// 続けて送ったときの通過コマが取り寄せを待たないこと。速さそのものは実機で測る(docs/12「StackNest の本の実機の確かめ方」)。
+/// 続けて送ったときの通過コマが取り寄せを待たないこと。速さそのものは実機で測る(.claude/skills/drive-app/references/stacknest.md)。
 @MainActor
 struct StackNestPageTurnTests {
     @Test("見開きの相方も 1 枚目と同時に表示として頼む(背景の列が埋まっていても、1 枚目が届くのを待たずに取りに行く)")

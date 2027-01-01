@@ -47,7 +47,7 @@ struct FormatBadgeView: View {
     /// 一律の固定値ではなく実際に表示する文字列を測る。
     ///
     /// - Parameter locale: 「フォルダ」の訳語を引くロケール。アプリ内の表示言語設定は
-    ///   OSのロケールとは独立しているため(CLAUDE.md参照)、呼び出し側が
+    ///   OSのロケールとは独立しているため(.claude/rules/concurrency-io-sandbox-localization.md 参照)、呼び出し側が
     ///   @Environment(\.locale)を渡すこと。
     static func estimatedWidth(bookID: String, locale: Locale) -> CGFloat {
         let font = NSFont.systemFont(

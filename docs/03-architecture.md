@@ -122,8 +122,9 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 `ViewerViewModel` は `@StateObject`、`PageLoader` はその中の `let` です。
 
 **ビューモデルはビューより先に作る**(`ViewerHandoff`、2026-09-27、表示の切り替えの監査)。`AppState.currentBook` が別の本に
-なると、`ContentView` がその本の `ViewerViewModel` を先に作って最初の見開きを読ませ、揃うまで(長くて 300ms)前の中身
-(前の本のビューア・ホーム)を出したままにし、揃ったらそのビューモデルを `ViewerView(viewModel:…)` に渡す。以前は新しい
+なると、`ContentView` がその本の `ViewerViewModel` を先に作って最初の見開きを読ませ、新しい本に見せるものができるまで前の中身
+(前の本のビューア・ホーム)を出したままにし、できたらそのビューモデルを `ViewerView(viewModel:…)` に渡す。見せるものは、最初の見開きの絵・
+読めなかったという知らせ・待っている印(`WaitIndicator`)のどれかで、受け渡しの側では時間を決めない。以前は新しい
 `ViewerView` が空の `currentImages` から始まり、本を替えるたびにページ領域が 1〜3 フレーム地だけになっていた。ビューモデルは
 ビューの大きさを知らなくても最初の見開きを読めるので、先に作ってよい。使われなかったもの(待つ間にさらに別の本・ホームへ
 替わった)は `releaseResources()` で手放す。同じ本(同じ id)に替わったときは、今までどおり同じビューモデルのまま。
@@ -141,15 +142,16 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | シーン | id | 用途 |
 |---|---|---|
 | `WindowGroup` | `main` | 起動時に SwiftUI が自動で作る。環境設定「シークレットモードで起動」に従う。`.handlesExternalEvents(matching:)` は最初のウインドウが現れるまで `"*"`、以後は `[]` |
-| `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く。`.windowResizability(.contentSize)` |
+| `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く |
 | `WindowGroup(for: WindowContentRequest.self)` | `private` | 常にシークレットウインドウ |
-| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ。`.automatic` |
+| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ |
 | `Settings` | ― | 環境設定 |
 | `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` / `collectionManager` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 
-本のウインドウの提示値は `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)。2026-09-13 までは
+本のウインドウの提示値は `WindowContentRequest`(`.home()` / `.book(_:)` / `.browse(_:selecting:)`)。2026-09-13 までは
 `BookOpenRequest` で、フォルダを新しいタブ/ウインドウのファイルブラウザで開けなかった(改善要望7 段階 3)。
-`browse` だけが開くたびに変わる `nonce` を持つ(同じフォルダを 2 枚で見るため。→ [15](15-file-browser.md))。
+頼むたびに別の番号(`id`)が付くので、1 回の頼みで必ず 1 枚のウインドウができる(`openWindow(id:value:)` は等値の値のウインドウが
+あれば前へ出すだけ)。できたウインドウはこの番号で名乗り、開く側はそれを合図に続きをする(→ [09](09-ui-and-windows.md))。
 
 本のウインドウも補助ウインドウも `.restorationBehavior(.disabled)` です。macOS の標準の状態復元が、
 ウインドウ0枚からの再アクティブ化で古い `NSWindow` を再利用し、「Finder から開くと一瞬出て消える/
@@ -243,8 +245,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
    `.disabled` にする。項目数が変わる更新は再構築を引き起こす。
 
 同じ理由で、`RecentFilesStore` の `@Published` は「値が同じなら代入しない」
-(`@Published` は同値でも `objectWillChange` を発火する)。原因を突き止めた手順は
-[12](12-verification-and-debugging.md#メニュー再構築の現行犯逮捕) にあります。
+(`@Published` は同値でも `objectWillChange` を発火する)。
 
 ## 通知(NotificationCenter)
 
@@ -256,7 +257,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 | 通知名 | 投げる側 | 中身 | 購読側 |
 |---|---|---|---|
 | `bookmarksDidChange` | `BookmarkStore` | 本。番号を振り直しただけなら `renumberedOnly` | `ViewerViewModel`(`renumberedOnly` は読み飛ばす)、書き出し VM、環境設定「シークレットフォルダ」の件数 |
-| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(16ms のデバウンス)、編集 VM、書き出し VM、`CoverOverrideController`、`CollectionCoverExtractor`、`FileBrowserThumbnailProvider`、ホームの各ビュー、「シークレットフォルダ」の件数 |
+| `layoutDataDidChange` | `LayoutStore` | 本、任意で `focusPageKey`(`noteEditedPage`) | `ViewerViewModel`(次のメインの周回で 1 回)、編集 VM、書き出し VM、`CoverOverrideController`、`CollectionCoverExtractor`、`FileBrowserThumbnailProvider`、ホームの各ビュー、「シークレットフォルダ」の件数 |
 | `bookMetadataDidChange` | `BookMetadataStore` | 本 | `ViewerViewModel`(ツールバーの表示名)、書き出し VM、メタデータの編集、`MetadataGenerator`、`SidePanelLibraryTreeModel`、「シークレットフォルダ」の件数 |
 | `lastShownDisplaySettingsDidChange` | `ReadingStates`(読み方向・見開きが変わったときだけ) | 本 | 編集 VM |
 | `recentFilesLimitDidChange` | `AppPreferences.recentFilesLimit` の変更 | ― | `RecentFilesStore` |
@@ -322,8 +323,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
   1 ファイルの破損でも返る `EIO` などは、その 1 件だけを nil にする。フォルダを頼んだときに、その中の
   1 つが失敗しただけなら(開けない子フォルダ、中にある別の共有のマウント先)、読めた答えをそのまま返す(`ReadProgress.note`)。
 - **時間は「1 件も進まない間」で数える。** 進んだ印は `FileAccess` の読み取りが返るたびに付く。`FileSystem.run` の外で読む仕事
-  (`PageLoader` は書庫のページを actor の上で読む)の印も同じに付く(2026-12-29)。待つ合計を決めている所(ページ送りの絵の待ち)は
-  `countsProgress: false` で数えない。遅くても進んでいる間は切らない。30 秒は macOS の
+  (`PageLoader` は書庫のページを actor の上で読む)の印も同じに付く(2026-12-29)。遅くても進んでいる間は切らない。30 秒は macOS の
   SMB が「サーバーから何の返事も無い」とみなす時間(`man nsmb.conf` の `max_resp_timeout` の既定)。
 - **止まった読み取りが残っている場所を、裏の仕事(`urgency: .soon`)は読み直さない。** 応答が戻るか、ボリュームの着脱で忘れる。見切った
   読み取りが**失敗ではない答えで**初めて戻ったときに 1 回だけ、付いたのと同じ知らせ(`volumeChanges` の `.mounted`)が流れ、待っていた画面が
@@ -331,8 +331,8 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 - **本を 1 冊まるごと読む仕事(`BookLoader.load`・ページの読み出し)は、`each` ではなく `withDeadline` で包む**(2026-12-29。書き出し・表紙・
   保存データの読み込み・編集ウインドウなど。包まないと、読む途中で止まった 1 冊のために残りの本も中止も止まる)。ビューアで開くときは包まない ――
   札の「中止」で利用者が止める。途中で放せない reader を使う仕事も見切らない(サイドパネルの本の中身。→ [09](09-ui-and-windows.md))。
-- **30 秒で見切らないもの**: 待つ相手が場所の応答ではないもの ―― ゴミ箱への移動の完了の知らせ(120 秒)・QuickLook の動画の絵(8 秒)・
-  リソースモニタの集計(1.5 秒)・StackNest(15 秒)・終了の前の片付け(10 秒)・ページ送りの絵の待ち。
+- **30 秒で見切らないもの**: 待つ相手が場所の応答ではないもの ―― ゴミ箱への移動の完了の知らせ(120 秒)・動画の絵(作り方ごとに 8 秒)・
+  リソースモニタの集計(1.5 秒)・StackNest(15 秒)。
 - **ネットワーク上では調べないままにするもの**: ツリーの三角・サイドパネルの章フォルダの印・「フォルダへ移動…」の候補・フォルダの大きさ・見張り
   (応答の有無ではなく、行や 1 文字ごとの往復で遅くなるのを避けるため)。
 - テストは `FileSystem.$stalling` に `StallTesting`(qooViewerTests/Support)を差し込み、止まる場所と時計を作る。
@@ -351,7 +351,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
 | `Models/NameSorting.swift` | Finder と同じ名前順(`sortedByName`)・値が無いことのある 2 つの前後(`Optional.compare` / `precedes`) |
 | `Models/NonBlankText.swift` | 前後の空白と改行を落とす(`trimmed`)・空なら nil(`nonBlank`)・打たれたパス(`typedPath`。末尾の空白は残す)・名前の重複(`isSameName`) |
 | `Models/UniquedSequence.swift` | 先のものを残して重複を除く(`uniqued(by:)`) |
-| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`)・頼まれた順に 1 つずつ(`SerialWork`。前の仕事の `Task` を控えて待つ書き方をしない) |
+| `Models/DelayedTask.swift` | 遅らせる(`Task.after`)・取り消しの伝わるメインの外の計算(`Task.offMain`。結果を待つ計算は `Task.detached` を直に書かない)・見に行って待つ(`Task.poll`)・区切ってメインを譲る(`forEachBatch`)・まとめて 1 回(`CoalescedWork`)・頼まれた順に 1 つずつ(`SerialWork`。前の仕事の `Task` を控えて待つ書き方をしない) |
 | `Services/ResultWaiters.swift`・`Services/ConcurrencySlots.swift` | 同じ結果を待つ人の束・同時に走らせる数の枠(待ちの取り消しは待ちごとの id で) |
 | `Models/RecencyOrdered.swift`・`Models/CappedMemo.swift` | 使った順に手放す入れ物・上限で丸ごと忘れる控え |
 | `Models/UndoHistory.swift`・`Models/NavigationHistory.swift` | 取り消し / やり直しの積み場所・戻る / 進む |
@@ -368,7 +368,7 @@ Finder / Dock からの「開く」は `AppDelegate.application(_:open:)` が受
    `BookLoader.load(from:progress:)` の走査を `FileSystem` の上で走らせる(→ [04](04-book-loading.md))。
 3. 返ってきた `MangaBook` について、4つのストアで bookID の追従(inode による移動検知)、
    履歴の記録、`LastActiveBookStore` の更新、隣の本の一覧の再読み込みを行う。
-4. `ContentView`(`ViewerHandoff`)が `ViewerViewModel` を作って最初の見開きを待ち、揃ったら `ViewerView(...).id(book.id)` を
+4. `ContentView`(`ViewerHandoff`)が `ViewerViewModel` を作って最初の見開き(読めなかった知らせ・待っている印も)を待ち、`ViewerView(...).id(book.id)` を
    作り直す。`ViewerViewModel.init` が
    レイアウト設定の適用・鍵の解決・読書位置の復元・`PageLoader` の生成を行う
    (→ [07](07-page-order-layout-bookmarks.md))。

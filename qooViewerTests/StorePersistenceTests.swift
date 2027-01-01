@@ -121,13 +121,13 @@ struct StorePersistenceTests {
         let container = try store.openCurrent()
         let rows = Records(container: container)
         let records = ItemRecords(records: rows)
-        let anchors = try #require(records.anchorsNow(for: ["/books/a"])["/books/a"])
+        let anchors = try #require(records.anchors(for: ["/books/a"])["/books/a"])
         #expect(anchors.fileNodeIdentifier == identifier)
         #expect(anchors.bookmarkData == bookmark)
-        #expect(records.keysNow(sharing: identifier) == ["/books/a"])
+        #expect(records.keys(sharing: identifier) == ["/books/a"])
         // 札も残る(片方の札を外しても、もう片方で記録は残る)。
         records.keep([], owner: .layout)
-        #expect(records.anchorsNow(for: ["/books/a"])["/books/a"] != nil)
+        #expect(records.anchors(for: ["/books/a"])["/books/a"] != nil)
         // 使い捨てのストアを消す前に、札を外した書き込みの保存を済ませる(消した後に保存が走ると I/O エラーを記録する)。
         #expect(rows.waitForWrites())
     }
@@ -167,7 +167,24 @@ struct StorePersistenceTests {
         }
         let container = try store.openCurrent()
         let records = ItemRecords(records: Records(container: container))
-        #expect(records.anchorsNow(for: ["/books/meta"])["/books/meta"]?.fileNodeIdentifier == identifier)
+        #expect(records.anchors(for: ["/books/meta"])["/books/meta"]?.fileNodeIdentifier == identifier)
+    }
+
+    @Test("手がかりの補いは、記録がもう持つブックマークを置き換えず、足りない識別子だけを足す")
+    func fillingLocatorsKeepsWhatTheRecordHolds() throws {
+        let library = try InMemoryLibrary(label: "fill-locators")
+        defer { library.close() }
+        let identifier = FileNodeIdentifier(inodeNumber: 42, volumeDeviceNumber: 7, volumeUUID: "VOL-A")
+        library.metadata.upsert(bookID: "/books/meta", values: BookMetadataValues(title: "題名"))
+        library.metadata.records.register(
+            "/books/meta", anchors: BookRowAnchors(bookmarkData: Data("opened".utf8)), owner: .layout, recording: .kept)
+
+        library.metadata.fillLocators(
+            ["/books/meta": BookRowAnchors(fileNodeIdentifier: identifier, bookmarkData: Data("made".utf8))])
+
+        let recorded = library.metadata.records.anchors(for: "/books/meta")
+        #expect(recorded?.bookmarkData == Data("opened".utf8))
+        #expect(recorded?.fileNodeIdentifier == identifier)
     }
 
     @Test("メタデータの情報の 2 つ目からの値は、開き直しても残る(2026-10-01、qooMeta 0.3.0)")
@@ -360,7 +377,7 @@ struct StorePersistenceTests {
         }
         let container = try store.openCurrent()
         let records = ItemRecords(records: Records(container: container))
-        #expect(records.anchorsNow(for: ["/books/folder"])["/books/folder"]?.mountVolume == "volume-1")
+        #expect(records.anchors(for: ["/books/folder"])["/books/folder"]?.mountVolume == "volume-1")
         let rows = try container.mainContext.fetch(FetchDescriptor<BookLayoutSettings>())
         #expect(rows.first?.externalCoverPath == "/images/cover.jpg")
         #expect(rows.first.map { BookLayoutRow(model: $0).hasCoverOverride } == true)

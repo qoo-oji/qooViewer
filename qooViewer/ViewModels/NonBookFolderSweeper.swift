@@ -28,32 +28,21 @@ enum NonBookFolderSweeper {
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore, records: records))
         let bookIDs = candidates(in: known)
-        let probes = BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: folderAccess)
+        let probes = await BookExistenceProbe.make(bookIDs: bookIDs, records: metadataStore.records, folderAccess: folderAccess)
         guard !probes.isEmpty else { return 0 }
         // 外付けの本は、記録したボリュームの UUID と今そこにあるボリュームの UUID が同じときだけ消す(2026-09-22 の監査。
         // `/Volumes/<名前>` の名前は別のディスクでも同じになりうるので、同じ名前の別のディスクのフォルダを見て消しかねない)。
-        // 記録したボリュームは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-        var recordedVolumesByBookID: [String: Set<String>] = [:]
-        let externalBookIDs = bookIDs.filter { PlaceKey.volumeRoot(of: $0) != nil }
-        let anchors = metadataStore.records.anchorsNow(for: externalBookIDs)
-        for bookID in externalBookIDs {
-            recordedVolumesByBookID[bookID] = Set([anchors[bookID]?.fileNodeIdentifier?.volumeUUID].compactMap { $0 })
-        }
-        // ファイルに触る(ブックマークの解決は繋がっていないボリュームで秒単位止まる)ので、メインの外で。FileSystem の上で(CLAUDE.md の
-        // FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
-        let recordedVolumes = recordedVolumesByBookID
-        let volumes = ItemStatus.Volumes.current()
+        let mounts = FileSystem.volumes()
         // ネットワークのボリュームは見ない(フォルダごとに中を全部読むので、起動のたびの往復が多すぎる)。
         let local = probes.filter {
-            !volumes.mounts.mayStall(at: URL(fileURLWithPath: $0.bookID, isDirectory: false))
+            !mounts.mayStall(at: URL(fileURLWithPath: $0.bookID, isDirectory: false))
         }
-        let isNonBook = await FileSystem.each(local, at: \.bookID, urgency: .soon) { probe, access in
+        let targets = await BookExistenceProbe.check(local) { probe, status, access in
             var seen: [String: String?] = [:]
             return ItemStatus.isOnRecordedVolume(
-                probe.bookID, recordedVolumeUUIDs: recordedVolumes[probe.bookID] ?? [], mounts: volumes.mounts, seen: &seen, access: access)
-                && probe.isNonBookFolderAtRecordedPath(volumes: volumes, access: access)
-        }
-        let targets = zip(local, isNonBook).filter { $1 == true }.map(\.0.bookID)
+                probe.bookID, recordedVolumeUUIDs: Set([probe.material.identifier?.volumeUUID].compactMap(\.self)), mounts: mounts, seen: &seen,
+                access: access) && probe.isNonBookFolderAtRecordedPath(status, access: access)
+        }.filter(\.value).map(\.bookID)
         guard !targets.isEmpty else { return 0 }
         BookSavedDataEraser(
             collectionStore: collectionStore, bookmarkStore: bookmarkStore,

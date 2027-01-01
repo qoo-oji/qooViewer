@@ -56,6 +56,8 @@ final class WindowHarness {
 
     func close() {
         window.close()
+        // ツールバーの項目は、ウインドウを閉じても中身(ボタンの閉包)を持ち続け、画面とストアが解放されない(実測 2027-01-01)。
+        window.toolbar = nil
         window.contentView = nil
         app.close()
     }
@@ -127,6 +129,16 @@ final class WindowHarness {
         let button = try #require(screen.first { $0.isButton && $0.text == label && $0.isEnabled }, sourceLocation: sourceLocation)
         try #require(button.element.responds(to: #selector(NSView.accessibilityPerformPress)), "「\(label)」を押せない", sourceLocation: sourceLocation)
         button.element.perform(#selector(NSView.accessibilityPerformPress))
+    }
+
+    /// 欄に焦点を入れ、中身を `text` に打ち替える(焦点は入ったまま)。返すのは打っているエディタ。
+    @discardableResult
+    func type(_ text: String, into field: NSTextField) throws -> NSTextView {
+        window.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.selectAll(nil)
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        return editor
     }
 }
 

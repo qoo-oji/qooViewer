@@ -70,8 +70,6 @@ cooViewer のどの設定・どの action 番号に相当するかが書いて�
 - ソリッド 7z を「前後交互に」読むと 10 秒が 230 秒になることを計測し、書庫順に読む規約を
   作りました(`ViewerViewModel.init`)。
 
-計測のやり方は [12](12-verification-and-debugging.md) にまとめてあります。
-
 ### 2. 「記録が残る経路」と「残らない経路」を厳密に分ける
 
 シークレットウインドウ(`AppState.isPrivateWindow`)と、その場限りの本(`MangaBook.isTransient`)

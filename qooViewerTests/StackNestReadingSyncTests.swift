@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import StackNestViewerKit
 import StackNestViewerKitTesting
@@ -123,31 +124,57 @@ struct StackNestReadingSyncTests {
     }
 }
 
-/// 終了のときの送り切り(部品 0.2.0 の `StackNestProgressRegistry.flushAllBlocking`。AppDelegate が `shared` に対して呼ぶ)。
-/// 部品の役そのものの振る舞いは部品の試験が押さえる。ここは、ビューアの役がその登録簿に載り、メインで待っても送り切れることを見る。
+/// 終了の前に、送っていない読書位置を送り終える(`RunningWorkRegistry.sendsNow`)。
 @MainActor
 struct StackNestQuitFlushTests {
-    @Test("終了のときは、送っていない位置をメインキューを使わずに送り切る(メインの仕事の中から呼んでも止まらない)")
-    func flushesWithoutTheMainQueue() async throws {
+    @Test("終了を頼まれたら、まとめ待ちの途中の位置を送り終えるまで数え、終了をやめた後も続きを送る")
+    func sendsUnsentPagesBeforeQuitting() async throws {
         let fixture = try StackNestTestBook(pageCount: 6, startPage: 0)
         defer { fixture.close() }
         let harness = try ViewerHarness()
         defer { harness.close() }
-        // まとめ待ちは試験の間に来ない時間にする(送り切りが送ったかを、時間ではなく届いたかで見る ―― 要求 Q48)。
+        // まとめ待ちは試験の間に来ない時間にする(送ったかを、時間ではなく届いたかで見る ―― 要求 Q48)。
         harness.stackNestProgressTiming = ViewerHarness.neverBatches
-        let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
-        let progress = try #require(viewer.stackNestProgress)
-        viewer.jump(toPageIndex: 3)
-        await viewer.settle()
-        #expect(progress.hasUnsentWork)
-        #expect(fixture.progressPages.isEmpty)
-        // このテストはメインアクター(= メインキューの仕事)の上: 送りがメインを要る作りなら、送り切りは見張り(TestPatience.condition)
-        // まで進まずに戻る(戻り値は待った役の数で、時間切れでも 1)。戻った時点で届いているかで見る。
-        #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 1)
-        #expect(fixture.progressPages == [3])
-        // 送り切りへ渡した役は、以後は送らない。送るものが無ければ待たずに 0 を返す(部品は待つ役が 1 つでもあれば その数を返すので、
-        // 0 は待たなかったことを表す)。
-        #expect(!progress.hasUnsentWork)
-        #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 0)
+        let saves = RunningWorkRegistry()
+        try await RunningWorkRegistry.$current.withValue(saves) {
+            let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
+            for page in [3, 5] {
+                viewer.jump(toPageIndex: page)
+                await viewer.settle()
+                #expect(viewer.stackNestProgress?.hasUnsentWork == true)
+                #expect(fixture.progressPages.last != page)
+                saves.sendsNow.send()
+                #expect(saves.isRunning(.save))
+                await saves.waitUntilIdle(.save)
+                #expect(fixture.progressPages.last == page)
+            }
+            // 送るものが無ければ数えない。
+            saves.sendsNow.send()
+            #expect(!saves.isRunning(.save))
+        }
+    }
+
+    @Test("送れずに残った位置は、終了を頼まれたときにもう 1 度送る。また送れなくても、待ちは終わる")
+    func sendsThePageThatFailedEarlierBeforeQuitting() async throws {
+        let fixture = try StackNestTestBook(pageCount: 6, startPage: 0)
+        defer { fixture.close() }
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        harness.stackNestProgressTiming = ViewerHarness.neverBatches
+        let saves = RunningWorkRegistry()
+        try await RunningWorkRegistry.$current.withValue(saves) {
+            let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
+            fixture.server.respond(.progress, with: .status(500))
+            viewer.jump(toPageIndex: 3)
+            await viewer.settle()
+            for tries in 1...3 {
+                if tries == 3 { fixture.server.respond(.progress, with: .status(200)) }
+                saves.sendsNow.send()
+                #expect(saves.isRunning(.save))
+                await saves.waitUntilIdle(.save)
+                #expect(fixture.server.requestCount(.progress) == tries)
+                #expect(viewer.stackNestProgress?.hasUnsentWork == (tries < 3))
+            }
+        }
     }
 }

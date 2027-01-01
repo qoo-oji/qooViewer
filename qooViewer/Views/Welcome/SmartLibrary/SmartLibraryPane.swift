@@ -14,7 +14,7 @@ import SwiftUI
 ///
 /// ■ すりガラス面の決まりごと
 /// この画面も `PanelSurface.welcome` の上。文字・アイコンには `.panelOutlinedContent()`、選択中の行(アクセントの地)には
-/// `.panelOutlinedAccent(in:)`、スライダーには `.panelControlWell()`(CLAUDE.md の表)。検索欄とメニューのボタンは
+/// `.panelOutlinedAccent(in:)`、スライダーには `.panelControlWell()`(.claude/rules/text-tooltips-surfaces.md の表)。検索欄とメニューのボタンは
 /// 本棚と同じ部品を使う。絞り込みのボタンは標準の `NSPopUpButton` の後ろに不透明な地と縁を敷く(`SmartFilterRow`)。
 struct SmartLibraryPane: View {
     @ObservedObject var home: WelcomeLibraryState
@@ -275,7 +275,7 @@ struct SmartLibrarySidebar: View {
     /// タグの節(2026-11-03、利用者の指示: タグの項目は独立させ、いちばん上に更新のボタン)。
     ///
     /// **タグは自動では更新しない**(`SmartLibraryCatalog.refreshTags`)ので、更新は文字のリンクでなく、はっきりボタンに見える形にする。形は下の欄のボタンと
-    /// 同じ作り: 標準の `.bordered` は地が半透明で、面を文字の色で塗ると文字ごと消える(CLAUDE.md の表)。ファイルに書かないのでシークレットウインドウでも
+    /// 同じ作り: 標準の `.bordered` は地が半透明で、面を文字の色で塗ると文字ごと消える(.claude/rules/text-tooltips-surfaces.md の表)。ファイルに書かないのでシークレットウインドウでも
     /// 押せる(「本を探し直す」と同じ)。読んでいる間はボタンの中に進み具合を出す(NAS では数秒かかる)。
     private var tagsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -405,7 +405,7 @@ private func smartFacetLabel(_ value: SmartFacetValue, field: SmartFacetField, l
 
 /// ブラウザの欄のボタン 1 つ(左ペインの幅いっぱい)と、その下の選んだ値。
 ///
-/// ボタンの地は薄い(`Color.primary.opacity(0.07)`)ので、文字には輪郭を掛ける(CLAUDE.md の表)。選んだ値のチップも同じ。
+/// ボタンの地は薄い(`Color.primary.opacity(0.07)`)ので、文字には輪郭を掛ける(.claude/rules/text-tooltips-surfaces.md の表)。選んだ値のチップも同じ。
 /// 右クリックで欄を替える・ボタンを外す。
 private struct SmartFacetButton: View {
     @ObservedObject var state: SmartLibraryViewState
@@ -483,7 +483,7 @@ private struct SmartFacetButton: View {
 ///
 /// **色はアクセントにしない**(利用者の指定): この画面では選択中の行・選んだ値がアクセントなので、塗ると「選ばれている」ように読める。
 /// 赤・橙・黄は警告に、緑は完了に読めるので、青緑の固定色にした。不透明の地に白い文字なので文字に輪郭は掛けないが、面を同じ色で塗ると形が
-/// 消えるので枠は掛ける(CLAUDE.md の表)。
+/// 消えるので枠は掛ける(.claude/rules/text-tooltips-surfaces.md の表)。
 private struct SmartTagRefreshButton: View {
     let isRefreshing: Bool
     let action: () -> Void
@@ -867,7 +867,7 @@ private struct SmartFilterPopUpButton: NSViewRepresentable {
         CGSize(width: smartFilterPopUpWidth, height: nsView.intrinsicContentSize.height)
     }
 
-    // AppKit の部品が閉包を窓より長く持たないように外す(CLAUDE.md の NSViewRepresentable の決まり)。
+    // AppKit の部品が閉包を窓より長く持たないように外す(.claude/rules/windows-and-leaks.md の NSViewRepresentable の決まり)。
     static func dismantleNSView(_ button: PopUp, coordinator: Coordinator) {
         button.onPress = nil
         coordinator.onSelect = nil
@@ -1322,7 +1322,7 @@ struct SmartLibraryContent: View {
             nodes.append(.item(title: title("Show in File Browser"), isEnabled: isSingle) { showInFileBrowser(book) })
         }
         nodes += [
-            .item(title: title("Get Info")) { withResolvedURLs(for: books()) { FinderReveal.showInfo($0) } },
+            .item(title: title("Get Info")) { withResolvedURLs(for: books(), purpose: .revealing) { FinderReveal.showInfo($0) } },
             .separator,
             // シークレットウインドウでは淡色(保存データへの書き込み。項目ごと消すのは機能が OFF のときだけ ―― 利用者の決定 2026-09-23)。
             .item(title: title("Edit Metadata…"), isEnabled: allowsEditing && isSingle) {
@@ -1411,11 +1411,11 @@ struct SmartLibraryContent: View {
     }
 
     private func showInFinder(_ books: [SmartBook]) {
-        withResolvedURLs(for: books) { FinderReveal.reveal($0) }
+        withResolvedURLs(for: books, purpose: .revealing) { FinderReveal.reveal($0) }
     }
 
     private func showInFileBrowser(_ book: SmartBook) {
-        withResolvedURL(for: book) { revealInFileBrowser($0) }
+        withResolvedURL(for: book, purpose: .revealing) { revealInFileBrowser($0) }
     }
 
     /// リスト表示(`SmartLibraryListView`。束は疑似的なフォルダ)。選択・並べ替え・束の出入りはグリッドと同じ状態を使う。
@@ -1466,10 +1466,13 @@ struct SmartLibraryContent: View {
         for books: [SmartBook], purpose: BookOpening.Wait.Purpose = .locating, intent: BookOpening.Intent? = nil,
         _ body: @escaping @MainActor ([URL]) -> Void
     ) {
-        BookOpening.locate(
-            books.map { ($0.id, $0.fileName) }, records: metadataStore.records, for: appState, purpose: purpose, intent: intent,
-            isEnabled: { [preferences] in preferences.smartLibraryFeatureEnabled },
-            missing: { missingBook = MissingBook(path: books[$0].id, reason: $1) }, perform: body)
+        Task { [weak appState] in
+            let urls = await BookOpening.locate(
+                books.map { ($0.id, $0.fileName) }, records: metadataStore.records, grants: appState?.folderAccess, in: appState?.opening,
+                purpose: purpose, intent: intent, isEnabled: { preferences.smartLibraryFeatureEnabled },
+                notify: BookOpenFailure.notice(in: appState) { missingBook = MissingBook(path: books[$0].id, reason: $1) })
+            if !urls.isEmpty { body(urls) }
+        }
     }
 
     private func open(_ book: SmartBook) {

@@ -26,12 +26,12 @@ import SwiftUI
 /// (ContentView.windowBody)には届かない。URLの取り出しだけは共通の
 /// `fileURLDropTarget`を通す(BookFileDropTarget.swiftのコメント参照)。
 ///
-/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md参照)。
+/// シートの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md 参照)。
 struct AddBooksPanel: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
     @EnvironmentObject private var layoutStore: LayoutStore
-    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.collectionAdding) private var collectionAdding
     /// 表紙の切り出し位置が変わったら描き直す。
     @StateObject private var layoutChange = LayoutChangeRedraw()
     @Environment(\.locale) private var locale
@@ -94,7 +94,7 @@ struct AddBooksPanel: View {
                     )
                     // このウインドウのシート(2026-09-27。WindowSheet)。その間にライブラリ機能が切られていたら足さない。
                     WindowSheet.beginChoosing(panel) { urls in
-                        guard let urls, preferences.libraryFeatureEnabled else { return }
+                        guard let urls else { return }
                         add(urls)
                     }
                 }
@@ -201,14 +201,12 @@ struct AddBooksPanel: View {
             return
         }
         isAdding = true
-        let order = preferences.siblingBookOrder
         let locale = locale
         let dropTarget = given ?? target
-        addingTask = Task {
+        addingTask = RunningWorkRegistry.start(.save) {
             var into = dropTarget
             defer {
-                // 1 回ぶんを足し終えたら、その間に積まれた分を続けて足す(H-7)。待つ間にライブラリ機能が切られていたら足さずに捨てる
-                // (パネルを出したままでも、切った後に登録しない ―― 選ぶパネルの戻りと同じ確かめ)。
+                // 1 回ぶんを足し終えたら、その間に積まれた分を続けて足す(H-7)。
                 //
                 // 積まれた分は**今の回と同じ入れ先へ**足す(`into`。今の回で作ったコレクションの id も入っている ―― 2026-10-05 の監査 A6-F1。以前は
                 // 続けて足すときに入れ先をバインディングから読み直したので、待つ間にパネルを閉じて別のコレクションで開き直すと、そちらへ入った)。
@@ -216,10 +214,10 @@ struct AddBooksPanel: View {
                     isAdding = false
                     let next = queuedURLs
                     queuedURLs = []
-                    if !next.isEmpty, preferences.libraryFeatureEnabled { add(next, into: into) }
+                    if !next.isEmpty { add(next, into: into) }
                 }
             }
-            let classified = await CollectionDropClassifier.classify(urls, order: order)
+            guard let classified = await collectionAdding.classify(urls, in: nil) else { return }
             let books = CollectionDropClassifier.booksToAdd(from: classified)
             // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント参照)。
             let made = await CollectionStore.makePendingItems(for: books)
@@ -236,13 +234,13 @@ struct AddBooksPanel: View {
             let result: CollectionBookAdding.Result
             if let collectionID = into.collectionID {
                 guard let placed = CollectionBookAdding.place(
-                    made, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale
+                    made, in: collectionID, context: collectionAdding
                 ) else { return }
                 result = placed
             } else if let library = collectionStore.library(withID: into.libraryID),
                       let (created, added) = CollectionBookAdding.create(
                           name: into.name, in: library, items: made.items, autoFolder: into.autoFolder,
-                          collectionStore: collectionStore, coverExtractor: coverExtractor) {
+                          context: collectionAdding) {
                 into.collectionID = created.id
                 if isPanelTarget { target.collectionID = created.id }
                 result = CollectionBookAdding.Result(

@@ -161,9 +161,12 @@ final class ViewerViewModel: ObservableObject {
     /// この本に恒久的な失敗が記録されているとき。showStackNestFailure)。ViewerView がトーストに出す。
     @Published private(set) var stackNestNotice: ViewerNotice?
     /// StackNest の参照ファイルの本で、読み進めたページを書き戻す役(StackNestViewerKit)。参照ファイルの本でないとき・
-    /// 書き戻さないとき(init の `writesBackToStackNest`。シークレットウインドウ)では nil。作ると部品の登録簿(init の
-    /// `stackNestProgressRegistry`。アプリでは StackNestProgressRegistry.shared)に載り、⌘Q で送り切られる(AppDelegate)。
+    /// 書き戻さないとき(init の `writesBackToStackNest`。シークレットウインドウ)では nil。アプリの終了の前に、
+    /// 送り残しを送り終える(`countStackNestSending`。送れずに残ったものも、終了の前にもう 1 度送る)。
     private(set) var stackNestProgress: StackNestProgressReporter?
+    /// 位置を送り終えるのを待っているか(`RunningWorkRegistry` に数えている)。
+    private var isSendingStackNestProgress = false
+    private var sendNowSubscription: AnyCancellable?
     /// 最後に知らせた StackNest の失敗の種類(同じ恒久的な失敗の知らせを、ページを送るたびに・書き戻しの道からもう一度、
     /// 重ねないため。showStackNestFailure)。
     private var lastStackNestNoticeKind: StackNestViewerError.NoticeKind?
@@ -272,7 +275,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// 持たずに、読むたびに LayoutStore(行の窓口の写し)から引く(2026-12-14、DB 操作の共通部品化の段 3)。以前は SwiftData の
     /// モデルを持っていたので、このビューア・ほかのウインドウが書いた直後の値がいつも見えていた。値の型を持つと、書いてから
-    /// `.layoutDataDidChange` で読み直すまで(デバウンス ―― ViewerViewModel.init)古い値が残るので、引く形にして見え方を保つ。
+    /// `.layoutDataDidChange` で読み直すまで(次の周回 ―― ViewerViewModel.init)古い値が残るので、引く形にして見え方を保つ。
     private var bookLayoutSettings: BookLayoutRow? {
         guard pendingLayoutReplacementStatus == nil else { return nil }
         return layoutStore.bookLayoutSettings(forBookID: book.id)
@@ -376,7 +379,7 @@ final class ViewerViewModel: ObservableObject {
     ///
     /// 経緯(CI、2026-09-18): 以前はこの2か所のTaskを誰も持っておらず、`settle()`から見えなかった。
     /// layoutDataDidChangeの購読は送信元を問わず購読しているため、並行して走る別のテストの
-    /// LayoutStoreがbookID無しの通知を投げると、開いた直後のこのビューアでもデバウンス →
+    /// LayoutStoreがbookID無しの通知を投げると、開いた直後のこのビューアでも
     /// reloadLayoutData → 描き直しのTaskが走る。その読み込みが最初の表示(startupTasks)より後に
     /// 世代(loadGeneration)を進めると、最初の表示は結果を捨て、`settle()`は「世代がもう進まない」
     /// ことだけを見て描き直しの途中で戻っていた(currentImagesが空のままページ送りし、歩幅が1になる)。
@@ -391,7 +394,7 @@ final class ViewerViewModel: ObservableObject {
     /// 通過ページを一瞬だけ表示する間隔。短すぎると目に映らず、長すぎるとページ数が
     /// 多いときにもたついて見えるため、この程度が体感上ちょうどよい値。
     private let pageFlipFrameDuration: UInt64 = 10_000_000 // 0.01秒
-    /// layoutDataDidChange通知によるreloadLayoutDataをまとめるためのデバウンス用タスク。
+    /// layoutDataDidChange通知によるreloadLayoutDataを、次のメインの周回の1回にまとめるタスク。
     ///
     /// 経緯: 1回のレイアウト操作(setPageLayout等)は、LayoutStoreの書き込みによる通知と、
     /// 「ユーザーが直接操作したページ」を伝えるLayoutStore.noteEditedPageの通知を続けて発生させる。
@@ -400,8 +403,8 @@ final class ViewerViewModel: ObservableObject {
     /// そのたびにreloadLayoutData(ページ一覧の再構築 + loadCurrentSpreadによる画像デコード・
     /// 先読み)を丸ごとやり直していた。reloadLayoutDataは差分ではなく常に最新状態を読み直す
     /// 冪等な処理のため、連続した通知は1回にまとめて構わない(最後の1回が最終状態を読む)。
-    private(set) var layoutReloadDebounceTask: Task<Void, Never>?
-    /// デバウンス待ちの間に受け取ったfocusPageKey(複数あれば最後の非nilを採用する)。
+    private(set) var layoutReloadTask: Task<Void, Never>?
+    /// まとめている間に受け取ったfocusPageKey(複数あれば最後の非nilを採用する)。
     private var pendingLayoutReloadFocusPageKey: String?
     /// 共有のディスクキャッシュを使うか(init の `usesDiskCaches`)。取り込むものが無かった記録(sourceProbe)もこれに従う。
     private let usesSharedDiskCaches: Bool
@@ -434,15 +437,12 @@ final class ViewerViewModel: ObservableObject {
     ///   本は qooViewer に記録を残さない(`skipsPersistence` が真になる。MangaBook.leavesNoRecord)が、StackNest へ
     ///   位置を返すのは普通の窓では続けるため(2026-10-18、利用者の決定)。既定は書き戻さない(試験・ほかの呼び出し側が
     ///   黙って StackNest へ書かないように)。
-    /// - Parameter stackNestProgressRegistry: 書き戻しの役を載せる部品の登録簿。終了のときに送り切るのは
-    ///   `StackNestProgressRegistry.shared`(AppDelegate)なので、アプリは既定(nil = `shared`)のまま。試験は自分の登録簿を渡す(ViewerHarness。
-    ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
     /// - Parameter stackNestProgressTiming: 書き戻しのまとめ待ちの時間。アプリは部品の既定(3 秒・最長 10 秒)のまま。試験は「試験の間には
     ///   来ない」時間を渡し、閉じた・送り切ったことで送ったかを時間ではなく届いたかで確かめる(要求 Q48)。
     init(
         book incomingBook: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, bookmarkStore: BookmarkStore,
-        skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
+        skipsPersistence: Bool = false, writesBackToStackNest: Bool = false,
         stackNestProgressTiming: StackNestProgressReporter.Timing = .init(),
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageKey: String? = nil, initialEdge: InitialPageEdge? = nil
@@ -890,14 +890,17 @@ final class ViewerViewModel: ObservableObject {
             stackNestBook = try? StackNestSessions.shared.book(opening: incomingBook, reference: reference)
             if let session = stackNestBook?.session, writesBackToStackNest {
                 stackNestProgress = StackNestProgressReporter(
-                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming,
-                    registry: stackNestProgressRegistry ?? .shared
+                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming
                 ) { [weak self] failure in
                     // 書き戻しだけが見た恒久的な失敗(キャッシュにあるページを読んでいる間に施錠が変わった など)も本に記録する。
                     // 記録しないと、ページの要求がもう 1 度失敗して記録するまで問い合わせが続く(Book.record は恒久的な失敗の
                     // 最初の 1 つだけを覚える)。
                     self?.stackNestBook?.record(failure)
                     self?.showStackNestFailure(failure)
+                }
+                sendNowSubscription = RunningWorkRegistry.current?.sendsNow.sink { [weak self] in
+                    self?.stackNestProgress?.flush()
+                    self?.countStackNestSending()
                 }
             }
         }
@@ -969,8 +972,8 @@ final class ViewerViewModel: ObservableObject {
         // では誤差だが、ネットワークボリューム上の本では 1 ページごとに往復が要り、最初の見開きがその後ろで待たされた
         // (.claude/plans/network-volume-study.md §2.1)。先読みまで待つのは、開いた直後の数ページのページ送りを先に速くするため
         // (利用者の指摘 2026-09-25)。近傍の即時判定は loadCurrentSpread が最初の見開きと一緒に済ませるので、遅らせても
-        // 高速スクロールの保険としての役目は変わらない。先読みはページを送るたびに始め直されるので、待つのは上限
-        // (`warmUpPrefetchPollLimit`)まで。
+        // 高速スクロールの保険としての役目は変わらない。先読みはページを送るたびに始め直されるので、待つのは最初の見開きの後に
+        // 走っているものだけ(`PageLoader.finishCurrentPrefetch`)。
         if Self.scansWholeBook(book) {
             let total = book.pages.count
             if total > 0 {
@@ -995,8 +998,8 @@ final class ViewerViewModel: ObservableObject {
                 let pageLoader = self.pageLoader
                 startupTasks.append(Task(priority: .utility) { [weak self] in
                     await firstSpread.value
-                    // 最初の見開きの周りの先読み(loadCurrentSpread の終わりで始まる)が終わるまで待つ。上限あり。
-                    await Task.poll(every: .milliseconds(50), limit: Self.warmUpPrefetchPollLimit) { await !pageLoader.isPrefetching }
+                    // 最初の見開きの周りの先読み(loadCurrentSpread の終わりで始まる)が終わるまで待つ。
+                    await pageLoader.finishCurrentPrefetch()
                     guard !Task.isCancelled else { return }
                     await pageLoader.loadPersistedPageSizes()
                     await pageLoader.beginWholeBookScan()
@@ -1189,13 +1192,8 @@ final class ViewerViewModel: ObservableObject {
             guard let change = SavedDataChange(notification), change.concerns(ownBookID) else { return }
             // 通知経由の読み直しは、直接呼び出し(setPageLayout等が自分で呼ぶぶん)と違って
             // 1回の操作につき複数回まとめて届くため、まとめてから1回だけ実行する
-            // (layoutReloadDebounceTaskのコメント参照)。
-            // layoutDataDidChange通知によるreloadLayoutDataを、ごく短い間だけまとめてから1回だけ実行する
-            // (layoutReloadDebounceTaskのコメント参照)。待ち時間は1フレーム相当で、体感できる遅延には
-            // ならない一方、1回の操作で立て続けに届く通知(NotificationCenterのqueue: .main経由のため、
-            // それぞれ別のメインキュー処理として届く)を確実に1回へまとめられる。
-            //
-            // 万一この待ち時間の外に通知がずれ込んでも、余分な読み直しが1回増えるだけで結果は変わらない
+            // (layoutReloadTaskのコメント参照)。
+            // 次の周回の後に通知がずれ込んでも、余分な読み直しが1回増えるだけで結果は変わらない
             // (reloadLayoutDataは常に最新状態を読み直す冪等な処理のため)。
             if let self {
                 // 後始末の後は予約しない(releaseResources のコメント)。
@@ -1205,11 +1203,10 @@ final class ViewerViewModel: ObservableObject {
                 if let focusPageKey = change.focusPageKey {
                     pendingLayoutReloadFocusPageKey = focusPageKey
                 }
-                layoutReloadDebounceTask?.cancel()
-                layoutReloadDebounceTask = Task.after(.milliseconds(16)) { [weak self] in
-                    // 約1フレーム
+                layoutReloadTask?.cancel()
+                layoutReloadTask = Task.after(.zero) { [weak self] in
                     guard let self, !self.hasReleasedResources else { return }
-                    self.layoutReloadDebounceTask = nil
+                    self.layoutReloadTask = nil
                     let pendingFocusPageKey = self.pendingLayoutReloadFocusPageKey
                     self.pendingLayoutReloadFocusPageKey = nil
                     self.reloadLayoutData(focusPageKey: pendingFocusPageKey)
@@ -1362,8 +1359,8 @@ final class ViewerViewModel: ObservableObject {
         pageFlipTask = nil
         highResolutionSourceLoadTask?.cancel()
         highResolutionSourceLoadTask = nil
-        layoutReloadDebounceTask?.cancel()
-        layoutReloadDebounceTask = nil
+        layoutReloadTask?.cancel()
+        layoutReloadTask = nil
         for task in redrawTasks.values { task.cancel() }
         redrawTasks = [:]
         wideImageCache.removeAll()
@@ -1639,23 +1636,21 @@ final class ViewerViewModel: ObservableObject {
             // ときだけ、通過するページも(見開き表示中はその見た目のまま)1ページずつ一瞬表示する。
             if let self {
                 defer { pageFlipTask = nil }
-                // この本の通過コマの絵の取り方。ネットワークボリュームかどうかはマウント表だけで決める(共有そのものには触らない。
-                // 読み込み層の隠し設定とは関わらせない)。
-                let transitSource: TransitFrameSource
-                if book.fetchesPagesOnDemand {
-                    transitSource = .cachedOnly
-                } else {
-                    transitSource = FileSystem.volumes().traits(of: book.sourceURL).mayStall ? .decodesBriefly : .decodes
-                }
-                while !pageFlipQueue.isEmpty {
-                    if pageFlipQueue.count == 1 {
-                        let target = pageFlipQueue.removeFirst()
+                // この本の通過コマの絵の取り方。
+                let transitSource: TransitFrameSource = book.fetchesPagesOnDemand ? .cachedOnly : .decodes
+                // ネットワークボリュームの上の本は、通過するページを読まない。1 つ表示し終えるたびに、その間に積まれた最後の目的地へ進む:
+                // 速い共有なら見開きが続けて出て、遅い共有でもキーを離した後は読んでいる分と目的地の 2 回で着く。通過するページを 1 枚ずつ
+                // 待つと、遅い共有ではキーを離した後も長く走った(2026-10-25 のハング・クラッシュの監査 #14)。
+                let skipsTransitFrames = !book.fetchesPagesOnDemand && NetworkVolumeReading.isOnNetworkVolume(book.sourceURL)
+                while let lastTarget = pageFlipQueue.last {
+                    if pageFlipQueue.count == 1 || skipsTransitFrames {
+                        pageFlipQueue.removeAll()
                         // 目的地は積んだ時点ではページ数の範囲内だが、そこから実際に処理するまでの間に
                         // レイアウト変更(除外ページの追加)でbook.pagesが縮んでいることがある。
                         // 範囲内へ収め直してから代入する(範囲外のcurrentIndexは、そのまま
                         // persistState()で読書位置として保存されてしまう)。
                         guard !book.pages.isEmpty else { break }
-                        currentIndex = (0...(book.pages.count - 1)).clamping(target)
+                        currentIndex = (0...(book.pages.count - 1)).clamping(lastTarget)
                         persistState()
                         await loadCurrentSpread(prefetch: true)
                         continue
@@ -1745,11 +1740,6 @@ final class ViewerViewModel: ObservableObject {
         // 実測: 1 ページの往復に 300 ms かかる StackNest でキーを 30 回続けて押すと、通過する 60 ページを 1 枚ずつ待ったので、着地まで
         // 最後のキーから 12.6 秒(60 回で 33 秒)かかった。相方が届いていないコマも出さない ―― 1 枚だけの見開きがちらつくうえ、出ている
         // 枚数は次の歩幅の手がかりにもなる(SpreadPairing.forwardStepSize の fallback)。
-        //
-        // ネットワークボリュームの上の本(`.decodesBriefly`)は、手元に無い絵を `transitDecodeBudget` まで待つ(2026-10-25 の
-        // ハング・クラッシュの監査 #14)。以前は 1 枚ずつ伸長し終えるまで待ったので、応答の遅い共有ではキーを離した後も長く走った。
-        // 速い共有・取り寄せ終えた本では予算の中で伸長が終わるので、通過コマは今までどおり出る。
-        let remote = source != .decodes
         let loader = pageLoader
         func transitImage(at page: Int) async -> CGImage? {
             switch source {
@@ -1757,11 +1747,6 @@ final class ViewerViewModel: ObservableObject {
                 return await loader.pageImage(at: page)
             case .cachedOnly:
                 return await loader.cachedPageImage(at: page)
-            case .decodesBriefly:
-                if let cached = await loader.cachedPageImage(at: page) { return cached }
-                return try? await FileSystem.withDeadline(Self.transitDecodeBudget, countsProgress: false) {
-                    await loader.pageImage(at: page)
-                }
             }
         }
         let loadedFirst = await transitImage(at: index)
@@ -1773,7 +1758,7 @@ final class ViewerViewModel: ObservableObject {
                 images.append(secondImage)
                 // loadCurrentSpreadと同じ理由でwideImageCacheへ記録しておく(コメント参照)。
                 _ = isWideImage(width: secondImage.width, height: secondImage.height, pageIndex: index + 1)
-            } else if remote {
+            } else if source == .cachedOnly {
                 // 相方がまだ届いていない。1 枚だけの見開きは出さない(上のコメント)。
                 return
             }
@@ -1783,16 +1768,11 @@ final class ViewerViewModel: ObservableObject {
 
     /// ページ送りの通過コマの絵の取り方(loadTransitFrame)。
     enum TransitFrameSource {
-        /// 伸長し終えるまで待つ(ローカルの本)。
+        /// 伸長し終えるまで待つ(ローカルの本。ネットワークボリュームの上の本は通過コマを出さない ―― `enqueuePageFlip`)。
         case decodes
         /// 手元にある絵だけ(StackNest の本)。
         case cachedOnly
-        /// 手元に無ければ `transitDecodeBudget` まで待つ(ネットワークボリュームの上の本。2026-10-25 の監査 #14)。
-        case decodesBriefly
     }
-
-    /// 通過コマ 1 枚の伸長を待つ上限(`.decodesBriefly`)。
-    static let transitDecodeBudget: Duration = .milliseconds(100)
 
     /// プログレスバーでのジャンプなど、通過ページの表示が不要な「即座に移動する」操作の前に呼び、
     /// 進行中のページめくりアニメーションの残りをキャンセルする。
@@ -2711,6 +2691,7 @@ final class ViewerViewModel: ObservableObject {
         // その判定より前に置く。
         if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap({ stackNestBook?.pageNumber(ofEntry: $0) }) {
             stackNestProgress.note(page: page)
+            countStackNestSending()
         }
         // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
         // (以前は scheduleSave が断り、次のどこかの保存で書かれていた)。
@@ -2743,12 +2724,23 @@ final class ViewerViewModel: ObservableObject {
         persistedDisplaySettings = (displayMode, readingDirection, scalingMode)
     }
 
+    /// まとめ待ちと送信が終わるまで、終了の前に待つ保存として数える。失敗しても終わる(次のページ・本を閉じるとき・終了の前に送り直す)。
+    private func countStackNestSending() {
+        guard let stackNestProgress, stackNestProgress.hasUnsentWork, !isSendingStackNestProgress else { return }
+        isSendingStackNestProgress = true
+        RunningWorkRegistry.start(.save) { [weak self] in
+            await stackNestProgress.waitUntilIdle()
+            self?.isSendingStackNestProgress = false
+        }
+    }
+
     /// 本を閉じるときに、StackNest への読書位置の書き戻しを閉じる(ViewerView の onDisappear・ホームへ戻る・releaseResources)。
     /// 二度呼んでも害は無い。
     func closeReadingSync() {
         // 閉じる扱いで送る: 飛んでいた送信が失敗したら止まっていた新しいページを 1 度だけ試し、以後のページの合図は受け付けない
         // (部品の close())。以前は読書位置のデバウンス待ちの保存もここで確定させていた(段 8 で外した)。
         stackNestProgress?.close()
+        countStackNestSending()
     }
 
     /// - Parameter ignorePreviousDisplayedRange: trueの場合、lastDisplayedPageRangeによる
@@ -3069,9 +3061,6 @@ final class ViewerViewModel: ObservableObject {
     static func registersMetadata(for book: MangaBook, skipsPersistence: Bool) -> Bool {
         !skipsPersistence && PlaceKey.pointsToFile(book.id)
     }
-
-    /// 本全体の下調べが、最初の先読みの終わりを待つ上限(50 ミリ秒おきに見る回数。約 10 秒)。
-    private static let warmUpPrefetchPollLimit = 200
 
     /// targetIndexのページを、次のページ(targetIndex + 1)と組にして見開き表示すべきかどうかを
     /// 判定する。loadCurrentSpread(実際に止まったページの表示)とloadTransitFrame(通過中の
@@ -3584,19 +3573,21 @@ final class ViewerViewModel: ObservableObject {
         // 含まれていない(prepareBook時点で除去済み)ため、自然に計算対象から外れている。
         var orderedKeys = scope == .thisPageOnly ? [] : book.pages.map(\.sortKey)
         if state == .excluded { orderedKeys.removeAll { $0 == targetPageKey } }
-        let wideness = await wideImageAspectRatios(for: orderedKeys)
-        writeLayout(LayoutAutoCalculator.states(
-            setting: targetPageKey, to: state, in: orderedKeys, scope: scope,
-            isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
-        ), focusPageKey: targetPageKey)
-        layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
+        let readKeys = orderedKeys
+        await RunningWorkRegistry.start(.save) { [self] in
+            let wideness = await wideImageAspectRatios(for: readKeys)
+            writeLayout(LayoutAutoCalculator.states(
+                setting: targetPageKey, to: state, in: readKeys, scope: scope,
+                isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
+            ), focusPageKey: targetPageKey)
+            layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
+        }.value
     }
 
     /// ページ単位のレイアウトをまとめて1回のトランザクションとして書き込み(LayoutStore.setPageLayoutStatesのコメント参照)、
-    /// 表示に当てる。並びも固定する(LayoutStore.pinPageOrderIfNeeded)。
+    /// 表示に当てる。
     private func writeLayout(_ states: [String: PageLayoutState], focusPageKey: String? = nil) {
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
+        layoutStore.setPageLayoutStates(for: book, states, allPageKeys: rawPages.map(\.sortKey), recording: recording)
         reloadLayoutData(focusPageKey: focusPageKey)
     }
 
@@ -3604,7 +3595,7 @@ final class ViewerViewModel: ObservableObject {
     /// 伝播範囲の選択(3.3節)は行わない(このページ自体を未設定に戻すだけの操作のため)。
     func clearPageLayout(atIndex index: Int) {
         guard recording == .kept, let targetPageKey = pageKey(at: index) else { return }
-        layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: nil, recording: recording)
+        layoutStore.clearPageLayoutStates(for: book, pageKeys: [targetPageKey])
         reloadLayoutData(focusPageKey: targetPageKey)
         layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
     }
@@ -3645,28 +3636,30 @@ final class ViewerViewModel: ObservableObject {
     /// だけが記録を消す。記録を残さない本(skipsPersistence)ではメモリの上だけで回す(ユーザー要望)。
     ///
     /// 断るとき(差し替えの確認中・古いメニューの写しで記録の無いページの「元の向きに戻す」・待つ間にページが入れ替わった)は
-    /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― CLAUDE.md)。
+    /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― .claude/rules/dialogs-and-failures.md)。
     func rotatePage(atIndex index: Int, _ command: PageRotationCommand) async {
         guard canRotatePages, let pageKey = pageKey(at: index) else { return UserFeedback.beep() }
-        let newRotation: Int?
-        if let delta = command.delta {
-            // 今の向きはファイルの向きを知らないと決まらない(記録の無いページ)。待つ間にページが入れ替わったら何もしない。
-            let current = await pageLoader.effectiveRotation(at: index)
-            guard canRotatePages, self.pageKey(at: index) == pageKey
-            else { return UserFeedback.beep() }
-            newRotation = PageRotation.normalized(current + delta)
-        } else {
-            guard pageRotations[pageKey] != nil else { return UserFeedback.beep() }
-            newRotation = nil
-        }
-        if skipsPersistence {
-            inMemoryRotations[pageKey] = .some(newRotation)
-        } else {
-            layoutStore.setPageRotation(for: book, pageKey: pageKey, rotation: newRotation, recording: recording)
-        }
-        // メモリの上だけの向きは保存データへ書かないので知らせも来ない。どちらも自分で読み直す。
-        reloadLayoutData(focusPageKey: pageKey)
-        if !skipsPersistence { layoutStore.noteEditedPage(pageKey, ofBookID: book.id) }
+        await RunningWorkRegistry.start(.save) { [self] in
+            let newRotation: Int?
+            if let delta = command.delta {
+                // 今の向きはファイルの向きを知らないと決まらない(記録の無いページ)。待つ間にページが入れ替わったら何もしない。
+                let current = await pageLoader.effectiveRotation(at: index)
+                guard canRotatePages, self.pageKey(at: index) == pageKey
+                else { return UserFeedback.beep() }
+                newRotation = PageRotation.normalized(current + delta)
+            } else {
+                guard pageRotations[pageKey] != nil else { return UserFeedback.beep() }
+                newRotation = nil
+            }
+            if skipsPersistence {
+                inMemoryRotations[pageKey] = .some(newRotation)
+            } else {
+                layoutStore.setPageRotation(for: book, pageKey: pageKey, rotation: newRotation, recording: recording)
+            }
+            // メモリの上だけの向きは保存データへ書かないので知らせも来ない。どちらも自分で読み直す。
+            reloadLayoutData(focusPageKey: pageKey)
+            if !skipsPersistence { layoutStore.noteEditedPage(pageKey, ofBookID: book.id) }
+        }.value
     }
 
     /// 3.1節: 「現在の表示を基準に自動でレイアウトする」。今表示している組み合わせを起点として、
@@ -3681,7 +3674,7 @@ final class ViewerViewModel: ObservableObject {
         // 場合は1件、見開きで2ページとも表示されている場合は2件(読み順)。
         let anchorKeys = (currentIndex..<(currentIndex + max(currentImages.count, 1))).compactMap { pageKey(at: $0) }
         guard !anchorKeys.isEmpty else { return }
-        writeLayout(await wholeBookLayout(from: anchorKeys))
+        await RunningWorkRegistry.start(.save) { [self] in writeLayout(await wholeBookLayout(from: anchorKeys)) }.value
     }
 
     /// `anchorKeys` を起点に、本全体のレイアウトを計算する。

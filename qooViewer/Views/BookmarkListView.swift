@@ -131,26 +131,21 @@ private final class WindowCloseWatch {
 /// 編集ウインドウ(左ペインの本・右ペインのページ)から本を開くときの、2 つのペインに共通の手順(2026-12-18。
 /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
 /// 書いていたものをまとめた)。
-private struct EditorBookOpenFailure: Equatable {
+struct EditorBookOpenFailure: Equatable {
     let reason: BookOpenFailure
     let name: String
 }
 
 @MainActor
-private enum EditorBookOpening {
-    /// 場所を解く。見つからなければ(期限切れを含む)`failure` へ書いて nil。待つ間に取り消されたら(編集ウインドウを閉じた・置き換える
-    /// 「開く」をまた押した。PendingBookOpens。R7-3)何も知らせずに nil ―― 利用者はもう別のことをしている。
-    ///
-    /// 解決はメインの外で、期限つき(StoredBookLocator。2026-10-04 の監査 O-12 ―― 以前はメインで同期に `.userOpen` の解決をして、
-    /// 電源の落ちた NAS の本では約 30 秒アプリ全体が止まった)。場所はブックマーク → レイアウトの順(BE-12)。ゴミ箱の中まで追った場所は
-    /// 「見つからない」(O-11)。
-    static func locate(bookID: String, records: ItemRecords, failure: Binding<EditorBookOpenFailure?>) async -> URL? {
-        let status = await StoredBookLocator.status(forBookID: bookID, records: records, purpose: .userOpen)
-        guard !Task.isCancelled else { return nil }
-        if let reason = BookOpenFailure(status) {
-            failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: records.names(for: [bookID])[bookID] ?? bookID)
-        }
-        return status.usableURL
+enum EditorBookOpening {
+    /// 場所を探す(`BookOpening.locate`)。見つからなければ(期限切れを含む)`failure` へ書いて nil。待つ間に取り消されたら(編集ウインドウを
+    /// 閉じた・置き換える「開く」をまた押した。PendingBookOpens。R7-3)何も知らせずに nil ―― 利用者はもう別のことをしている。
+    static func locate(
+        bookID: String, records: ItemRecords, folderAccess: FolderAccessStore, failure: Binding<EditorBookOpenFailure?>
+    ) async -> URL? {
+        await BookOpening.locate(
+            [(bookID, records.names(for: [bookID])[bookID] ?? bookID)], records: records, grants: folderAccess, in: nil, purpose: .opening,
+            notify: { _, name, reason, _ in failure.wrappedValue = EditorBookOpenFailure(reason: reason, name: name) }).first
     }
 
     /// 本を開いて、編集ウインドウを閉じる。出している窓があれば前へ出し、無ければ手前の窓で開く(それも無ければ新しい窓)。
@@ -159,22 +154,27 @@ private enum EditorBookOpening {
     ///   performViewerAction には無いため、ViewerBridge.jumpToPageIndex という専用の橋渡し)、これから開く本には鍵を要求に載せる
     ///   (`BookOpenRequest.initialPagePath`。2026-12-27 ―― 以前は開いた後に 5 秒だけ見張って飛び、間に合わなければ着地しなかった)。
     static func open(
-        bookID: String, at page: (index: Int, key: String)? = nil, records: ItemRecords, pending: PendingBookOpens,
+        bookID: String, at page: (index: Int, key: String)? = nil, records: ItemRecords, folderAccess: FolderAccessStore,
+        pending: PendingBookOpens,
         failure: Binding<EditorBookOpenFailure?>, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
         closeEditor: @escaping () -> Void
     ) {
         func show(in shown: AppState) {
-            if let page { shown.viewer?.jumpToPageIndex(page.index) }
-            shown.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            // 読み込み中の窓に出ているのは、まだ前の本。
+            if let page, shown.opening.loadingProgress == nil { shown.viewer?.jumpToPageIndex(page.index) }
+            if let window = shown.hostWindow {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             closeEditor()
         }
-        if let shown = launchCoordinator.openAppState(forBookID: bookID) { return show(in: shown) }
+        // 読み込み中なら、場所を探してから、ページを載せた要求でその窓に開き直す(下)。
+        if let shown = launchCoordinator.openAppState(forBookID: bookID), shown.opening.loadingProgress == nil { return show(in: shown) }
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R7-3)。
         let intent = BookOpening.beginOpenIntentForAnyWindow()
         pending.startReplacing {
-            guard let url = await locate(bookID: bookID, records: records, failure: failure) else { return }
+            guard let url = await locate(bookID: bookID, records: records, folderAccess: folderAccess, failure: failure) else { return }
             // 開く先は、新しい窓と同じ性質の手前の窓(監査 M-8 = O-2。以前は性質を問わない手前の窓で、手前のシークレットウインドウで
             // 読んでいた本を置き換えた ―― 上の「もう開いている窓」はノーマルの窓しか探さないのに)。
             let target = launchCoordinator.frontmostContentAppStateForUnfocusedOpen()
@@ -188,8 +188,12 @@ private enum EditorBookOpening {
             if let shown = launchCoordinator.openAppState(
                 forBookAt: url,
                 isPrivate: opensPrivately || BookWindowOpener.shouldOpenSecretBookPrivately(request, opensPrivately: opensPrivately)
-            ) { return show(in: shown) }
-            FileSystem.beginAccess(url).handOff()
+            ) {
+                if page != nil, shown.opening.loadingProgress != nil {
+                    shown.opening.open(request: request, intent: intent)
+                }
+                return show(in: shown)
+            }
             if let target {
                 target.opening.open(request: request, intent: intent)
                 closeEditor()
@@ -198,7 +202,8 @@ private enum EditorBookOpening {
                 // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
                 // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
                 BookWindowOpener.open(
-                    request, to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow, onOpened: closeEditor)
+                    request, to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow,
+                    onOpened: { _ in closeEditor() })
             }
         }
     }
@@ -331,6 +336,8 @@ struct BookmarkEditorView: View {
     @ObservedObject var layoutStore: LayoutStore
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
     @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.unobservedStores) private var unobservedStores
+    private var folderAccess: FolderAccessStore { UnobservedStores.required(unobservedStores.folderAccess) }
 
     @State private var selectedBookID: String?
     /// ファイル名のダブルクリックで本を開く機能(ユーザー要望)のための、NSEventローカルモニタの
@@ -657,7 +664,8 @@ struct BookmarkEditorView: View {
                                     // 「開く」では取り消さない ―― 続けて 2 冊を新しいタブで開くと、先の 1 冊が黙って開かれなかった(PendingBookOpens。
                                     // 2026-10-04 のレビューの RC-3)。
                                     pendingOpen.startInNewWindow {
-                                        guard let url = await EditorBookOpening.locate(bookID: bookID, records: records, failure: $openFailure) else { return }
+                                        guard let url = await EditorBookOpening.locate(
+                                            bookID: bookID, records: records, folderAccess: folderAccess, failure: $openFailure) else { return }
                                         BookWindowOpener.open(
                                             BookOpenRequest(url),
                                             to: destination,
@@ -670,7 +678,7 @@ struct BookmarkEditorView: View {
                                             launchCoordinator: launchCoordinator,
                                             openWindow: openWindow,
                                             // 本を開いたら、その操作の元になったこの編集ウインドウは閉じる(openBook(bookID:)と同じ)。
-                                            onOpened: { closeEditorWindow() }
+                                            onOpened: { _ in closeEditorWindow() }
                                         )
                                     }
                                 }
@@ -1076,7 +1084,7 @@ struct BookmarkEditorView: View {
     /// ユーザー要望: 左ペインでファイル名をダブルクリックしたら、その本を開く。
     private func openBook(bookID: String) {
         EditorBookOpening.open(
-            bookID: bookID, records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
+            bookID: bookID, records: layoutStore.records, folderAccess: folderAccess, pending: pendingOpen, failure: $openFailure,
             launchCoordinator: launchCoordinator, openWindow: openWindow, closeEditor: closeEditorWindow)
     }
 
@@ -1248,6 +1256,8 @@ private struct BookmarkDetailPane: View {
     @ObservedObject var layoutStore: LayoutStore
     let preferences: AppPreferences
     @EnvironmentObject private var launchCoordinator: LaunchCoordinator
+    @Environment(\.unobservedStores) private var unobservedStores
+    private var folderAccess: FolderAccessStore { UnobservedStores.required(unobservedStores.folderAccess) }
     @Environment(\.openWindow) private var openWindow
 
     @Binding var renamingBookmark: BookmarkRow?
@@ -2036,7 +2046,7 @@ private struct BookmarkDetailPane: View {
     private func openBook(at row: BookLayoutEditorViewModel.Row) {
         guard let index = row.effectiveReadingIndex else { return }
         EditorBookOpening.open(
-            bookID: bookID, at: (index, row.pageKey), records: layoutStore.records, pending: pendingOpen, failure: $openFailure,
+            bookID: bookID, at: (index, row.pageKey), records: layoutStore.records, folderAccess: folderAccess, pending: pendingOpen, failure: $openFailure,
             launchCoordinator: launchCoordinator, openWindow: openWindow, closeEditor: { editorWindow?.close() })
     }
 }

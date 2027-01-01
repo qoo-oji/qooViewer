@@ -41,7 +41,7 @@ private struct ShownAfterWaitDelay: ViewModifier {
 /// 何の印も無いまま残っていた。
 ///
 /// - `boxed`: 不透明な地の上に載せる(サイドパネルなど、利用者が任意の色で塗れる面 `PanelSurface` の上で、回転表示が面の色に
-///   溶けないように。CLAUDE.md「Anything drawn on a frosted-glass surface」―― 不透明な地を持つ部品なので輪郭は付けない)。
+///   溶けないように。.claude/rules/text-tooltips-surfaces.md ―― 不透明な地を持つ部品なので輪郭は付けない)。
 struct DelayedProgressIndicator: View {
     var controlSize: ControlSize = .regular
     var boxed = false

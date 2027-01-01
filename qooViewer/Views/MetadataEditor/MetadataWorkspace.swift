@@ -186,11 +186,11 @@ final class MetadataWorkspace {
     private var sortedPositions: [Int] = []
     private var fileRanks: [String: Int] = [:]
     private var isBatching = false
-    private var pendingSearch: Task<Void, Never>?
+    @ObservationIgnored private let searches = CoalescedWork()
     /// ロック・鍵を外したあとの絞り込みなど、順に流す仕事。
-    @ObservationIgnored let calculations = SerialWork()
+    @ObservationIgnored let calculations = SerialWork(counting: .save)
     /// 行の手がかり(ブックマークと識別子)を外で作って入れる仕事(`commit`)。頼んだ順に 1 つずつ。`settle` が待つ。
-    @ObservationIgnored let locatorWork = SerialWork()
+    @ObservationIgnored let locatorWork = SerialWork(counting: .save)
     @ObservationIgnored let generator: MetadataGenerator
     @ObservationIgnored private let store: BookMetadataStore
     @ObservationIgnored private var subscription: AnyCancellable?
@@ -203,11 +203,8 @@ final class MetadataWorkspace {
     var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
-            pendingSearch?.cancel()
             guard !searchText.isEmpty else { return applyFilters() }
-            pendingSearch = Task.after(.milliseconds(150)) { [weak self] in
-                self?.applyFilters()
-            }
+            searches.schedule { [weak self] in self?.applyFilters() }
         }
     }
     var selection: Set<MetadataBookRow.ID> = [] { didSet { if selection != oldValue { selectionChanged() } } }
@@ -329,7 +326,7 @@ final class MetadataWorkspace {
             workspace.resort(changed)
             workspace.booksChanged()
         }
-        let built = await Task.detached(priority: .userInitiated) { Self.buildRows(input) }.value
+        let built = await Task.offMain(priority: .userInitiated) { Self.buildRows(input) }
         workspace.isBuildingInitialRows = false
         if workspace.missedUpdateWhileBuilding || store.revision != revisionBeforeBuilding {
             workspace.reloadAll()
@@ -516,9 +513,11 @@ final class MetadataWorkspace {
         }
     }
 
-    /// DB へ書いた回数と、そのうちメタデータ生成の読みが届いた回数(`setLocked` が、まだ届いていない直しを待つかを決める)。
-    @ObservationIgnored private var committed = 0
-    @ObservationIgnored private var reflected = 0
+    /// DB へ書いた回数と、そのうちメタデータ生成の読みが届いた回数。
+    private var committed = 0
+    private var reflected = 0
+    /// まだ読みの届いていない直しがあるか(`setLocked` と、表の Tab の移動が待つ)。
+    var awaitsCalculation: Bool { committed != reflected }
 
     // MARK: - ほかの画面が DB を変えたとき
 
@@ -543,7 +542,7 @@ final class MetadataWorkspace {
         forgetUndo(for: Set(changedIDs))
         refreshRegistration(changedIDs)
         // 外で書かれた直しも「DB へ書いたが、まだ読みが届いていない」に数える(2026-10-04 の監査 MD-14)。以前は `committed` を
-        // 進めなかったので、インスペクタで直した直後(メタデータ生成の回 ―― 300ms 後 ―― の前)にこの窓でロックすると、`setLocked` が
+        // 進めなかったので、インスペクタで直した直後(メタデータ生成の回の前)にこの窓でロックすると、`setLocked` が
         // 待たずに見えている古い値でロックし、直しが失われた(実測)。読みが届いてからロックする道に乗せる。
         refreshFromGenerator()
     }
@@ -602,7 +601,7 @@ final class MetadataWorkspace {
     /// 一覧の id(`currentID` で引き直した後)の本を、**DB のどの bookID へ書くか**(2026-10-04 のレビューの R4-2)。
     ///
     /// 付け替えの知らせ(`followRelocation`)から、メタデータ生成の次の回が新しい bookID の行を並べる(`carryRelocations`)までの間
-    /// (300ms の待ち + 生成 1 回 + 組み直し)は、一覧に古い bookID の行が残る。その間の書き込み(セルの確定・ツールバーの操作・
+    /// (生成 1 回 + 組み直し)は、一覧に古い bookID の行が残る。その間の書き込み(セルの確定・ツールバーの操作・
     /// 取り消し)を古い bookID へ書くと、付け替えで空いた実在しないパスに行を作り直し、次の回では古い ID も並ぶので
     /// `carryRelocations` の条件が外れて、直した値は孤児の行に残った。DB の行はもう新しい bookID にあるので、そちらへ書く。
     /// 古い bookID に行が残っている(移った先に行があって付け替えが動かさなかった)なら、古いほうのまま ―― その行が一覧の行。
@@ -983,7 +982,7 @@ final class MetadataWorkspace {
         // 古い行の値でロックして、直した値が消えた)。DB へは値と一緒に書く(ロックした行は直した欄を持たない)。
         // まだ読みの届いていない直しが無ければ、見えている値でその場でロックする(待つと、その間にほかの本を直した影響
         // ―― 錨でシリーズが変わるなど ―― まで入ってしまう)。
-        let values = committed == reflected ? shownValues(targets) : nil
+        let values = awaitsCalculation ? nil : shownValues(targets)
         for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
         forgetUndo(for: targets)
         refreshRegistration(Array(targets))
@@ -1166,7 +1165,6 @@ final class MetadataWorkspace {
     }
 
     private func applyFilters() {
-        pendingSearch?.cancel()
         let query = LibrarySearchQuery(searchText)
         let plain = genreFilter == nil && authorFilter == nil && stateFilter == .all && query == nil
         visiblePositions = plain ? sortedPositions : sortedPositions.filter { position in
@@ -1314,7 +1312,7 @@ extension MetadataWorkspace {
         bookID: String, values: BookMetadataValues, written: BookMetadataRowState, store: BookMetadataStore
     ) {
         guard let generator = MetadataGenerator.appWide else { return }
-        Task { @MainActor in
+        RunningWorkRegistry.start(.save) {
             await generator.settle()
             guard store.metadata(forBookID: bookID)?.rowState == written.normalized,
                   var input = generator.input(for: bookID) else { return }

@@ -136,15 +136,15 @@ actor PageLoader {
     /// 本全体の下調べ(scanPage)が進行中か。beginWholeBookScan/endWholeBookScanで切り替える。
     private var isWholeBookScanActive = false
     /// 下調べ専用のreader(ルートが7zの本だけ。scanPage参照)。下調べの間だけ持つ。
-    private var scanReader: ArchiveReading?
-    /// 下調べ専用の reader で FileSystem の上の取り出しが走っている間 true(`scanPage`。reader を 2 本のスレッドで同時に使わない)。
-    private var isScanReadInFlight = false
+    private var scanReader: ScanReader?
     /// ルートが rar の本の下調べの読み通し(`beginWholeBookScan`)が走っている間 true。
     private var isRarScanRunning = false
     /// 読み通しが寸法を届ける相手のページ(`waitForRarScan` はこの中のページだけ待つ)。
     private var rarScanPageIDs: Set<String> = []
     /// 読み通しを止める旗(下調べの終わり・本を閉じたとき)。
     private var rarScanCancellation: Cancellation?
+    /// 読み通しの進みを待っている下調べ(`scanPage`)。
+    private var rarScanWaiters: [CheckedContinuation<Void, Never>] = []
     /// 進行中のpageSize(at:)を、ページごとに覚えておく(image(at:)のinFlightTasksと同じ考え方)。
     /// pageSizeはactorの外へ処理を逃がすようになった=途中で中断点(await)を挟むため、同じページ
     /// への問い合わせが複数の経路(ViewerViewModel.init / ViewerViewModel.loadCurrentSpread /
@@ -250,8 +250,7 @@ actor PageLoader {
     /// `memoryOwnerID` は、同じ本の行へ項目を足す側(ビューアの拡大の画像)と、このウインドウの本を見分けるモニタが使う。
     private nonisolated let memoryRegistration = MemoryUsageRegistration()
     nonisolated var memoryOwnerID: UUID { memoryRegistration.ownerID }
-    /// 下調べ専用の reader(`scanReader`)の 7z のデコーダが抱えているメモリ。reader はスレッド安全でないので、FileSystem の上で
-    /// 使っていない間(`isScanReadInFlight` が false のとき)に actor の上で読んでここへ控える(`cacheStatistics` が読む)。
+    /// 下調べ専用の reader(`scanReader`)の 7z のデコーダが抱えているメモリ(1 件取り出すごとに控える。`cacheStatistics` が読む)。
     private var scanReaderDecoderBytes = 0
 
     /// - Parameter imageCacheLimitBytes: ページ画像のメモリキャッシュ(imageCache)の上限。
@@ -443,6 +442,7 @@ actor PageLoader {
         scanReader = nil
         scanReaderDecoderBytes = 0
         rarScanCancellation?.request()
+        wakeRarScanWaiters()
         headerInfoCache.removeAll()
         // 下調べが途中だった場合でも、ここまでに分かった寸法は次回のために書き戻しておく。
         Task { await self.persistPageSizesIfNeeded() }
@@ -575,9 +575,7 @@ actor PageLoader {
                 let data = isWhole
                     ? await rawData(for: source) : try? reader.dataPrefix(at: entryPath, maxByteCount: Self.headerProbeByteCount)
                 guard let data else { continue }
-                let header = await Task.detached(priority: urgency == .soon ? .utility : .userInitiated) {
-                    ImageDecoder.headerInfo(of: data)
-                }.value
+                let header = await Task.offMain(priority: urgency == .soon ? .utility : .userInitiated) { ImageDecoder.headerInfo(of: data) }
                 if let header { return header }
             }
             return nil
@@ -650,10 +648,7 @@ actor PageLoader {
         // メモリにある間だけで、元ファイルから作る経路(thumbnail/gridThumbnail)が別途書く。
         let thumbnailDerivedFromPageImage: PagePixelBuffer?
         if let pageImage = imageCache.peek(forKey: pageCacheID) {
-            let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
-                pageImage.downscaled(toFit: maxPixelSize)
-            }
-            thumbnailDerivedFromPageImage = await task.value
+            thumbnailDerivedFromPageImage = await Task.offMain(priority: .userInitiated) { pageImage.downscaled(toFit: maxPixelSize) }
         } else {
             thumbnailDerivedFromPageImage = nil
         }
@@ -740,7 +735,7 @@ actor PageLoader {
     /// PDF→PDFの書き出しは元のページをそのまま写す(PDFExporter.exportのコメント参照)ため、
     /// 書き出し側にCGPDFDocumentが要る。書庫の中のPDFは実ファイルとして存在しないので、
     /// ここでバイト列だけを渡し、CGPDFDocumentの生成は書き出し側で行う ―― 書庫のreaderは
-    /// このactorの外へ出さない、というこのアプリの約束(CLAUDE.md)に従うため。
+    /// このactorの外へ出さない、というこのアプリの約束(.claude/rules/book-loading-and-pages.md)に従うため。
     func rawPDFFileData(at index: Int) async -> Data? {
         guard book.pages.indices.contains(index) else { return nil }
         guard case .pdf(.entry(let locator, let entryPath), _) = book.pages[index].source,
@@ -775,20 +770,20 @@ actor PageLoader {
             guard let rotation else { return (raw, fileExtension) }
             let orientation = PageRotation.orientation(for: rotation)
             // 回せなければ nil ―― 記録した向きを捨てて元の向きで出すことはしない。
-            return await Task.detached(priority: .userInitiated) {
+            return await Task.offMain(priority: .userInitiated) {
                 OrientationBaking.bakedForExport(raw, orientationOverride: orientation, asPNG: asPNG)
-            }.value.map { ($0, fileExtension) }
+            }.map { ($0, fileExtension) }
         }
         guard let pdfPage = pdfPage(in: container, at: pdfPageIndex)
         else { return nil }
-        // PDF の参照に触れる前半だけを actor の上で行い、復号・回転・符号化は actor の外で(CLAUDE.md の actor の境界。
+        // PDF の参照に触れる前半だけを actor の上で行い、復号・回転・符号化は actor の外で(.claude/rules/book-loading-and-pages.md の actor の境界。
         // PDFImageExtractor.extractParts のコメント)。
         let parts = try PDFImageExtractor.extractParts(
             from: pdfPage, pageNumber: pdfPageIndex + 1, rotationOverride: rotation
         )
         // 向きを揃えられなければ投げる(2026-12-27): 違う向きのページを黙って出さない。2026-11-23 には、1 ページのために本全体を失敗させない
         // よう回す前の画像を出すと決めていたが、回せないのは壊れて復号できない画像と上限を超える画像だけと実測で分かった。
-        return try await Task.detached(priority: .userInitiated) {
+        return try await Task.offMain(priority: .userInitiated) {
             // 時計回りの回転と同じ変換の向きの指定(時計回り 90° は 6)。
             let orientation = OrientationBaking.orientation(forClockwiseRotation: parts.rotation)
             let data: Data?
@@ -803,7 +798,7 @@ actor PageLoader {
             }
             guard let data else { throw PDFImageExtractor.ExtractionError.imageDataUnavailable(pageNumber: parts.pageNumber) }
             return (data, format.fileExtension)
-        }.value
+        }
     }
 
     /// PDF でないページを書き出す形式。網越しのページの名前は仮のもの(exportableImageFileExtension(at:)のコメント)なので、中身
@@ -922,7 +917,7 @@ actor PageLoader {
             // 直近の数ページぶん持つ(StackNestSessions の型コメント)。取り消し(releaseAllResources)は Task の取り消しで届く。
             task = Task(priority: .utility) { [weak self] in
                 guard let data = try? await remote.pageData(at: entryPath, priority: .probe) else { return nil }
-                let header = await Task.detached(priority: .utility) { ImageDecoder.headerInfo(of: data) }.value
+                let header = await Task.offMain(priority: .utility) { ImageDecoder.headerInfo(of: data) }
                 guard let header else { return nil }
                 await self?.noteHeaderInfo(header, byteCount: data.count, for: source)
                 return (width: header.pixelWidth, height: header.pixelHeight)
@@ -1064,6 +1059,13 @@ actor PageLoader {
                 pageSizes.note((size.width, size.height), forPageID: pageID, isArchive: true, replacing: false)
             }
         }
+        wakeRarScanWaiters()
+    }
+
+    private func wakeRarScanWaiters() {
+        let waiters = rarScanWaiters
+        rarScanWaiters = []
+        waiters.forEach { $0.resume() }
     }
 
     /// 読み通しが終わった(止めた・失敗したときも)。
@@ -1072,6 +1074,7 @@ actor PageLoader {
         isRarScanRunning = false
         rarScanCancellation = nil
         rarScanPageIDs = []
+        wakeRarScanWaiters()
     }
 
     /// 下調べ用: pageSize(at:)と同じ寸法を返すが、**ルートが7zの本**では表示用とは別の専用reader
@@ -1122,65 +1125,52 @@ actor PageLoader {
                 // 下調べ専用のreader。下調べ中で、かつ本そのものが7zの書庫で、そのページがその書庫に
                 // 直接入っている(入れ子ではない)ときだけ用意する。入れ子の7zは章単位で小さく、専用readerを
                 // 作るとメモリ上の書庫をもう1部コピーすることになるので対象外。
-                var dedicatedReader: ArchiveReading?
+                var dedicatedReader: ScanReader?
                 if case .archive(let locator, _) = page.source, isWholeBookScanActive, !locator.isNested,
                    archiveKind(forFileName: locator.rootURL.lastPathComponent) == .sevenZip {
-                    if scanReader == nil { scanReader = try? makeArchiveReader(kind: .sevenZip, url: locator.rootURL) }
+                    if scanReader == nil { scanReader = (try? makeArchiveReader(kind: .sevenZip, url: locator.rootURL)).map(ScanReader.init) }
                     dedicatedReader = scanReader
                 }
                 if case .archive(_, let entryPath) = page.source, let reader = dedicatedReader {
-                    // 解凍爆弾よけはrawData(for:)と同じ(下の読みが申告と伸長した量の両方で上限を見る)。申告が上限を超えていれば、順番待ちの前に断る。
-                    if let declared = reader.entryUncompressedSize(at: entryPath), declared > Self.maxDecodableEntryBytes {
-                        fileScanPage = nil
-                    } else {
-                        // **取り出しは actor の外(FileSystem の上)で**(2026-10-06 の応答性の点検 R1-4)。専用の reader は新しいので、最初の 1 件は
-                        // ソリッドブロックの先頭から再開位置までの伸長になる(250MB の本を中ほどから再開すると数秒)。以前はそれを actor の上で同期に
-                        // 行い、その間ページ送りの要求がすべて待った(寸法を永続化していない初回と、永続化した寸法を読まないシークレットウインドウでは
-                        // 開くたび)。rar の読み通し(`beginWholeBookScan`)と同じ考え方。専用の reader を使うのは下調べだけで、下調べは 1 件ずつ
-                        // 待って次を頼むが、念のため同時には使わない(`isScanReadInFlight`。reader はスレッド安全でない)。
-                        //
-                        // ディスクの鍵は取り出しの**前に**決める(待つ間に補正を切り替えられても、補正なしの絵を補正ありの鍵で残さない。コードレビュー)。
-                        // 鍵を求めるのは初回に FileSystem を待つ(`thumbnailDiskKey`)ので、**下の順番待ちより前に**求める ―― 順番待ちを抜けてから
-                        // `isScanReadInFlight = true` までの間に await を挟むと、2 つの下調べが両方抜けて同じ reader を同時に使いうる(2026-10-11 のレビュー)。
-                        let diskKey = makesThumbnail
-                            ? await thumbnailDiskKey(maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize) : nil
-                        await Task.poll(every: .milliseconds(10)) { !isScanReadInFlight || isReleased }
-                        if !isReleased, !Task.isCancelled {
-                            isScanReadInFlight = true
-                            let handoff = ScanReaderHandoff(reader: reader)
-                            let read = await FileSystem.run(urgency: .soon) { _ in try? handoff.reader.data(at: entryPath, limit: Self.maxDecodableEntryBytes) }
-                            isScanReadInFlight = false
-                            // 使い終えた今なら reader を読んでよい(`scanReaderDecoderBytes`)。下調べを止めていれば(scanReader が nil)0。
-                            scanReaderDecoderBytes = scanReader != nil ? reader.residentDecompressionBufferBytes : 0
-                            if !isReleased, let data = read {
-                                let pageID = page.id
-                                let thumbnailCache = diskCaches.thumbnails
-                                // 解析・デコードはactorの外で行う(pageSize(at:)と同じ理由)。
-                                let task = Task.detached(priority: .utility) { () -> ImageDecoder.HeaderInfo? in
-                                    let header = ImageDecoder.headerInfo(of: data)
-                                    if let diskKey,
-                                       await !thumbnailCache.hasThumbnail(bookKey: diskKey, pageID: pageID),
-                                       let thumbnail = ImageDecoder.decodePixels(
-                                           data, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
-                                       )?.makeImage() {
-                                        await thumbnailCache.store(thumbnail, bookKey: diskKey, pageID: pageID, recording: recording)
-                                    }
-                                    return header
-                                }
-                                if let header = await task.value {
-                                    noteHeaderInfo(header, byteCount: data.count, for: page.source)
-                                    let size = (width: header.pixelWidth, height: header.pixelHeight)
-                                    notePageSize(size, for: page)
-                                    fileScanPage = size
-                                } else {
-                                    fileScanPage = nil
-                                }
-                            } else {
-                                fileScanPage = nil
+                    // **取り出しは actor の外(FileSystem の上)で**(2026-10-06 の応答性の点検 R1-4)。専用の reader は新しいので、最初の 1 件は
+                    // ソリッドブロックの先頭から再開位置までの伸長になる(250MB の本を中ほどから再開すると数秒)。以前はそれを actor の上で同期に
+                    // 行い、その間ページ送りの要求がすべて待った(寸法を永続化していない初回と、永続化した寸法を読まないシークレットウインドウでは
+                    // 開くたび)。rar の読み通し(`beginWholeBookScan`)と同じ考え方。
+                    //
+                    // ディスクの鍵は取り出しの**前に**決める(待つ間に補正を切り替えられても、補正なしの絵を補正ありの鍵で残さない。コードレビュー)。
+                    let diskKey = makesThumbnail
+                        ? await thumbnailDiskKey(maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize) : nil
+                    var read: (data: Data?, bufferBytes: Int)?
+                    if !isReleased, !Task.isCancelled {
+                        read = await FileSystem.run(urgency: .soon) { _ in reader.data(at: entryPath, limit: Self.maxDecodableEntryBytes) }
+                        // 下調べを止めていれば(scanReader が nil)0。
+                        scanReaderDecoderBytes = scanReader != nil ? read?.bufferBytes ?? 0 : 0
+                    }
+                    if !isReleased, let data = read?.data {
+                        let pageID = page.id
+                        let thumbnailCache = diskCaches.thumbnails
+                        // 解析・デコードはactorの外で行う(pageSize(at:)と同じ理由)。
+                        let header = await Task.offMain(priority: .utility) { () -> ImageDecoder.HeaderInfo? in
+                            let header = ImageDecoder.headerInfo(of: data)
+                            if let diskKey,
+                               await !thumbnailCache.hasThumbnail(bookKey: diskKey, pageID: pageID),
+                               let thumbnail = ImageDecoder.decodePixels(
+                                   data, maxPixelSize: ImageDecoder.progressBarThumbnailMaxPixelSize
+                               )?.makeImage() {
+                                await thumbnailCache.store(thumbnail, bookKey: diskKey, pageID: pageID, recording: recording)
                             }
+                            return header
+                        }
+                        if let header {
+                            noteHeaderInfo(header, byteCount: data.count, for: page.source)
+                            let size = (width: header.pixelWidth, height: header.pixelHeight)
+                            notePageSize(size, for: page)
+                            fileScanPage = size
                         } else {
                             fileScanPage = nil
                         }
+                    } else {
+                        fileScanPage = nil
                     }
                 } else {
                     if let cachedSize {
@@ -1190,7 +1180,9 @@ actor PageLoader {
                         // 読み通しが走っていて、このページがその相手なら、寸法が届くまで(読み通しが終わるまで)待つ。届いた寸法を返す。
                         let waitForRarScan: (width: Int, height: Int)?
                         if isRarScanRunning, rarScanPageIDs.contains(page.id) {
-                            await Task.poll(every: .milliseconds(50)) { !isRarScanRunning || pageSizes[page.id] != nil || isReleased }
+                            while isRarScanRunning, pageSizes[page.id] == nil, !isReleased, !Task.isCancelled {
+                                await withCheckedContinuation { rarScanWaiters.append($0) }
+                            }
                             waitForRarScan = pageSizes[page.id]
                         } else {
                             waitForRarScan = nil
@@ -1216,10 +1208,17 @@ actor PageLoader {
         return await applyingRotationOverride(to: size, of: page)
     }
 
-    /// 下調べ専用の reader を FileSystem の上へ渡す箱(`scanPage`)。reader はスレッド安全ではないが、`isScanReadInFlight` で 1 度に 1 本の
-    /// スレッドしか使わない。そのための `@unchecked`。
-    private nonisolated struct ScanReaderHandoff: @unchecked Sendable {
-        let reader: ArchiveReading
+    /// 下調べ専用の reader(`scanPage`)。reader はスレッド安全ではないので、鍵を取って 1 度に 1 件だけ取り出す。そのための `@unchecked`。
+    private nonisolated final class ScanReader: @unchecked Sendable {
+        private let reader: ArchiveReading
+        private let lock = NSLock()
+
+        init(_ reader: ArchiveReading) { self.reader = reader }
+
+        /// エントリの中身(読めなければ nil)と、取り出した後にデコーダが抱えているメモリ。
+        func data(at path: String, limit: Int64) -> (data: Data?, bufferBytes: Int) {
+            lock.withLock { (try? reader.data(at: path, limit: limit), reader.residentDecompressionBufferBytes) }
+        }
     }
 
     /// 前回までに分かったページ寸法を構造キャッシュから読み込む(下調べの前に呼ぶ)。
@@ -1546,10 +1545,10 @@ actor PageLoader {
         "\(ObjectIdentifier(cache))#\(pageCacheID)"
     }
 
-    /// 先読みが走っているか(始めたものがまだ終わっていないか)。本全体の下調べが、最初の先読みを待つのに使う
-    /// (ViewerViewModel.initのコメント)。
-    var isPrefetching: Bool {
-        !prefetchTasks.isEmpty
+    /// いま走っている先読みが終わる(範囲から外れて取り消されたものも含む)まで待つ。本全体の下調べが、最初の先読みを待つのに使う
+    /// (ViewerViewModel.initのコメント)。待つ間に始まった先読みは待たない。
+    func finishCurrentPrefetch() async {
+        for entry in prefetchTasks.values { await entry.task.value }
     }
 
     /// ユーザーがどちらへ読み進めているか(prefetch(around:)のdirection)。
@@ -1561,7 +1560,7 @@ actor PageLoader {
 
     /// 先読みが終わった控えを消す。**自分の控えのときだけ**(2026-10-25 の点検)。範囲外になって取り消した先読みの後に、同じページで
     /// 新しい先読みを始めると、取り消した方が終わるときに新しい方の控えを消していた ―― 新しい方は範囲から外れても取り消されず
-    /// (デコード・StackNest の取り寄せが最後まで走る)、`isPrefetching` も早く false になった。
+    /// (デコード・StackNest の取り寄せが最後まで走る)、先読みの終わりを待つ側(`finishCurrentPrefetch`)も早く抜ける。
     private func clearPrefetchTask(for index: Int, token: UUID) {
         guard prefetchTasks[index]?.token == token else { return }
         prefetchTasks.removeValue(forKey: index)
@@ -1812,10 +1811,7 @@ actor PageLoader {
     /// 36MBで十数msあり、actorを掴んだままだと他のページの要求を待たせるため)。
     /// `nonisolated static`: actorの状態に触らないことを型で示す(actorの外で走らせるため)。
     private nonisolated static func renderBuffer(from image: CGImage) async -> PagePixelBuffer? {
-        let task = Task.detached(priority: .userInitiated) { () -> PagePixelBuffer? in
-            PagePixelBuffer(rendering: image)
-        }
-        return await task.value
+        await Task.offMain(priority: .userInitiated) { PagePixelBuffer(rendering: image) }
     }
 
     /// 画像ファイル・書庫の中の画像 1 枚のバイト列を(渡されていなければ)読み、`decode` に渡す。
@@ -1830,9 +1826,9 @@ actor PageLoader {
         guard let data = fetched, !Task.isCancelled else { return nil }
         let wantsHeader = Self.headerCacheKey(for: source).map { headerInfoCache[$0] == nil } ?? false
         let orientation = rotation.map(PageRotation.orientation(for:))
-        let (image, header) = await Task.detached(priority: .userInitiated) { () -> (Image?, ImageDecoder.HeaderInfo?) in
+        let (image, header) = await Task.offMain(priority: .userInitiated) { () -> (Image?, ImageDecoder.HeaderInfo?) in
             (decode(data, orientation), wantsHeader ? ImageDecoder.headerInfo(of: data) : nil)
-        }.value
+        }
         if let header { noteHeaderInfo(header, byteCount: data.count, for: source) }
         return image
     }
@@ -1844,7 +1840,7 @@ actor PageLoader {
     ///
     /// フォルダ内画像・アーカイブ内画像は、rawDataでバイト列を取り出したうえで、デコード自体
     /// (CPU負荷が高い)をactorの外のバックグラウンドタスクで行う。一方PDFのページ描画は、
-    /// CGPDFDocument/CGPDFPageというCore Graphicsの参照型をactorの外(Task.detached、
+    /// CGPDFDocument/CGPDFPageというCore Graphicsの参照型をactorの外(Task.offMain、
     /// @Sendableクロージャ)へ持ち出さずに使うため、actor内で直接CGImageまで作る
     /// (1ページ分の描画は画像デコードほど重くなく、actorを長時間ブロックする心配は小さい)。
     /// - Parameter prefetched: 呼び出し側が先に取り寄せたバイト列(網越しのページ。decodedPixels がデコードの枠を取る前に取る)。
@@ -1876,10 +1872,7 @@ actor PageLoader {
         // decodeTaskと同じくactorの外(バックグラウンドタスク)へ逃がし、他のページの
         // リクエストをここで足止めしないようにする。ContrastCorrector.applyはカラーページの
         // 判定・除外も内部で行うため、ここでは常に呼ぶだけでよい。
-        let correctionTask = Task.detached(priority: .userInitiated) { () -> CGImage in
-            ContrastCorrector.apply(to: decoded)
-        }
-        return await correctionTask.value
+        return await Task.offMain(priority: .userInitiated) { ContrastCorrector.apply(to: decoded) }
     }
 
     /// この本が持っている`ComicInfo.xml`を解析して返す(無ければnil)。
@@ -1889,7 +1882,7 @@ actor PageLoader {
     /// 書庫の場合にComicInfoResolver.resolve(bookAt:)を直接呼ぶと、既にこのPageLoaderが
     /// 開いているのと同じ書庫をもう一度開き直すことになる(7zは一覧を得るだけでも重い)。
     /// ここに置くことで、開いてあるReaderをそのまま使い回せる。**Reader自体はこのactorの外へ
-    /// 出さない**(CLAUDE.mdの「archive/PDFのハンドルはactor隔離のまま保つ」という制約に従い、
+    /// 出さない**(書庫・PDF のハンドルを actor に閉じる制約 ―― .claude/rules/book-loading-and-pages.md ―― に従い、
     /// 解析までをこの中で完結させる)。
     ///
     /// フォルダの本はこのPageLoaderが書庫を持たないため、パスから直接探す経路へ振り分ける。
@@ -1979,7 +1972,7 @@ actor PageLoader {
     /// フォルダの本(`.file`)は **`FileSystem` の上で読む**(2026-10-11 の規約監査)。以前は actor の上、つまり協調スレッドプールで
     /// 同期に読んでいたので、応答しない共有の上のフォルダの本ではページ送り・先読みのたびにプールのスレッドが塞がった(SMB は 30 秒)。
     /// フォルダの本は actor が守る共有状態(書庫の reader)に触らないので、actor の上で読む理由が無い。書庫のエントリは reader が
-    /// スレッド安全でないので、これまでどおり actor の上(このプロジェクトの約束。CLAUDE.md の PageLoader の項)。
+    /// スレッド安全でないので、これまでどおり actor の上(このプロジェクトの約束。.claude/rules/book-loading-and-pages.md)。
     private func rawData(for source: PageSource) async -> Data? {
         switch source {
         case .file(let url):

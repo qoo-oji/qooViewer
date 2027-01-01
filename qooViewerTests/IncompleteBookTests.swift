@@ -130,7 +130,7 @@ struct IncompleteBookTests {
         let keys = book.pages.map(\.sortKey)
         let saved = [url.appendingPathComponent("ch2.cbz/001.png").path] + keys.reversed()
         layouts.setPageOrderOverride(for: whole, saved, recording: .kept)
-        layouts.setPageLayoutState(for: whole, pageKey: keys[0], state: .excluded, recording: .kept)
+        layouts.setPageLayoutState(for: whole, pageKey: keys[0], state: .excluded)
 
         let editor = BookLayoutEditorViewModel(
             bookID: book.id, layoutStore: layouts, preferences: harness.preferences, bookmarkStore: harness.library.bookmarks)

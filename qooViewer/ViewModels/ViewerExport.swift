@@ -98,30 +98,38 @@ final class ViewerExport: ObservableObject {
                 )
                 guard let url = await WindowSheet.chooseURLs(panel, for: window.window)?.first else { return }
 
-                // パネルを待つ間に別のウインドウでページの並びが変わっていれば、番号は別のページを指す。控えた鍵から番号を
-                // 引き直し、並びから消えていれば書き出さない(2026-10-04、監査 V-12。以前は別のページを元の名前で保存した)。
-                @MainActor func currentIndex(of index: Int) throws -> Int {
-                    guard let current = viewModel.pageIndex(forPageKey: pages[index].sortKey) else { throw UnreadableImage() }
-                    return current
-                }
-                let data: Data
-                switch request {
-                case .singlePage(let index):
-                    if let fetched {
-                        data = fetched
-                    } else {
-                        // PDFの本でも書き出せるよう、生データではなくexportableImage(at:)を使う(そちらのコメント参照)。
-                        guard let image = try await viewModel.exportableImage(at: currentIndex(of: index)) else { throw UnreadableImage() }
-                        data = image.data
+                let written: Result<Void, any Error> = await RunningWorkRegistry.start(.operation) {
+                    do {
+                        // パネルを待つ間に別のウインドウでページの並びが変わっていれば、番号は別のページを指す。控えた鍵から番号を
+                        // 引き直し、並びから消えていれば書き出さない(2026-10-04、監査 V-12。以前は別のページを元の名前で保存した)。
+                        @MainActor func currentIndex(of index: Int) throws -> Int {
+                            guard let current = viewModel.pageIndex(forPageKey: pages[index].sortKey) else { throw UnreadableImage() }
+                            return current
+                        }
+                        let data: Data
+                        switch request {
+                        case .singlePage(let index):
+                            if let fetched {
+                                data = fetched
+                            } else {
+                                // PDFの本でも書き出せるよう、生データではなくexportableImage(at:)を使う(そちらのコメント参照)。
+                                guard let image = try await viewModel.exportableImage(at: currentIndex(of: index)) else { throw UnreadableImage() }
+                                data = image.data
+                            }
+                        case .mergedSpread(let left, let right):
+                            let leftIndex = try currentIndex(of: left), rightIndex = try currentIndex(of: right)
+                            guard let leftImage = await viewModel.fullResolutionImage(at: leftIndex),
+                                  let rightImage = await viewModel.fullResolutionImage(at: rightIndex)
+                            else { throw UnreadableImage() }
+                            data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: fileExtension)
+                        }
+                        try await ImageExporter.write(data, to: url, placingWith: .shared)
+                        return .success(())
+                    } catch {
+                        return .failure(error)
                     }
-                case .mergedSpread(let left, let right):
-                    let leftIndex = try currentIndex(of: left), rightIndex = try currentIndex(of: right)
-                    guard let leftImage = await viewModel.fullResolutionImage(at: leftIndex),
-                          let rightImage = await viewModel.fullResolutionImage(at: rightIndex)
-                    else { throw UnreadableImage() }
-                    data = try await ImageExporter.combine(leftImage: leftImage, rightImage: rightImage, outputExtension: fileExtension)
-                }
-                try await ImageExporter.write(data, to: url, placingWith: .shared)
+                }.value
+                try written.get()
             } catch is UnreadableImage {
                 imageErrorMessage = preferences.effectiveLocale.text("Couldn't read the image to export.")
             } catch {

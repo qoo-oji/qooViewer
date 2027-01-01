@@ -27982,18 +27982,18 @@
         }
       }
     },
-    "Shows a frame from each video in icon view, made by Quick Look. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need a Quick Look extension from another app." : {
+    "Shows a frame from each video in icon view. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need an extension from another app that reads them, such as a media extension or a Quick Look extension." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shows a frame from each video in icon view, made by Quick Look. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need a Quick Look extension from another app."
+            "value" : "Shows a frame from each video in icon view. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need an extension from another app that reads them, such as a media extension or a Quick Look extension."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アイコン表示で、動画の中の 1 コマを Quick Look で作って表示します。qooViewer を開いている間は、よく使う項目とそのサブフォルダにある動画のサムネイルも裏で作っておくので、すぐに表示されます。MKV など一部の形式は、ほかのアプリの Quick Look 機能拡張が必要です。"
+            "value" : "アイコン表示で、動画の中の 1 コマを表示します。qooViewer を開いている間は、よく使う項目とそのサブフォルダにある動画のサムネイルも裏で作っておくので、すぐに表示されます。MKV など一部の形式は、それを読めるほかのアプリの機能拡張(メディア機能拡張や Quick Look 機能拡張)が必要です。"
           }
         }
       }
@@ -35238,6 +35238,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コピーや書き出しが途中で止まります。"
+          }
+        }
+      }
+    },
+    "Quit without waiting for changes to be saved?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit without waiting for changes to be saved?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更の保存を待たずに終了しますか?"
+          }
+        }
+      }
+    },
+    "Changes are still being saved. qooViewer quits by itself when they’re saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes are still being saved. qooViewer quits by itself when they’re saved."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を保存しています。保存が終わると、自動で終了します。"
           }
         }
       }

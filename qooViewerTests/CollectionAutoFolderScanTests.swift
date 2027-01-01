@@ -473,7 +473,7 @@ struct CollectionAutoFolderScanTests {
         await harness.settle()
         // 在るのを見たので、載っているボリュームをフォルダの記録(窓口 C)に書いた。
         let folderPath = try #require(store.current(collection)?.autoFolderPath)
-        let recorded = try #require(store.records.anchorsNow(for: [folderPath])[folderPath]?.mountVolume)
+        let recorded = try #require(store.records.anchors(for: folderPath)?.mountVolume)
         try FileManager.default.removeItem(at: shelf)
 
         // 1. 記録したボリュームがその位置に繋がっていない(同じ場所に別のボリュームが繋がっている場面の代わり)。
@@ -730,14 +730,17 @@ struct CollectionAutoFolderScanTests {
         let book = temporary.file("book.cbz")
         try writeArchive(book, number: 1, modifiedAgo: 60)
 
+        let preferences = harness.suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        let adding = CollectionAddingContext(collectionStore: store, coverExtractor: harness.extractor, preferences: preferences)
         let refused = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
+            [book], to: collection.id, in: nil, context: adding))
         #expect(refused.refusedAsSynced)
         #expect(store.items(in: collection).count == 1)
 
         store.setAutoFolderSyncs(false, for: collection)
         let added = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
+            [book], to: collection.id, in: nil, context: adding))
         #expect(!added.refusedAsSynced)
         #expect(store.items(in: collection).count == 2)
     }

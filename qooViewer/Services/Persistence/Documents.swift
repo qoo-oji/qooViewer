@@ -313,6 +313,9 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
     /// かった)ときに FileSystem のスレッドで呼ばれる。後の頼みにまとめられて書かなかった頼みは、そのときに nil で呼ばれる
     /// (保存を待つテストの口 `SmartLibraryCatalog.waitForPendingSaves` が数える)。
     /// `.discarded` なら書かず、`done` をすぐ nil で呼ぶ。`make` は取っ手を受け取る(今のファイルと読み比べる所 ―― 段 6 から読む口も取っ手の上)。
+    ///
+    /// アプリの終了は、書き終わる(または書けない)まで待つ(`RunningWorkRegistry.start`)。
+    @MainActor
     func saveLatest(_ name: String, recording: Recording, make: @escaping @Sendable (borrowing FileAccess) throws -> DocumentSave,
                     done: (@Sendable (Error?) -> Void)? = nil) {
         guard recording == .kept else {
@@ -320,7 +323,12 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
             return
         }
         let key = DocumentRef(folder: self, name: name)
-        let job = SaveJob(make: make, done: done)
+        let (finished, finish) = AsyncStream.makeStream(of: Void.self)
+        RunningWorkRegistry.start(.save) { for await _ in finished {} }
+        let job = SaveJob(make: make, done: { error in
+            done?(error)
+            finish.finish()
+        })
         let (startsNow, dropped) = Self.saving.withLock { table -> (Bool, SaveJob?) in
             if let running = table[key] {
                 table[key] = .some(job)
@@ -329,7 +337,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
             table[key] = .some(nil)
             return (true, nil)
         }
-        dropped?.done?(nil)
+        dropped?.done(nil)
         guard startsNow else { return }
         FileSystem.submit(urgency: .soon) { access in
             var next: SaveJob? = job
@@ -340,9 +348,9 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
                     case .remove: self.remove(name, using: access)
                     case .keep: break
                     }
-                    current.done?(nil)
+                    current.done(nil)
                 } catch {
-                    current.done?(error)
+                    current.done(error)
                 }
                 next = Self.saving.withLock { table -> SaveJob? in
                     guard let waiting = table[key] ?? nil else {
@@ -361,7 +369,7 @@ nonisolated struct DocumentFolder: Hashable, Sendable {
 
     private struct SaveJob: Sendable {
         let make: @Sendable (borrowing FileAccess) throws -> DocumentSave
-        let done: (@Sendable (Error?) -> Void)?
+        let done: @Sendable (Error?) -> Void
     }
 }
 

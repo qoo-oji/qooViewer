@@ -8,7 +8,7 @@ import Foundation
 /// 対象は変わらない** ―― OFF の間に止まるのは、記録し直すこと(コレクションの行を読む・対象フォルダを探し直す)だけ。
 ///
 /// - コレクションの本: ライブラリが ON の間に `CollectionStore` から写す(`recordCollectionBooks`)。OFF の間は `CollectionItem`
-///   を読まない約束(CLAUDE.md)なので、最後に写した一覧を使う。
+///   を読まない約束(.claude/rules/feature-switches.md)なので、最後に写した一覧を使う。
 /// - スマートライブラリの対象フォルダの本: スマートライブラリが探した結果を対象フォルダごとに写す(`recordSmartLibraryScan`)。
 ///   対象フォルダを外したら、その一覧も外す(`keepSmartLibraryRoots`)。
 ///

@@ -24,7 +24,7 @@
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults(`qooViewer.lastActiveBookPath`)+ ブックマークは項目の記録(札 `.lastBook`。2026-12-13 まではブックマークだけを `qooViewer.lastActiveBookBookmark` に持っていた ―― 次に記録するまで読む) | `LastActiveBookStore` | 1件。パスは移動に付いていく(`relocate(using:)`) |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
-| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileSystem の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた) |
+| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileSystem の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた)。終了は書き終わりを待つ(`saveLatest` が `RunningWorkRegistry.start` で数える ―― docs/09「ウインドウと終了」) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
@@ -32,7 +32,7 @@
 | メタデータ生成の母体の記録(コレクション・スマートライブラリの本のパス。写し) | SwiftData `CorpusBook`(行の窓口 `Records`、値は `CorpusBookRow`。本ごとに 1 行で、コレクションの本・スマートライブラリの本・探した対象フォルダの印を持つ。2026-12-16 の段 11 ―― 以前は Application Support/MetadataCorpus/corpus.json。起動の移し替えが表に無い本の行だけを足してファイルを消す ―― 2026-12-18 まで表が空のときだけ移していた) | `MetadataCorpusStore` | 「すべてのデータを削除」で消える(2026-09-23 の 3 回目の監査の中 11 まで残っていた)。付け替えは `BookRecordRelocator.apply`、ゴミ箱へ送った・消した本を外すのは `AppStores.fileSystemChangeSubscription`、外した対象フォルダの本は読みから除き、行は起動の片付け(`dropSmartLibraryBooks`)で消す |
 | フォルダ選択パネルの前回位置・固定の保存先 | UserDefaults(パス)+ 固定の保存先のブックマークだけ項目の記録(札 `.exportFolder`) | `LastUsedFolderMemory` | パネルの前回位置はパスだけ(以前はブックマークも書いていたが、読む所が無かった。起動時に消す) |
 | 環境設定で最後に開いていた画面 | UserDefaults | `SettingsNavigator.selectedPaneDefaultsKey` | ― |
-| コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら古いものから(調べる間隔は書き足した量で決める。`DiskCacheBudget` ―― ほかのディスクのキャッシュと同じ。2026-12-28 までは枚数)。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
+| コレクションのタイル | `~/Library/Caches/<bundle id>/CollectionTiles/<collectionID>-<署名>.jpg` | `CollectionTileImageStore` | **カバーから作り直せるキャッシュ**。上限 128MB、超えたら最後に使ったのが古いものから(書き込み・刈り込みは `DiskCache` ―― ほかのディスクのキャッシュと同じ)。1コレクションにつき新しい2枚まで。起動時に孤児を掃除 |
 | サムネイル | `~/Library/Caches/...` | `ThumbnailDiskCache` | 既定 OFF、上限 200MB |
 | ファイルブラウザの絵 | `~/Library/Caches/<bundle id>/FileBrowserThumbnails/<2 文字>/<鍵のハッシュ>.jpg` | `FileBrowserThumbnailDiskCache` | **既定 ON**、上限 200MB(環境設定「キャッシュ」)。鍵はボリューム + inode + 更新日時 + サイズ(→ [15](15-file-browser.md#サムネイル段階-7a7b2026-09-14)) |
 | 本の構造とページ寸法 | `~/Library/Caches/...` | `BookPageListCache` | 環境設定「キャッシュ」で削除 |
@@ -87,9 +87,8 @@
   またぐ処理は、`await` の前と後で保存が分かれる。ページ送りは 1 回ごとに保存する(デバウンスはメインで保存していた頃に画像の更新を
   遅らせないためのもので、保存はもうメインの外 ―― 1,000 回のページ送りでメインが書き込みの口に使う時間 0.0037 秒 → 0.0032 秒)。
 - 保存を待つのは、保存できたかを使う所(元を消す移行は失敗なら元を残す・表紙の分離の移行の済み印)と、終了
-  (`applicationWillTerminate` が `finishWritesBeforeTermination` で、終了の時に書く所 ―― インスペクタの書きかけのメタデータ ―― に
-  `Records.willFinishWritesNotification` で書かせてから、残った仕事と保存を待つ。終了の時に書く所は `NSApplication.willTerminateNotification`
-  を受けない ―― 保存を待つ AppDelegate より後に呼ばれ、書いた行の保存の予約が回らないまま終わる。2026-12-17 のレビュー)とテストだけ
+  (`applicationWillTerminate` の `finishWritesBeforeTermination`。確定した変更を書く仕事は、その前に済んでいる ―― docs/09「ウインドウと終了」。
+  終了の知らせを受けて書く所を作らない)とテストだけ
   (`waitForWrites()`。保存できたか、保存するものが無ければ true)。
 - `rekeyBooks` は移った先に渡した表のどれかで行があれば、どの表も動かさない(一緒に動く表のまとまりで決める。段 3 で表ごとから替えた
   ―― 以前の `LayoutStore` の 3 つの表の和と同じ)。フォルダの本のページの鍵も書き換え(行が自分の鍵の欄を書き換える ――
@@ -144,7 +143,7 @@
   古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
   走っている間の最後の頼みにまとめて FileSystem の上で書く)・`subfolder`。
 - 口は同期で、**`FileSystem.run` の中から呼ぶ**。例外は、ストアを開く所だけ: 開く前の 3 つ ―― 起動の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded`)、`RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles`、新しい版のストアかの確かめの `StoreSchemaGuard.storeHashes` ―― と、開けなかったときの 2 つ ―― 書けるかの確かめ `RecordStoreFiles.storeFolderCannotBeWritten`(出すダイアログを決める)と、消して作り直す前の `deleteStoreFiles`(ストアはこの後でないと開けず、開けないと画面を出せない ―― 要求 Q41、2026-12-17)。
-  それまでの例外(起動時の規則・下書き・コーパスの読み込み、表紙の分離の移行、本のキャッシュの置き場を作る所、終了の片付け)は、ファイルシステムの窓口の段 1(2026-12-17)でメインの外へ移した。使う所は読み終える・移し終えるのを待つ(規則 `MetadataRulesStore.waitUntilLoaded`・`isLoaded` ―― 規則の設定の窓は読み終えるまで待ちの表示、ホームのインスペクタのメタデータの欄は読み終えてから読み込み(それまで淡色)、読み終える前の規則の変更はストアが断る、下書き・コーパス `AppStores.launchPreparation`、表紙 `CollectionCoverExtractor.waitUntilPrepared`、キャッシュの置き場は最初に書くときに作る)。終了の片付けはメインの外で行い、メインは 10 秒まで待つ(過ぎたら予約を残して次の起動でやり直す ―― `QooViewerApp.cleanUpAtTermination`)。
+  それまでの例外(起動時の規則・下書き・コーパスの読み込み、表紙の分離の移行、本のキャッシュの置き場を作る所、終了の片付け)は、ファイルシステムの窓口の段 1(2026-12-17)でメインの外へ移した。使う所は読み終える・移し終えるのを待つ(規則 `MetadataRulesStore.waitUntilLoaded`・`isLoaded` ―― 規則の設定の窓は読み終えるまで待ちの表示、ホームのインスペクタのメタデータの欄は読み終えてから読み込み(それまで淡色)、読み終える前の規則の変更はストアが断る、下書き・コーパス `AppStores.launchPreparation`、表紙 `CollectionCoverExtractor.waitUntilPrepared`、キャッシュの置き場は最初に書くときに作る)。終了の片付けはメインの外で行い、メインは済むまで待つ(途中で落ちたら予約が残り、次の起動でやり直す ―― `QooViewerApp.cleanUpAtTermination`)。
   例外は `FileSystem.onCurrentThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
   2026-12-17 ―― CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる。テストは
   窓口を直にメインから呼ぶので、テストのホストでは確かめない)。
@@ -330,7 +329,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   控え・メタデータの編集ウインドウも同じ `receiveFoundMoves` へ渡す(2026-12-13、C-3。フォルダの設定と本の保存データを同じ組で付け替え、
   開いている本・この起動ですでに試した本を見送る決まりも 1 か所)。
 - それ以外の本(コレクション機能が OFF ならコレクションの本も)は、起動後に `ExternalMoveSweeper` が各ストアのブックマークを解決して探す
-  (`BookExistenceProbe.locateAtRecordedPath` の `movedTo`。繋がっていないボリュームの本は見ない。ネットワーク上の本も見る ―― 2026-12-27 までは
+  (`BookExistenceProbe.locateAtRecordedPath` の `movedTo`。外してあるボリュームの本は今の場所が見つからないので付け替えない。名前を変えたボリュームの本は
+  付け替える ―― 2027-01-01。ネットワーク上の本も見る ―― 2026-12-27 までは
   「秒単位で止まる」ので除いていたが、`FileSystem.each` が応答しない場所だけを飛ばすので分ける理由が無くなった)。
 - メタデータの編集ウインドウも開いたときに同じことをする(取りこぼしの受け皿)。
 - 同じ本はこの起動の間に 1 度だけ試す(移った先に行があって付け替わらないストアがあると、実在確認のたびに繰り返すため)。
@@ -413,7 +413,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 識別子を持たない古い行と、**UUID を持たない行**(UUID を記録する前に保存されたもの)は、本を
 開けた(=アクセス権がある)タイミングで書き足します(対象の判定は `FileNodeIdentifier.needsBackfill`)。
 2026-12-13 から識別子とブックマークは**項目ごとに 1 つの記録**(`ItemRecord`、窓口 `ItemRecords`)が持ち、4 つの表の
-識別子・ブックマークの列は移行の元として残してあるだけで読み書きしません。`BookOpening.open` は記録に 1 回 `backfill` し、
+識別子・ブックマークの列は移行の元として残してあるだけで読み書きしません。記録のどの欄を渡された手がかりに替えるかの決まりは、登録・補い・
+付け替え・移行のどれでも `ItemRecords.fill` の 1 か所です。`BookOpening.open` は記録に 1 回 `backfill` し、
 同じノードを指す記録の鍵(`keys(sharing:)`)を 4 つのストアの `reconcileBookIDIfMoved(book:candidates:)` へ同じ候補として
 渡します ―― 以前は各ストアが自分の行の識別子で探したので、識別子を持たない表だけ追従し損ねることがありました。
 
@@ -452,7 +453,7 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
 渡し忘れて、控えに元のパスの項目が残った ―― 同日のコードレビュー)。`bookID` をまとめて書き換える口(`applyBookRelocation` など)は
 `revision` を進めて控えを捨てる。
 
-保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarksNow(sharing:)`)を引く。
+保存データの読み込みで、ファイルの識別子(iノード)から本を引くときは、項目ごとの記録(`ItemRecords.bookmarks(sharing:)`)を引く。
 記録は鍵と iノードを窓口の欄の索引で引く(段 6。2026-12-13〜段 5 はモデルの `#Index` と `#Predicate` の取得。`#Index` はスキーマを
 変えないために残す)ので、以前の各ストアの行の索引(`fileNodeIndex()` → `FileNodeIndex`、2026-10-05 の効率の監査 A5)は 2026-12-13 に外した。
 
@@ -514,7 +515,8 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   だけ。再検証はアプリのアクティブ化とボリュームのマウント/アンマウントで非同期に行う。応答しない場所の本の行は残し、ほかの場所の本の
   確かめは進む(2026-12-27。以前は 1 冊で全部が止まり、共有が失敗を返すと行を消した)。
   **行を取り除くのは、無い・ゴミ箱の中と分かった本だけ**(`BookOpenFailure.removesEntry`。2026-12-27): 許可が無い・ブックマークが使えない本は
-  消したのかどうか分からないので残す。ブックマークを解いてから見るまでの間に同じボリュームの中で動いた項目は、1 度だけ解き直して動いた先で
+  消したのかどうか分からないので残す。外してあるボリュームの本の行も残し、名前を変えたボリュームの本の行は今の場所へ書き直す(2027-01-01)。
+  ブックマークを解いてから見るまでの間に同じボリュームの中で動いた項目は、1 度だけ解き直して動いた先で
   見つける(`ItemStatus.judge`)。**ファイル操作などの作業と付け替えの間も消さず**(`RecentFilesStore.pendingMoves`)、終わってから確かめ直す ――
   別のボリュームへ移している途中は、元が消えてから行が付け替わるまで「無い」と見えるため。
   本を開いたときの記録も同じで、ブックマークを作れない・場所が応答しないだけでは前からの行を消さない(2026-12-29)。
@@ -522,13 +524,14 @@ JSON 読み込みの重複判定も同じ識別子を使います。開いたと
   「ウインドウ」メニューの標準項目が丸ごと欠ける不具合があった。
 - 重複判定・削除の照合はパス同士(本ごとに 1 行。ブックマークは記録の側に 1 つ)。削除の取り消しは消す前の一覧の位置へ戻す
   (並びは開いた時刻なので、その位置の前後の行の間の時刻にする。段 11)。
-- **開けなかったら理由を知らせる**(2026-10-04 の監査 SP-7 = M-4・H-6)。`resolveForOpening` は `Result<URL, BookOpenFailure>`
-  (繋がっていないボリューム・応答しない・場所を読めない ―― 行は残す / ゴミ箱 / 見つからない ―― 行を削除 / StackNest の本を渡し直してもらえない ―― 部品の理由の文、行は残す)を返し、4 つの入口(サイドパネルの履歴・
-  ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)は `resolveForOpening(_:reportingTo:replacesBook:purpose:then:)` を
-  通して同じ文を出す(窓のトースト。メニューバーで本の窓が無ければアラート)。以前はどの入口も黙って何もせず、
+- **開けなかったら理由を知らせる**(2026-10-04 の監査 SP-7 = M-4・H-6)。4 つの入口(サイドパネルの履歴・
+  ホームの履歴の吹き出し・旧ウェルカム画面・ファイル ▸ 最近使った項目)は `resolveForOpening(_:reportingTo:replacesBook:purpose:then:)` を通す。
+  見つかれば `then` を呼び、見つからなければ理由(`BookOpenFailure`。繋がっていないボリューム・応答しない・場所を読めない ―― 行は残す / ゴミ箱 /
+  見つからない ―― 行を削除 / StackNest の本を渡し直してもらえない ―― 部品の理由の文、行は残す)ごとに、どの入口も
+  同じ文を出す(窓のトースト。メニューバーで本の窓が無ければアラート)。以前はどの入口も黙って何もせず、
   外したボリュームの本は何度押しても何も起きず、消えた本は行が黙って消えた。新しい入口もこれを通すこと。履歴からも、繋がっていない共有へ
   繋ぎに行く(`.userOpen`。2026-12-27 にほかの入口と揃えた)。「Finder で表示」「ファイルブラウザで表示」も同じ口で今の場所を探す(`purpose:
-  .locating`。場所を読めない本は記録したパスで示す)。
+  .revealing`。場所を読めない本は記録したパスで示す)。
 - **開く前の解決はメインの外**(2026-10-04 の監査 §2-4・決定 18)。解決と存在の確かめは `FileSystem` の上で期限つき
   (`StoredBookLocator.check`、30 秒進まなければ)。入口は開けたら呼ぶ閉包を渡し(`resolveForOpening(_:reportingTo:replacesBook:purpose:then:)`)、その窓の本を
   置き換えるなら待ち始めるときに開く意図を進め、待つ間にその窓で別の本が頼まれていたら開かない(`BookOpening.Intent`。後から頼んだ方が
@@ -600,9 +603,9 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
 
 **ブックマークの解決と作成はメインの外で**(2026-10-11 の規約監査): `lastFolder(records:)` は `FileSystem.read(at:)` で解き
 (応答しなければ nil ―― 呼び出し側はパネルへ落とす。以前は 5 秒で諦め、眠っていた NAS だと決めてある保存先があるのにパネルが出た。
-待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:panelDirectory:records:)` も `FileSystem` の上でブックマークを作る
-(どちらも async。パネルの前回位置の `remember(_:panelDirectory:)` はパスを書くだけ)。続けて選び直したときに遅い方が後から
-上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)。パネルの
+待つ間は、1 冊の書き出しは中止の付いた札を出し、書き出しウインドウは窓を閉じれば続けない)、固定の保存先の `remember(_:records:)` も `FileSystem` の上でブックマークを作る
+(どちらも async。パネルの前回位置の `remember(_:)` はパスを書くだけ)。続けて選び直したときに遅い方が後から
+上書きしないよう、環境設定は選んだ順に 1 つずつ覚える(`BookExportFormatSettingsView.folderSaves`)。パネルを閉じた時点の場所は `PanelPlace(chosen:in:)` だけが読む。パネルの
 開始位置は解かずに記録したパスから作る(`panelStartFolder()`)。書き出しウインドウの「書き出す」ボタンの題は記憶があるかだけを見る
 (`hasRememberedFolder`。以前は描くたびにメインで解いていた)。
 
@@ -664,8 +667,9 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
   `recording: .discarded` で「あるべき番号」を返すだけにし、表示用の独立コピーへ反映する
   (共有コンテキストのモデルは save せずに書き換えても保存される ―― 段 8 からは窓口がその回の終わりに保存する)。
 - ファイルブラウザ(改善要望7)は、ファイル操作そのものは許し、よく使う項目・最後に表示したフォルダ・一括リネームの前回の入力を書かない。
-  `FileBrowserState.isPrivate` は ContentView が `@StateObject` を作る時点で渡す(タブバーの「＋」のタブは、つなぐのが正当なタブと
-  分かった後なので、2026-09-23 までは「シークレットモードで起動」のときに「＋」のタブが記録を書いていた。`ContentView.connectWindowState`)。
+  `FileBrowserState.isPrivate` は ContentView が `@StateObject` を作る時点で渡す(ストアとつなぐ
+  `ContentView.connectWindowState` より先にファイルブラウザが動き始めることがある。つなぐときに渡していた 2026-09-23 までは、「シークレットモードで
+  起動」のときにタブバーの「＋」のタブが記録を書いていた)。
   自動リネームの規則も、シークレットウインドウの右クリック・ホームメニューからは作らせない(設定ウインドウ自体はアプリに 1 つで、どのウインドウにも属さない)
   (決定事項 Q8)。絵のディスクキャッシュ(`FileBrowserThumbnailDiskCache`)も書かない(読むのは許す。2026-09-14 まではシークレット
   ウインドウでも書いていた。→ [15](15-file-browser.md#シークレットウインドウ))。
@@ -752,7 +756,7 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
     窓で、まだ一度も本を出していなければ閉じる ―― **閉じるのは窓を作った要求の読み込みから回したときだけ**(`PrivateRedirect.
     closesUnusedWindow`。2026-10-04 の監査: 最初の本が開けずにホームへ戻った窓から後で開いた本を回したとき、使っていた窓が閉じた)。
     この形だけは窓が一瞬出る。棚の EPUB を飛ばして進んだ先も見る。棚のフォルダの
-    アクセスは `AccessScope.handOff` で回した先へ渡す)。着地の指定(前の本の最後のページへ等)とスライドショーは、今ある
+    アクセスは頼み(`PrivateRedirect.access`)に付けて回した先へ渡す)。着地の指定(前の本の最後のページへ等)とスライドショーは、今ある
     シークレットウインドウで入れ替えるときだけ引き継ぐ(新しい窓・タブは自分で要求を開くので渡す口が無い)。
   - **Finder・Dock から渡された本は、シークレットフォルダの本だけを回し、残りはノーマルの窓で開く**。分かれて届いた回のうち先の回を
     回したら、回した本(と回した並びの本 ―― `ExternalOpenPreparation.routedPaths`)をまとめ直しから除き、残りをふつうの「開く」として
@@ -771,19 +775,13 @@ UserDefaults に残すのは鍵になるパス。古い形のブックマーク�
     のは、回した後その窓で何も頼まれていない(開く意図が回した時点のまま。`BookOpening.openIntentWithoutClaiming` を控える)ときだけ ――
     利用者がそのタブで別の本を読み始めていたら入れ替えない(2026-10-04 のレビューの R7-5。以前は「何も出していないか、回した本を
     出している」で見たので、前の本を出したまま次を読み込んでいる最中・読み込みに失敗した後は見失い、タブを足していた)。初回のタブ・窓が
-    できるまでに来た次の通り抜けは控えておき、窓が分かったらそこで開く(3 秒過ぎたら見失ったものとして次はまた新しく開く)。控えた
-    通り抜けは捨てない: 3 秒過ぎても窓が分からなければその時点で同じ静かな経路で回し直し、開いた窓を見分けられなかったときもすぐ
-    回し直す(レビューの RC-6。以前は次の通り抜けが来なければ黙って捨てていた。回し直すときに「常にシークレットウインドウで開く」が
-    切れていたら鳴らすだけ)。回した先の控えは窓が開いた**後**に取る(窓を作った要求は、頼んだ時点の意図の番号をその窓が引き取るが ――
+    できるまでに来た次の通り抜けは控えておき、窓が出来たらそこで開く(レビューの RC-6)。回した先の控えは
+    窓が開いた**後**に取る(窓を作った要求は、頼んだ時点の意図の番号をその窓が引き取るが ――
     docs/04、レビューの RC-2 ―― 引き取るのは控えより前なので、作った直後の窓を控えても最初の読み込みで外れない)。
   - 「直前の本へ戻る」は利用者の名指しの「開く」なので、通り抜けで開いた本でも履歴に残す要求で開き直す(レビューの R7-7。履歴に
     残さない要求のままだと、シークレットウインドウへ回すときに通り抜けの静かな回し方になり、押したのに裏で開いた)。
   - 設定は static(`AppPreferences.opensSecretFolderBooksPrivately` / `currentSecretFolderPrivatePlacement`)で読む。窓を作る所が
     インスタンスを持たないため。テストの中では常に OFF。
-- **WindowGroup の値は表示中の本に揃える**(`ContentView.windowValue` / `ContentView.applyShownBookObservers`。同日、実機で判明): `openWindow(id:value:)` は
-  同じ値の窓があれば新しく作らずにそれを前へ出すだけなので、値が作ったときの本のままだと、別の本へ移った窓が「その本の窓」として前に
-  出て、本は開かなかった(「入れ替え」の後に入れ替えられた本を新しいシークレットウインドウで開けなかった。次の本へ移った窓でも同じ)。
-  本を閉じてホームに戻ったら・最初の本が出ずに読み込みが終わったら値は nil(読み込み中は触らない)。
 
 ### StackNest の本(2026-10-18、2026-12-21)
 

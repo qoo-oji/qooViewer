@@ -76,13 +76,15 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 読むのは止めない(シークレットウインドウにも前回の一覧を先に出す。絵のディスクキャッシュと同じ扱い)。
     private var persistingCount = 0
     private var subscriptions: Set<AnyCancellable> = []
-    private var pending: Task<Void, Never>?
-    private let rebuilds = SerialWork()
+    private let pending = CoalescedWork()
+    /// 次の集め直しの前に、前に探した結果を捨てるか(`handleFileSystemChange`)。
+    private var hasOutdatedScan = false
+    private let rebuilds = SerialWork(counting: nil)
     /// 最後にフォルダを探した結果(探す場所ごと)。探す場所が同じなら使い回す。
     ///
     /// 捨てる(探し直しを頼む)ときは `invalidateScan()` を通す。**探し終えた結果は、その集め直しが後の集め直しに取り消されても
     /// 覚える**(2026-09-27 の監査): 以前は取り消された集め直しが探し終えた結果を捨て、後の集め直しがもう一度探していた。探すのは
-    /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせ(400ms ごとにまとめる)が続く間は、探し終えることが無かった。
+    /// ネットワーク上のフォルダでは数十秒かかり、メタデータの更新の知らせが続く間は、探し終えることが無かった。
     /// **覚えるのは探し終えた結果だけ**(2026-10-25 の機能の ON/OFF の監査): 探すのは集め直しとは別の仕事(`scanTurns`)にし、
     /// 集め直しを取り消しても止めない。それまでは集め直しの取り消しが FileSystem を通って探索まで届き(`FileSystem.run` は取り消しを
     /// 中へ伝える)、途中で戻った一覧 ―― 探し終えた起点の本だけ、探していた起点の本は無し ―― を探し終えた結果として覚え、
@@ -97,6 +99,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private var tagRefresh: Task<Void, Never>?
 
     private func invalidateScan() {
+        hasOutdatedScan = false
         scanned = nil
         scanEpoch &+= 1
         // 探している最中のものは古い(探し直し・ボリュームの着脱・機能 OFF)。止める ―― 取り消しは FileSystem を通って探索の中へ届く。
@@ -146,7 +149,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private func handleVolumeChange() {
         guard isFeatureEnabled else { return }
         invalidateScan()
-        if activeCount > 0 { scheduleRebuild(rescan: true, delay: .milliseconds(400)) }
+        scheduleRebuild()
     }
 
     /// フォルダの許可が裏の解決で開いた(FolderAccessStore.accessGained。AppStores が呼ぶ)。
@@ -165,8 +168,6 @@ final class SmartLibraryCatalog: ObservableObject {
         generation += 1
         restoreEpoch += 1
         subscriptions.removeAll()
-        pending?.cancel()
-        pending = nil
         rebuilds.cancelAll()
         invalidateScan()
         lastSavedCache = nil
@@ -187,19 +188,17 @@ final class SmartLibraryCatalog: ObservableObject {
         guard activeCount == 1 else {
             // シークレットウインドウだけで出していたところへ、記録の残るウインドウが来た。ここで集め直さないと、次に何か変わるまで
             // 記録も前回の一覧の保存も起きない(探した結果があれば探し直さず、中身が同じなら画面も変わらない)。
-            if persistsMetadata, persistingCount == 1 { scheduleRebuild(rescan: false, delay: .zero) }
+            if persistsMetadata, persistingCount == 1 { scheduleRebuild() }
             return
         }
-        let rebuild: (Bool) -> Void = { [weak self] rescan in
-            self?.scheduleRebuild(rescan: rescan, delay: .milliseconds(400))
-        }
-        metadataStore.$revision.dropFirst().sink { _ in rebuild(false) }.store(in: &subscriptions)
-        store.$folders.dropFirst().removeDuplicates().sink { _ in rebuild(true) }.store(in: &subscriptions)
+        let rebuild = { [weak self] in _ = self?.scheduleRebuild() }
+        metadataStore.$revision.dropFirst().sink { _ in rebuild() }.store(in: &subscriptions)
+        store.$folders.dropFirst().removeDuplicates().sink { [weak self] _ in self?.reload() }.store(in: &subscriptions)
         // メタデータ生成が読み終えた(行がまだ無い本の読みが変わる。値は DB へ書かれ、上の `revision` でも届く)。
-        generator?.updates.sink { _ in rebuild(false) }.store(in: &subscriptions)
+        generator?.updates.sink { _ in rebuild() }.store(in: &subscriptions)
         // シークレットフォルダが変わった(探し直さずに絞り直す。rebuild の中)。知らせはストアの知らせ先(`SecretFolderStore.changes`)で聞く。
         secretFolderChanges.publisher(for: SecretFolderStore.didChange)
-            .sink { _ in rebuild(false) }
+            .sink { _ in rebuild() }
             .store(in: &subscriptions)
         // 読書位置は通知が無い。本を開くとホームのペインは消え(deactivate)、戻ると出る(activate)ので、そこで読み直される。
         // 集め直しは次のコマで始まるので、「集めている最中」はここで立てておく(その間を空の一覧として描かない)。
@@ -211,7 +210,7 @@ final class SmartLibraryCatalog: ObservableObject {
             let roots = scanRoots()
             let epoch = restoreEpoch
             Task { [weak self] in
-                // 読み込みと解読は FileSystem の上で(CLAUDE.md「ブロックするファイル I/O は FileSystem を通す、Task.detached は使わない」。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
+                // 読み込みと解読は FileSystem の上で(CLAUDE.md。アプリの領域だが決まりに揃えた。2026-10-11 の規約監査)。
                 let cached = await FileSystem.run { (access: borrowing FileAccess) -> CachedCatalog? in
                     guard let data = catalogDocument.read(using: access),
                           let cached = try? JSONDecoder().decode(CachedCatalog.self, from: data),
@@ -235,7 +234,7 @@ final class SmartLibraryCatalog: ObservableObject {
                 self.lastSavedCache = cached
             }
         }
-        scheduleRebuild(rescan: false, delay: .zero)
+        scheduleRebuild()
     }
 
     /// 画面ごとの印(`activate(client:persistsMetadata:)`)。同じ画面が 2 度付けても 1 回と数え、外すのも 1 回だけ。
@@ -262,8 +261,6 @@ final class SmartLibraryCatalog: ObservableObject {
         activeCount = max(0, activeCount - 1)
         guard activeCount == 0 else { return }
         subscriptions.removeAll()
-        pending?.cancel()
-        pending = nil
         // 始まる前に取り消した集め直しは「最中」を下ろす人がいない。
         if rebuilds.isEmpty { isLoading = false }
     }
@@ -271,7 +268,7 @@ final class SmartLibraryCatalog: ObservableObject {
     /// 「読み直す」(フォルダの中も探し直す)。
     func reload() {
         invalidateScan()
-        scheduleRebuild(rescan: true, delay: .zero)
+        scheduleRebuild()
     }
 
     /// 「タグを更新」。探した本のタグだけ読み直して並べ直す(フォルダの中は探し直さない)。
@@ -302,7 +299,6 @@ final class SmartLibraryCatalog: ObservableObject {
             current.result.books = updated
             self.scanned = current
             // 待たせずに世代を進める(走っている集め直しが、古いタグの結果を `scanned` へ書き戻さないように)。
-            self.pending?.cancel()
             self.rebuild()
         }
         tagRefresh = task
@@ -310,20 +306,26 @@ final class SmartLibraryCatalog: ObservableObject {
     }
 
     /// アプリ自身がファイルを動かした(AppStores.relocateSettings から)。探している場所の中なら探し直す。
+    ///
+    /// **走っている探索は止めない**(2027-01-01): 多数のコピー・移動は 1 件が済むたびにここへ来るので、そのたびに止めると、操作が終わるまで
+    /// 一覧が出ず、同じ場所を件数ぶん探し始める。探し終えたら、その間のぶんをまとめて 1 回だけ探し直す。
     func handleFileSystemChange(_ change: FileSystemChange) {
         guard isFeatureEnabled, activeCount > 0 || scanned != nil else { return }
-        let roots = Set(scanRoots())
-        guard change.affectedFolderPaths.contains(where: { PlaceKey.path($0, isAtOrUnderAnyOf: roots) }) else { return }
-        invalidateScan()
-        if activeCount > 0 { scheduleRebuild(rescan: true, delay: .milliseconds(300)) }
+        let roots = Set(scanRoots().map { PlaceKey(path: $0) })
+        guard change.affectedFolderPaths.contains(where: { PlaceKey(path: $0).isAtOrUnder(anyOf: roots) }) else { return }
+        hasOutdatedScan = true
+        scheduleRebuild()
     }
 
-    private func scheduleRebuild(rescan: Bool, delay: Duration) {
+    /// 集め直しを頼む。走っている集め直しがあれば、済んでから 1 回だけ。探し直すなら、先に前の結果を捨てておく(`invalidateScan`)。
+    private func scheduleRebuild() {
         guard isFeatureEnabled else { return }
-        if rescan { invalidateScan() }
-        pending?.cancel()
-        pending = Task.after(delay) { [weak self] in
-            self?.rebuild()
+        pending.schedule(at: .turn(in: rebuilds)) { [weak self] in
+            guard let self else { return }
+            if hasOutdatedScan { invalidateScan() }
+            // 頼んだ後に画面が消えた・機能が OFF になったら集めない。
+            guard isFeatureEnabled, activeCount > 0 else { return isLoading = false }
+            rebuild()
         }
     }
 
@@ -406,7 +408,8 @@ final class SmartLibraryCatalog: ObservableObject {
             }
             // 2. 探した本の一覧を記録する(メタデータを作るのはメタデータ生成。記録の残るウインドウが出ている間だけ ――
             //    シークレットウインドウだけで出した本は記録しない。`persistingCount`)。
-            if self.persistingCount > 0 {
+            // 探した後に中の項目が動いていれば、動く前のパスを記録しない(すぐ後に探し直す)。
+            if self.persistingCount > 0, !self.hasOutdatedScan {
                 let answered = roots.filter { !PlaceKey.path($0, isAtOrUnderAnyOf: Set(scan.unansweredRoots)) }
                 self.corpusStore?.recordSmartLibraryScan(roots: answered, bookIDs: scan.books.map(\.path),
                                                          isTruncated: scan.isTruncated)
@@ -423,9 +426,7 @@ final class SmartLibraryCatalog: ObservableObject {
             } else {
                 proposals = [:]
             }
-            let books = await Task.detached(priority: .userInitiated) {
-                Self.assemble(snapshot: snapshot, scan: scan, proposals: proposals)
-            }.value
+            let books = await Task.offMain(priority: .userInitiated) { Self.assemble(snapshot: snapshot, scan: scan, proposals: proposals) }
             guard !Task.isCancelled, generation == self.generation else { return }
             // 組み立てている間に探し直しを頼まれていたら、古い結果で上書きしない(頼まれた探し直しが前の結果を使ってしまう)。
             // 覚えるのは絞る前の結果。絞った結果を覚えると、シークレットフォルダから外した本が探し直すまで戻らない。
@@ -505,7 +506,7 @@ final class SmartLibraryCatalog: ObservableObject {
 
     /// 集め終えた一覧を保存する(画面の外で。対象フォルダが無ければ消す)。
     ///
-    /// **中身が前に保存したものと同じなら書かない**(2026-09-22 の監査)。集め直しは、メタデータの編集中なら 400 ms 待つごとに
+    /// **中身が前に保存したものと同じなら書かない**(2026-09-22 の監査)。集め直しは、メタデータの編集中は続けて
     /// 走り、そのたびに全冊ぶんの JSON(数千冊で数 MB)を書き直していた。
     /// 頼んでまだ終わっていない保存の数と、それが 0 になるのを待つ者(`waitForPendingSaves`)。
     private(set) var pendingSaves = 0

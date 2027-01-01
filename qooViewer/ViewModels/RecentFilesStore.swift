@@ -83,6 +83,8 @@ final class RecentFilesStore: ObservableObject {
     /// 本の場所が変わりうる作業・付け替えが走っていれば、その終わり(無ければ nil。AppStores が渡す)。走っている間は「無い」と見えた本の
     /// 行を消さず、終わってから確かめ直す(`waitsForMoves`。2026-12-27)。
     var pendingMoves: () -> Task<Void, Never>? = { nil }
+    /// 開く・示す本の場所を探すときに、裏の解決を待つフォルダの許可(`BookOpening.locate` の `grants`。AppStores が渡す)。
+    weak var folderAccess: FolderAccessStore?
 
     /// 保持件数の設定を読む所。通常はアプリの `SavedSettings.app` で、テストだけが専用の suite を
     /// 渡す(`AppPreferences.defaults` と同じ理由)。
@@ -182,7 +184,7 @@ final class RecentFilesStore: ObservableObject {
     }
 
     /// 頼まれた `recordInBackground` の列。
-    let pendingRecords = SerialWork()
+    let pendingRecords = SerialWork(counting: .save)
 
     /// 履歴の項目を実際に開くためのURLを解決する。**ここでだけ**セキュリティスコープ付き
     /// ブックマークの解決(重いディスクI/O)を行う。一覧の表示からは絶対に呼ばないこと。
@@ -221,8 +223,8 @@ final class RecentFilesStore: ObservableObject {
     /// - Parameter replacesBook: 開けたら `appState` の窓の本を置き換える(その窓で開く)か。置き換えるなら、待ち始めるここでその窓の
     ///   開く意図を進める(後から頼んだ方が勝つ。BookOpening.Intent)。意図は `body` へ渡すので、開くときにそのまま渡す。新しいタブ・
     ///   ウインドウへ開くなら(false)その窓の本と競わない。
-    /// - Parameter purpose: 待つ間の札の文。場所を示すだけ(`.locating`。Finder・ファイルブラウザで表示)なら、場所を読めない本は記録した
-    ///   パスを渡す(Finder へ頼むのに読む許可は要らない)。
+    /// - Parameter purpose: 待つ間の札の文。場所を示すだけ(`.revealing`。Finder・ファイルブラウザで表示)なら、場所を読めない本は記録した
+    ///   パスを渡す(`BookOpening.locate`)。
     /// - Parameter opensPrivately: シークレットウインドウで開く頼みか(待つのをやめた後に渡し直された本でも守る)。
     /// - Returns: 解決の Task(テストのための口)。
     @discardableResult
@@ -234,36 +236,20 @@ final class RecentFilesStore: ObservableObject {
         let intent = replacesBook ? appState?.opening.beginOpenIntent() : nil
         let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
         return Task { @MainActor [self, weak appState] in
-            guard let result = await BookOpening.waitToOpen(
-                in: appState?.opening, purpose, intent: intent, { () -> Result<URL, BookOpenFailure> in
-                // 記録にブックマークが無ければ、記録したパスだけで見る(裏の確かめ `scheduleRefresh` と同じ材料。2026-12-13 のレビューの H1b ――
-                // 以前は確かめずに「無い」として行を消し、裏の確かめが残した行が開くと消えた)。
-                guard !entry.path.isEmpty else { return .failure(.missing) }
-                // 利用者が頼んだ操作なので、繋がっていない共有へも繋ぎに行く(コレクションの本と同じ。2026-12-27)。
-                // 札の「中止」では確かめも止まる(StackNest への渡し直しの頼みも。`waitToOpen`)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
-                // その間に StackNest から同じ本を開くと 1 回目は開かない。遅れて届いたものと見分けられず、開くと後から頼んだ本を置き換える
-                // (2026-12-30 の 2 回目のレビューの 3)。
-                let status = await StoredBookLocator.status(
-                    forBookID: entry.path, records: self.records, purpose: .userOpen, asksItsApp: purpose == .opening, opensPrivately: opensPrivately)
-                if let url = status.usableURL { return .success(url) }
-                // 使えないブックマークの本も、ボリュームが繋がっていなければそう言う。
-                if FileSystem.volumes().isOnDisconnectedVolume(URL(fileURLWithPath: entry.path, isDirectory: false)) {
-                    return .failure(.volumeNotConnected)
-                }
-                return .failure(BookOpenFailure(status) ?? .missing)
-            }) else { return }
+            // 札の「中止」では確かめも止まる(StackNest への渡し直しの頼みも。`waitToOpen`)。範囲外: 待つ間に別の本が頼まれたときは取り消さず、
+            // その間に StackNest から同じ本を開くと 1 回目は開かない。遅れて届いたものと見分けられず、開くと後から頼んだ本を置き換える
+            // (2026-12-30 の 2 回目のレビューの 3)。
+            var failure: BookOpenFailure?
+            let found = await BookOpening.locate(
+                [(entry.path, entry.displayName)], records: records, grants: folderAccess, in: appState?.opening, purpose: purpose, intent: intent,
+                asksItsApp: purpose == .opening, opensPrivately: opensPrivately, notify: { _, _, reason, _ in failure = reason })
+            if let url = found.first { return body(url, intent) }
+            guard let failure else { return }
             // 行を取り除くのは、待った後で開くと決まってから(上の「待つ間に」)。
-            if case .failure(let failure) = result, failure.removesEntry, !waitsForMoves() { remove(entry) }
-            switch result {
-            case .success(let url):
-                body(url, intent)
-            case .failure(.unreadable) where purpose == .locating:
-                body(entry.displayURL, intent)
-            case .failure(let failure):
-                // トーストでは名前を「」で括る(文はアラートと共通で “…”。2026-10-24 の実機確認でトーストに “履歴C” と出ていた)。
-                await BookOpenFailure.show(
-                    failure.message(name: entry.displayName, locale: locale), locale: locale, toast: appState.map { $0.postViewerNotice })
-            }
+            if failure.removesEntry, !waitsForMoves() { remove(entry) }
+            // トーストでは名前を「」で括る(文はアラートと共通で “…”。2026-10-24 の実機確認でトーストに “履歴C” と出ていた)。
+            await BookOpenFailure.show(
+                failure.message(name: entry.displayName, locale: locale), locale: locale, toast: appState.map { $0.postViewerNotice })
         }
     }
 
@@ -438,9 +424,10 @@ final class RecentFilesStore: ObservableObject {
     /// 1 件ごとの答えは最新のパス・種別(nil は「今のまま残す」)。落とすのは、消えた・ゴミ箱の中と分かったもの
     /// だけ(開くときと同じ `BookOpenFailure.removesEntry`)。場所を読めない・応答しないものは残す(2026-12-27。以前は落とした)。
     ///
-    /// **繋がっていないボリュームの本は確かめずに残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
-    /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない。
-    /// 判定は VolumeTable だけで、パスには触らない)。ゴミ箱の中まで追ったものは落とす(ItemStatus.isInTrash)。
+    /// **外してあるボリュームの本は残す**(2026-09-22 の監査。以前は解決に失敗して落とし、外付けを外すと ――
+    /// 外した知らせでもこの確認が走る ―― その上の本の履歴が永久に消えた。「確かめられない」は「無い」ではない)。見分けるのは
+    /// `ItemStatus.judge` だけ(2027-01-01。以前はここでもボリュームの名前を見て先に飛ばしたので、名前を変えたボリュームの本が古い場所の
+    /// まま残った)。ゴミ箱の中まで追ったものは落とす(ItemStatus.isInTrash)。
     /// 結果の `bookmark` は「記録へ書く候補」: 移った先のパスで返すもの(記録は古いパスの鍵にあるので、新しいパスの鍵へも置く ――
     /// 記録の持たない鍵にだけ書く)。
     /// 記録したボリューム(記録のファイルノード識別子の UUID)が繋がっていなければ、繋がっていないボリュームの本として残す
@@ -451,33 +438,27 @@ final class RecentFilesStore: ObservableObject {
             let snapshot = stored()
             guard !snapshot.isEmpty else { return }
             // 確かめの材料のブックマーク(記録から 1 回の問い合わせ)。
-            let known = records.anchorsNow(for: snapshot.map(\.bookID))
-            let material = snapshot.map {
-                Probe(path: $0.bookID, isDirectory: $0.isDirectory, bookmark: known[$0.bookID]?.bookmarkData,
-                      volumeUUID: known[$0.bookID]?.fileNodeIdentifier?.volumeUUID)
-            }
+            let materials = await StoredBookLocator.materials(forBookIDs: snapshot.map(\.bookID), records: records)
             // 解決と stat は FileSystem の上で(CLAUDE.md の FileSystem の約束。2026-10-05 の効率の監査 ―― 以前は Task.detached で、応答しない
             // 共有の上の履歴があると、アクティブ化・着脱のたびに協調スレッドを 1 本塞いだ)。
-            let volumes = ItemStatus.Volumes.current()
-            let refreshed = await FileSystem.each(material, at: \.path, urgency: .soon) { item, access -> Verdict? in
-                if volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: item.path, isDirectory: false)) { return nil }
-                // 場所の割り出しは窓口 C(`ItemStatus.judge`)。
-                let status = ItemStatus.judge(
-                    .init(recordedPath: item.path, bookmark: item.bookmark, volumeUUID: item.volumeUUID), volumes: volumes, access: access)
-                guard let url = status.usableURL else {
-                    guard BookOpenFailure(status)?.removesEntry == true else { return nil }
-                    return Verdict(oldPath: item.path, path: nil, isDirectory: item.isDirectory, bookmark: nil)
-                }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
+            let answers = await StoredBookLocator.check(materials, urgency: .soon) { _, status, access -> Bool? in
                 // 種別(フォルダかどうか)も更新する。在ると分かった直後に読めなくなったものは、今のまま残す。
-                guard let found = try? access.info(url, followingLinks: true, [.kind]).get() else { return nil }
+                guard let url = status.usableURL, let found = try? access.info(url, followingLinks: true, [.kind]).get() else { return nil }
+                return found.kind == .folder
+            }
+            let refreshed = zip(zip(snapshot, materials), answers).compactMap { known, answer -> Verdict? in
+                let (row, material) = known
+                guard let url = answer.status.usableURL else {
+                    guard BookOpenFailure(answer.status)?.removesEntry == true else { return nil }
+                    return Verdict(oldPath: row.bookID, path: nil, isDirectory: row.isDirectory, bookmark: nil)
+                }
                 // ブックマークは実体を追跡するため、リネーム・移動されていた場合はここで新しい
                 // パスに更新される(表示名が古いままにならない)。
-                return Verdict(
-                    oldPath: item.path, path: url.path, isDirectory: found.kind == .folder,
-                    bookmark: url.path != item.path ? item.bookmark : nil)
-            }.compactMap { $0 ?? nil }
+                return answer.value.map {
+                    Verdict(oldPath: row.bookID, path: url.path, isDirectory: $0,
+                            bookmark: url.path != row.bookID ? material.bookmarks.first : nil)
+                }
+            }
             // 再検証はメインアクターの外で走るため、その最中にrecordInBackground(book:)が新しい履歴を保存して
             // いることがありうる。その場合に古い結果を書き戻すと、いま追加したばかりの履歴を
             // 消してしまうため、開始時点と行が変わっていないときだけ反映する。
@@ -511,25 +492,10 @@ final class RecentFilesStore: ObservableObject {
             }
             rows.delete(removing)
             // 移った先のパスへブックマークを(記録が持たない鍵にだけ。札も付ける)。
-            if !carrying.isEmpty {
-                let known = records.anchorsNow(for: Array(carrying.keys))
-                var registering: [String: BookRowAnchors?] = [:]
-                for (path, bookmark) in carrying {
-                    registering[path] = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: bookmark) : .some(nil)
-                }
-                records.register(registering, owner: .history, recording: .kept)
-            }
+            records.register(carrying.mapValues { BookRowAnchors(bookmarkData: $0) }, owner: .history, recording: .kept, precedence: .recorded)
             trimToLimit()
             publish(stored())
         }
-    }
-
-    /// 確かめる 1 件(行の値と記録の手がかり)。
-    private struct Probe: Sendable {
-        let path: String
-        let isDirectory: Bool
-        let bookmark: Data?
-        let volumeUUID: String?
     }
 
     /// 確かめた 1 件の結果。`path` が nil なら取り除く。移っていたら `path` は新しいパスで、`bookmark` はそこへ置く候補。

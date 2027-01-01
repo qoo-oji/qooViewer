@@ -40,9 +40,8 @@ final class CoverOverrideController: ObservableObject {
     private let layoutStore: LayoutStore
     private let preferences: AppPreferences
 
-    /// bookIDから元ファイル/フォルダのURLを解決する手立て。呼び出し元ごとに手がかり
-    /// (どのストアのブックマークを見るか)が違うため、閉包で受け取る
-    /// (BookExportViewModel.resolveSourceURL / MetadataEditorModel.locateBooks)。
+    /// bookIDから元ファイル/フォルダのURLを解決する手立て。書き出しは開いている本のURLをそのまま使うので、閉包で受け取る
+    /// (BookExportViewModel.resolveSourceURL / MetadataEditorModel.init)。
     ///
     /// **非同期**(2026-10-11 の規約監査)。以前は同期の閉包で、書き出しウインドウ・メタデータの編集ウインドウのカバー列が、見えている
     /// 行ごとにメインでブックマークを解いて存在を確かめていた(ネットワークの本では行ごとに往復を待った)。渡す側は解決を `FileSystem` の
@@ -490,34 +489,36 @@ final class CoverOverrideController: ObservableObject {
     @discardableResult
     func setCoverFile(forBookID bookID: String, fileURL: URL) async -> Bool {
         guard allowsCoverChanges(forBookID: bookID) else { return false }
-        do {
-            switch target {
-            case .coverImage:
-                let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
-                try await layoutStore.setExternalCover(
-                    forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
-                )
-                resolvedCoverNames[target] = fileURL.lastPathComponent
-            case .collectionCover:
-                // 表紙は画像をアプリの中へ複製する(元ファイルが消えても壊れないようにするため。
-                // CollectionCoverSourceStoreの型コメント参照)。画像として読めなければ失敗。
-                let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
-                try await layoutStore.setShelfCoverImage(
-                    forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
-                )
-                resolvedCoverNames[target] = preferences.effectiveLocale.text("Selected Image")
+        return await RunningWorkRegistry.start(.save) { [self] in
+            do {
+                switch target {
+                case .coverImage:
+                    let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
+                    try await layoutStore.setExternalCover(
+                        forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
+                    )
+                    resolvedCoverNames[target] = fileURL.lastPathComponent
+                case .collectionCover:
+                    // 表紙は画像をアプリの中へ複製する(元ファイルが消えても壊れないようにするため。
+                    // CollectionCoverSourceStoreの型コメント参照)。画像として読めなければ失敗。
+                    let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
+                    try await layoutStore.setShelfCoverImage(
+                        forBookID: target, anchors: anchors, fileURL: fileURL, recording: recording(forBookID: target)
+                    )
+                    resolvedCoverNames[target] = preferences.effectiveLocale.text("Selected Image")
+                }
+            } catch {
+                // 画像をカバーにできなかったことの知らせ(setCoverFile)。テストの中では、答える役(SheetScripting)が無ければ WindowSheet が
+                // 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
+                let locale = preferences.effectiveLocale
+                WindowSheet.begin(NSAlert(
+                    locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
+                    .plain(locale.text("OK")))) { _ in }
+                return false
             }
-        } catch {
-            // 画像をカバーにできなかったことの知らせ(setCoverFile)。テストの中では、答える役(SheetScripting)が無ければ WindowSheet が
-            // 出さずに終える(以前はここで `isRunningTests` を見て出さなかったので、知らせることをテストで確かめられなかった)。
-            let locale = preferences.effectiveLocale
-            WindowSheet.begin(NSAlert(
-                locale.text("“%@” couldn’t be used as the cover.", fileURL.lastPathComponent), error.localizedDescription,
-                .plain(locale.text("OK")))) { _ in }
-            return false
-        }
-        noteCoverDidChange()
-        return true
+            noteCoverDidChange()
+            return true
+        }.value
     }
 
     /// カバーの上書きを解除し、既定(先頭ページ)に戻す。
@@ -580,7 +581,7 @@ final class CoverOverrideController: ObservableObject {
         pendingCropAnchors[bookID] = .some(anchor)
         noteCoverDidChange()
         guard !isAlreadyWaiting else { return }
-        Task {
+        RunningWorkRegistry.start(.save) { [self] in
             let (target, anchors) = await rowAnchorsFollowingRelocation(forBookID: bookID)
             guard let latest = pendingCropAnchors.removeValue(forKey: target) else { return }
             // 待っている間にシークレットフォルダへ入った本は、書く口が止める(`recording` は書く瞬間に決める ―― 要求 Q38)。

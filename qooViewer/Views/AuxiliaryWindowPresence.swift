@@ -28,13 +28,12 @@ extension View {
         modifier(AuxiliaryWindowPresence(action: action))
     }
 
-    /// 打ちかけの値を、ウインドウが閉じるときと、アプリの終了で窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に
-    /// 書く。どちらか片方だけでは、打ちかけが黙って捨てられる。
+    /// 打ちかけの値・下書きを、ウインドウが閉じるときに書く。**アプリの終了では書かず、元の値を残す**(2027-01-01、利用者の決定。どの欄も同じ)。
+    ///
+    /// AppKit は `applicationWillTerminate` の後で、開いているウインドウを閉じる(`willCloseNotification` が届く。実測)。そこで書くと、
+    /// 保存を待ち終えた後なので、残るかどうかが時機しだいになる。
     func commitsBeforeClosing(_ commit: @escaping () -> Void) -> some View {
-        auxiliaryWindowPresence { isPresented in
-            if !isPresented { commit() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification)) { _ in commit() }
+        modifier(CommitsBeforeClosing(commit: commit))
     }
 
     /// 機能のスイッチが OFF の間は出しておかない補助ウインドウ(自動リネームの設定・コレクションの管理。2026-12-30 に自動リネームから
@@ -45,6 +44,17 @@ extension View {
         _ feature: KeyPath<AppPreferences, Bool>, windowID: String, dropSheet: @escaping () -> Void
     ) -> some View {
         modifier(ClosesWhileOff(feature: feature, windowID: windowID, dropSheet: dropSheet))
+    }
+}
+
+private struct CommitsBeforeClosing: ViewModifier {
+    let commit: () -> Void
+    @Environment(\.records) private var records
+
+    func body(content: Content) -> some View {
+        content.auxiliaryWindowPresence { isPresented in
+            if !isPresented, records?.isTerminating != true { commit() }
+        }
     }
 }
 
@@ -64,13 +74,12 @@ private struct ClosesWhileOff: ViewModifier {
             .onChange(of: preferences[keyPath: feature], initial: true) { _, _ in
                 // **シートが付いている間の `dismissWindow` は何も起こさない**(2026-09-21 の実機: 実行ログのシートを出したまま OFF にしたら、ウインドウも
                 // シートも残った。`.sheet` の `onDismiss` から呼んでも、その時点ではまだ付いていて閉じなかった)。先にシートを下ろし、AppKit の側で
-                // 下り切る(`attachedSheet == nil`)のを待ってから閉じる。待つのは長くて 5 秒 ―― 下りなければ諦める(害は無い。機能は止まっている)。
+                // 下り切った知らせ(下の `didEndSheetNotification`)で閉じる。
                 guard !preferences[keyPath: feature] else { return }
                 dropSheet()
-                let box = hostWindow
                 // 「フォルダを追加…」「アクセスを許可…」のパネルもこのウインドウのシート(2026-09-27。WindowSheet)。キャンセルとして下ろす
                 // (パネルの続きは何もしない)。シートの中から出したパネルはそのシートに重なっている(WindowSheet.placement)ので、上まで辿る。
-                var host = box.window
+                var host = hostWindow.window
                 while let sheet = host?.attachedSheet {
                     if sheet is NSSavePanel {
                         host?.endSheet(sheet, returnCode: .cancel)
@@ -78,12 +87,12 @@ private struct ClosesWhileOff: ViewModifier {
                     }
                     host = sheet
                 }
-                Task { @MainActor in
-                    await Task.poll(every: .milliseconds(50), limit: 100) { box.window?.attachedSheet == nil }
-                    // 待っているあいだに ON へ戻されていたら閉じない。
-                    guard !preferences[keyPath: feature] else { return }
-                    dismissWindow(id: windowID)
-                }
+                closeUnlessSheetIsAttached()
+            }
+            // シートが外れた後に届く(2027-01-01 に実測)。
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEndSheetNotification)) { note in
+                guard let window = hostWindow.window, (note.object as? NSWindow) === window else { return }
+                closeUnlessSheetIsAttached()
             }
             // シーンの `.commandsRemoved()`(QooViewerApp.body ―― 「ウインドウ」メニューに常に並ぶ「開く」項目を落とす)は、
             // **開いている間の、メニュー下端の「開いているウインドウの一覧」からもこのウインドウを外してしまう**(2026-09-21 の実機。シーンの
@@ -93,6 +102,13 @@ private struct ClosesWhileOff: ViewModifier {
                 window?.isExcludedFromWindowsMenu = false
                 hostWindow.window = window
             })
+    }
+
+    private func closeUnlessSheetIsAttached() {
+        Task { @MainActor in
+            guard !preferences[keyPath: feature], hostWindow.window?.attachedSheet == nil else { return }
+            dismissWindow(id: windowID)
+        }
     }
 }
 

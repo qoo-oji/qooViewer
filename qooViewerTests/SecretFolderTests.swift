@@ -289,7 +289,7 @@ extension SecretFolderTests {
         let normalCaches = BookDiskCaches(folder: DocumentFolder(testRoot: harness.temporary.file("normal-caches")))
         let secretCaches = BookDiskCaches(folder: DocumentFolder(testRoot: harness.temporary.file("secret-caches")))
         for caches in [normalCaches, secretCaches] {
-            await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+            await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024)
         }
         await Recording.$secretFoldersForTesting.withValue(matcher(secret.sourceURL)) {
             for (book, caches) in [(normal, normalCaches), (secret, secretCaches)] {

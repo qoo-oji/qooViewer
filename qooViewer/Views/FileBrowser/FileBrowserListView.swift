@@ -34,7 +34,7 @@ import SwiftUI
 /// 並びと幅は`autosaveName`が保存する。
 ///
 /// ■ リーク
-/// 閉包・delegate・メニューの対象は`dismantleNSView`で切る(CLAUDE.md)。`NSTrackingArea`は使わない。
+/// 閉包・delegate・メニューの対象は`dismantleNSView`で切る(.claude/rules/windows-and-leaks.md)。`NSTrackingArea`は使わない。
 struct FileBrowserListView: NSViewRepresentable {
     @ObservedObject var state: FileBrowserState
     let actions: FileBrowserActions

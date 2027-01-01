@@ -39,7 +39,31 @@ struct MetadataEditorModelTests {
         try Data("a".utf8).write(to: url)
         library.metadata.upsertAll([BookMetadataStore.BatchEntry(
             bookID: url.path, values: BookMetadataValues(title: "架空の題"), anchors: .probe(url), state: .locked)])
-        #expect(library.metadata.records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
+        #expect(library.metadata.records.anchors(for: url.path)?.bookmarkData != nil)
+    }
+
+    @Test("行が消えた知らせに付け替えの知らせが続けば一覧を作り直さず、続かなければ次の番で作り直す(MD-2)", arguments: [true, false])
+    func aRelocationNoticeInTheSameTurnKeepsTheList(isRelocation: Bool) async throws {
+        let library = try InMemoryLibrary()
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("editor-model-relocation")
+        let suite = PreferencesSuite(label: "editor-model-relocation")
+        let book = temporary.file("[架空工房] 月の庭 1.zip")
+        let moved = temporary.file("[架空工房] 月の庭 2.zip")
+        try registerBook(book, in: library)
+        let model = makeModel(library, books: [book.path], center: FileSystemChangeCenter(),
+                              access: FolderAccessStore(defaults: suite.defaults))
+        defer { model.close() }
+        await model.open()
+        let before = try #require(model.workspace)
+
+        // アプリでの順(BookRecordRelocator.apply): ストアの知らせと付け替えの知らせが、同じ番の中で続けて届く。
+        library.metadata.applyBookRelocation(BookRelocationPlan(bookIDs: [book.path: moved.path], locators: [:]))
+        if isRelocation { BookRelocationNotice.post(FileSystemChange(relocations: [.init(from: book, to: moved)])) }
+        // 作り直しは次の番に並んでいる。その後ろに並んで、始まったかを見る。
+        await Task.after(.zero) {}.value
+        #expect((model.workspace === before) == isRelocation)
+        #expect(await eventuallyHere { model.workspace != nil })
     }
 
     @Test("アプリの中の変更が契機の確かめは、保存データを付け替えず、その変更で移った本を灰色にしない。消えた本は灰色にする(R4-3)")

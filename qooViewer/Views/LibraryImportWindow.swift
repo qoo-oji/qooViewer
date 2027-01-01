@@ -49,12 +49,10 @@ struct LibraryImportWindow: View {
             title: "Import Saved Data", isDisabled: loadedFile == nil || isReadingFile, action: {
                 guard let loadedFile else { return }
                 isImporting = true
-                // ⌘Q の確認のために数える(RunningWorkRegistry。途中で切れると保存データが半分だけ書き換わる)。
-                let work = RunningWorkRegistry.forCurrentProcess?.begin()
+                // ⌘Q の確認のために数える(RunningWorkRegistry.start。途中で切れると保存データが半分だけ書き換わる)。
                 // 押した時点の方針を控える(結果の欄はこれで描く。ImportOutcome のコメント)。
                 let appliedPolicies = policies
-                Task {
-                    defer { work?.end() }
+                RunningWorkRegistry.start(.operation) {
                     // シーンが窓口を注入し忘れたら落とす(以前は `.modelContext` の注入漏れで、既定の空のコンテキストへ書いて何も残らなかった
                     // ―― 高 2。Records.required)。
                     let summary = await LibraryImportExportService.apply(

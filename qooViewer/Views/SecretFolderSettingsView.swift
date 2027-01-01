@@ -178,15 +178,16 @@ struct SecretFolderSettingsView: View {
         return recentFiles.entries.filter { secret.contains(path: $0.path) }
     }
 
-    /// 知らせが続く間は待ち、止んでから 1 度だけ数え直す(上の `.onReceive` のコメント)。
+    /// まとめて 1 度だけ数え直す(上の `.onReceive` のコメント)。保存データの読み込みなど続きのある仕事の最中なら、終わってから。
     private func scheduleRecount() {
-        recountTask?.cancel()
         guard isWindowShown else {
-            recountTask = nil
             recountsWhenShown = true
             return
         }
-        recountTask = Task.after(.milliseconds(250)) {
+        guard recountTask == nil else { return }
+        recountTask = Task {
+            await RunningWorkRegistry.current?.waitUntilIdle(.operation)
+            guard !Task.isCancelled else { return }
             recount()
         }
     }

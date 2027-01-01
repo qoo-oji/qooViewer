@@ -31,7 +31,7 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     case undetermined(somethingAtRecordedPath: URL?)
     /// ファイルでない項目(記録の鍵がパスでない ―― StackNest から渡された本の `stacknest:<同一性>`)。ファイルに触れずに答える。
     /// 置き場所が無いので、渡したアプリから開いてもらう(2026-12-21)。利用者が開く操作では、そのアプリへ渡し直しを頼む
-    /// (`StoredBookLocator.status` の `asksItsApp`。2026-12-30)。頼んでも開けなかったら、その理由の文を添える。
+    /// (`StoredBookLocator.check` の `asksItsApp`。2026-12-30)。頼んでも開けなかったら、その理由の文を添える。
     case opensFromItsApp(reason: String?)
 
     // 答えの読み方は 2 つ(2026-12-19。以前は 15 か所が、ゴミ箱の中・場所を確定できない本をそれぞれに写していた)。どちらでもない扱い
@@ -151,7 +151,8 @@ nonisolated enum ItemStatus: Sendable, Equatable {
     ///    応答しなければ `notResponding`。解けずにブックマーク自体が「そのファイルは無い」と答えたら 2 へ(この 2 つは「ブックマークが
     ///    無いと言った」と覚えておき、3 で記録したパスが許可の外で見えなくても `absent` にする。解けた先が許可の外で見えなかったときは、
     ///    3 で記録したパスに無くても `absent` にせず `noPermission`)。それ以外の失敗
-    ///    (使えないブックマーク)は、ボリュームが繋がっていて記録したパスが応答しないときだけ `notResponding`、ほかは `undetermined`。
+    ///    (使えないブックマーク)は、記録したパスのボリューム名が今のマウントに無ければ `volumeNotConnected`、ボリュームが繋がっていて記録した
+    ///    パスが応答しないときだけ `notResponding`、ほかは `undetermined`。
     /// 2. 記録したボリュームが繋がっていなければ `volumeNotConnected`(マウントの一覧だけで見て、パスには触らない)。
     /// 3. 記録したパスを stat する。在れば(ブックマークがあったなら `undetermined`、無ければ `present`)。無ければ `absent`、
     ///    許可が無ければ `noPermission`、それ以外は `notResponding`。ゴミ箱の中のパスなら `inTrash`。
@@ -198,6 +199,10 @@ nonisolated enum ItemStatus: Sendable, Equatable {
                     // 記録したパスに触るのはボリュームが繋がっているときだけ(2026-12-13 のレビューの M5。繋がっていないディスクイメージは
                     // 触ると付き直り、落ちた共有は返ってこない ―― `isVolumeConnected` のコメント。`main` の `BookLocationResolver` は使えない
                     // ブックマークで記録したパスに触らなかった)。
+                    //
+                    // ボリュームの名前ごと今のマウントに無ければ、外してある。名前は在って UUID だけが違うのは、別の Mac から移した記録の
+                    // こともあるので、外してあるとは言わない(2027-01-01。以前はどちらも `undetermined` で、履歴だけが言い直していた)。
+                    if volumes.mounts.isOnDisconnectedVolume(URL(filePath: recordedPath)) { return .volumeNotConnected }
                     guard isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) else {
                         return .undetermined(somethingAtRecordedPath: nil)
                     }
@@ -211,7 +216,10 @@ nonisolated enum ItemStatus: Sendable, Equatable {
             }
         }
         guard let recordedPath = material.recordedPath else { return .undetermined(somethingAtRecordedPath: nil) }
-        if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access) {
+        // ブックマークが何も言わないのにボリュームの名前が今のマウントに無ければ、UUID が繋がっていても(名前を変えたボリューム)「無い」とは
+        // 言えない ―― 記録したパスは見ようが無い(2027-01-01。以前は保存データの削除だけが自分で見分けていた)。
+        if !isVolumeConnected(recordedPath: recordedPath, volumeUUID: material.volumeUUID, volumes: volumes, access: access)
+            || (!bookmarkSaysGone && !bookmarkPointsSomewhereUnseen && volumes.mounts.isOnDisconnectedVolume(URL(filePath: recordedPath))) {
             return .volumeNotConnected
         }
         switch presence(atPath: recordedPath, files: files, access: access) {

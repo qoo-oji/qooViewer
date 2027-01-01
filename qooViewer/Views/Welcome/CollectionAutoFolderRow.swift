@@ -28,7 +28,7 @@ import SwiftUI
 /// 許可されるまで自動登録は静かに何もしない。
 ///
 /// シート/ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない
-/// (CLAUDE.md)。
+/// (.claude/rules/text-tooltips-surfaces.md)。
 struct CollectionAutoFolderRow: View {
     @Binding var folder: URL?
     /// このフォルダと同期するか(BookCollection.autoFolderSyncs)。フォルダが未設定の間は押せない。
@@ -46,10 +46,11 @@ struct CollectionAutoFolderRow: View {
     /// 1文字ごとに描き直されるので、落ちたネットワーク共有のパスを打つと1文字ごとに
     /// メインが止まる。確認はメインアクターの外で行い、結果だけをここへ写す。
     @State private var folderExists: Bool?
+    @State private var existenceTurns = ReadTurns<Bool>()
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`choose`)。
     @State private var lastChoice: PanelPlace?
     /// 選んだ・落としたフォルダは、その順に欄へ入れる(許可を預ける待ちが長引いた先の分が、後から選んだ分を上書きしないように)。
-    @State private var choices = SerialWork()
+    @State private var choices = SerialWork(counting: nil)
 
     /// この行が出す注意書き。上から順に見て、最初に当てはまったものだけを1行出す。
     private enum Advice {
@@ -60,7 +61,7 @@ struct CollectionAutoFolderRow: View {
     }
 
     private var advice: Advice? {
-        // 確かめ終わるまでは何も言わない(存在しない前提で「見つかりません」を出さない)。
+        // まだ一度も確かめ終わっていなければ何も言わない(存在しない前提で「見つかりません」を出さない)。
         guard let folder, let folderExists else { return nil }
         guard folderExists else { return .notFound }
         return folderAccess.isPathCovered(folder) ? nil : .needsAccess
@@ -74,9 +75,12 @@ struct CollectionAutoFolderRow: View {
             HStack(spacing: 8) {
                 pathField
                 Button("Choose…") {
-                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale, folderAccess: folderAccess, in: choices) {
-                        folder = $0
-                        lastChoice = $1
+                    Self.choose(from: folder, lastChoice: lastChoice, locale: locale) { chosen, place in
+                        choices.add {
+                            await folderAccess.add(url: chosen)
+                            folder = chosen
+                            lastChoice = place
+                        }
                     }
                 }
                     .fixedSize()
@@ -92,22 +96,22 @@ struct CollectionAutoFolderRow: View {
         }
         .onAppear { pathText = folder?.path ?? "" }
         // フォルダの有無をメインアクターの外で確かめる(folderExistsのコメント参照)。
-        // パスが変わるたびにやり直し、前の確認は取り消される。
         //
-        // **打っている間は確かめない・確かめるのは1本ずつ**(監査で指摘 2026-09-13)。以前は1文字
+        // **確かめるのは1本ずつ・確かめている間に打った分は、返ってから最後のパスだけ**(監査で指摘 2026-09-13)。以前は1文字
         // ごとに`Task.detached`で`fileExists`を投げていた。`.task`を取り消しても外へ出した仕事は
         // 止まらず、`fileExists`自体も途中で止められないので、到達できない共有
         // (`/Volumes/落ちた共有/…`)を打っている間、1文字ごとにSwift Concurrencyのスレッドが
         // 1本ずつタイムアウトまで塞がれていた。そのスレッドは数に限りがあり(コア数程度)、
-        // 十数文字でページの復号・実体確認・表紙の抽出までまとめて止まる。いまは入力が止まって
-        // から確かめ、確かめる本体はスレッドプールの外の直列キューで1本ずつ走らせる
-        // (FolderExistenceProbe。期限を過ぎたら「分からない」= nil のまま)。
+        // 十数文字でページの復号・実体確認・表紙の抽出までまとめて止まる。確かめる本体は
+        // スレッドプールの外で走る(FolderExistenceProbe。期限を過ぎたら「分からない」= nil)。
+        //
+        // 確かめている間は、前の答えを出したままにする(1文字ごとに消すと、注意書きが消えては出て、欄の下の高さが跳ねる)。
         .task(id: folder?.path ?? "") {
-            folderExists = nil
-            guard let path = folder?.path else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            let exists = await FolderExistenceProbe.isDirectory(atPath: path)
+            guard let path = folder?.path else {
+                folderExists = nil
+                return
+            }
+            let exists = await existenceTurns.read(true, whenBusy: .latestWins) { await FolderExistenceProbe.isDirectory(atPath: path) } ?? nil
             guard !Task.isCancelled else { return }
             folderExists = exists
         }
@@ -153,8 +157,8 @@ struct CollectionAutoFolderRow: View {
     /// 入っているのに何も起きない状態を、画面から読めるようにするためで、飾りの説明
     /// ではない。
     ///
-    /// 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている最中は
-    /// 出ない(有無は入力が止まってから確かめる)ので、1文字ごとに高さが跳ねることはない。
+    /// 高さは予約しない ―― 予約した2行分が、出ていない間ずっと余白に見えた(2026-12-30、利用者の指摘)。打っている間は
+    /// 前の答えを次の答えが届くまで出しておくので、1文字ごとに高さが跳ねることはない。
     ///
     /// `body` から分けてあるのも、同じ型の決まりを軽くするため。
     @ViewBuilder
@@ -179,15 +183,15 @@ struct CollectionAutoFolderRow: View {
         }
     }
 
-    /// フォルダを選ぶパネルを出し、選んだフォルダの許可を預けてから渡す(この欄の「選択…」と、「コレクションの管理」の一覧の「変更…」)。
+    /// フォルダを選ぶパネルを出す(この欄の「選択…」と、「コレクションの管理」の一覧の「変更…」)。
     ///
     /// 以前はいまのフォルダそのものから始めていたので、隣のフォルダに替えるにも一度上がる必要があった(2026-09-17、ユーザー指摘)。
     /// よく使う項目の「＋」(FileBrowserTreeView.Coordinator.addFavorite)に揃えて、いまのフォルダが直前にパネルで選んだままなら
     /// そのとき閉じた場所から、そうでなければ(打った・落とした・シートを開き直した)フォルダの親から始める。
-    /// - Parameter queue: 選んだ順に渡すための、呼ぶ側の列(許可を預ける待ちから並べる)。
+    /// - Parameter onChoose: 選んだフォルダ。パネルで選んだ時点で権限は付いているので、呼ぶ側はそのまま `FolderAccessStore.add` へ預ける
+    ///   (自前で startAccessing… しない。FolderAccessStore 参照)。預ける待ちから、選んだ順に列へ並べる。
     static func choose(
-        from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, folderAccess: FolderAccessStore,
-        in queue: SerialWork, onChoose: @escaping (URL, PanelPlace) async -> Void
+        from folder: URL?, lastChoice: PanelPlace? = nil, locale: Locale, onChoose: @escaping (URL, PanelPlace) -> Void
     ) {
         let panel = ChoosingPanel.open(
             .folders,
@@ -197,13 +201,7 @@ struct CollectionAutoFolderRow: View {
         )
         WindowSheet.beginChoosing(panel) { urls in
             guard let chosen = urls?.first else { return }
-            // パネルで選んだ時点で権限は付いているので、そのままFolderAccessStoreへ預ける
-            // (自前でstartAccessing…しないこと。FolderAccessStore参照)。
-            let place = PanelPlace(chosen: chosen, seen: panel.directoryURL)
-            queue.add {
-                await folderAccess.add(url: chosen)
-                await onChoose(chosen, place)
-            }
+            onChoose(chosen, PanelPlace(chosen: chosen, in: panel))
         }
     }
 

@@ -971,10 +971,10 @@ struct AutoRenameServiceTests {
         #expect(relocated.path == PlaceKey.spelling(of: renamed.path))
         #expect(relocated.confirmedSignature == relocated.signature(for: try #require(store.rule(withID: rule.id))))
         // 対象フォルダの記録(窓口 C)も付いていく。同じボリュームの中なのでボリュームの記録も残る。
-        let anchors = try #require(records.anchorsNow(for: [relocated.path])[relocated.path])
+        let anchors = try #require(records.anchors(for: relocated.path))
         #expect(anchors.mountVolume == "VOLUME-1")
         #expect(anchors.bookmarkData == bookmark)
-        #expect(records.anchorsNow(for: [target.path])[target.path] == nil)
+        #expect(records.anchors(for: target.path) == nil)
     }
 
     @Test("以前の書き方(`/private/var/…`)で残っている対象も、同じ場所の対象として扱う")
@@ -1009,11 +1009,11 @@ struct AutoRenameServiceTests {
 
         let store = AutoRenameStore(defaults: suite.defaults, records: records)
         // ボリュームは作った時点で移る(実行役が最初に対象を確かめるより前)。
-        #expect(records.anchorsNow(for: [path])[path]?.mountVolume == "VOLUME-OLD")
+        #expect(records.anchors(for: path)?.mountVolume == "VOLUME-OLD")
         #expect(store.rules.first?.targets.first?.volumeUUID == nil)
         // ブックマークは作り直して移る(記録のブックマークはどれもセキュリティスコープ付き)。
         await store.adoptLegacyBookmarks()
-        let data = try #require(records.anchorsNow(for: [path])[path]?.bookmarkData)
+        let data = try #require(records.anchors(for: path)?.bookmarkData)
         #expect(data != legacy.bookmark)
         #expect(store.rules.first?.targets.first?.bookmark == nil)
         // 保存した JSON からも消える。

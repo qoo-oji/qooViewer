@@ -288,6 +288,45 @@ struct CollectionTileImageStoreTests {
         #expect(fileCount(in: harness.directory) == 2)
     }
 
+    @Test("容量の上限を超えたら、作った順ではなく、最後に使ったのが古いものから捨てる")
+    func trimmingDropsTheLeastRecentlyUsedSheets() async throws {
+        let harness = try makeHarness("tiles-trim")
+        var requests: [CollectionTileImageRequest] = []
+        for (number, daysAgo) in [(UInt8(1), 9.0), (2, 8), (3, 7)] {
+            let request = try await makeRequest(harness, numbers: [number])
+            #expect(await harness.tiles.image(for: request, pixelSize: 256) != nil)
+            let file = harness.directory.appendingPathComponent(CollectionTileImageStore.entryName(for: request))
+            try FileManager.default.setAttributes(
+                [.modificationDate: Date(timeIntervalSinceNow: -daysAgo * 86400)], ofItemAtPath: file.path)
+            requests.append(request)
+        }
+        // 開き直した後(メモリには無い)、いちばん前に作ったものを使う。
+        let reopened = CollectionTileImageStore(coverStore: harness.covers, folder: DocumentFolder(testRoot: harness.directory))
+        #expect(await reopened.image(for: requests[0], pixelSize: 256) != nil)
+
+        await reopened.configure(isEnabled: true, maxTotalBytes: await reopened.totalBytes() - 1)
+
+        let left = try FileManager.default.contentsOfDirectory(atPath: harness.directory.path)
+        #expect(Set(left) == Set([requests[0], requests[2]].map(CollectionTileImageStore.entryName)))
+    }
+
+    @Test("画像にできない壊れた札には「使った」印を付けない(2027-01-01)")
+    func aBrokenSheetIsNotMarkedAsUsed() async throws {
+        let harness = try makeHarness("tiles-broken")
+        // 材料の表紙が無いので、焼き直せない。
+        let cell = CollectionTileImageRequest.Cell(itemID: UUID(), anchor: .center, coverAspect: 0.6667)
+        let request = CollectionTileImageRequest(collectionID: UUID(), aspectRatio: .portrait, cells: [cell])
+        let file = harness.directory.appendingPathComponent(CollectionTileImageStore.entryName(for: request))
+        try FileManager.default.createDirectory(at: harness.directory, withIntermediateDirectories: true)
+        try Data("broken".utf8).write(to: file)
+        let old = Date(timeIntervalSinceNow: -9 * 86400)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+
+        #expect(await harness.tiles.image(for: request, pixelSize: 256) == nil)
+        let marked = try #require(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        #expect(abs(marked.timeIntervalSince(old)) < 1)
+    }
+
     // MARK: - 後始末
 
     @Test("invalidate は、そのコレクションの札をディスクからもメモリからも捨てる")

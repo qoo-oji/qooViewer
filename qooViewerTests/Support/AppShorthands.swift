@@ -50,14 +50,6 @@ extension PDFStructureResolver {
     nonisolated static func resolveOutline(url: URL) -> [TableOfContentsEntry] { resolveOutlineIfReadable(url: url) ?? [] }
 }
 
-extension BookLocationResolver {
-    nonisolated static func resolve(
-        _ probe: Probe, mountedVolumeUUIDs: Set<String>, mounts: VolumeTable = FileSystem.volumes(), access: borrowing FileAccess
-    ) -> BookLocation {
-        location(for: status(of: probe, volumes: .init(mounts: mounts, mountedVolumeUUIDs: mountedVolumeUUIDs), access: access))
-    }
-}
-
 extension ImageExporter {
     nonisolated static func defaultMergedFileName(leadingPage: PageRef, trailingPage: PageRef) -> String {
         defaultMergedFileName(

@@ -49,12 +49,12 @@ struct FileBrowserModelTests {
         #expect(folder.browsedFolder?.path == "/tmp/folder" && folder.bookRequest == nil)
     }
 
-    @Test("同じフォルダでも、開くたびに別の値になる(同じフォルダを2枚で見られる)。本は同じ値のまま")
-    func browseRequestsAreNeverEqual() {
+    @Test("同じものを開いても、頼むたびに別の値になる(1 回の頼みで必ず 1 枚のウインドウができる)")
+    func requestsAreNeverEqual() {
         let url = URL(fileURLWithPath: "/tmp/folder", isDirectory: true)
         #expect(WindowContentRequest.browse(url) != WindowContentRequest.browse(url))
         let book = BookOpenRequest(URL(fileURLWithPath: "/tmp/sample.cbz"))
-        #expect(WindowContentRequest.book(book) == WindowContentRequest.book(book))
+        #expect(WindowContentRequest.book(book) != WindowContentRequest.book(book))
     }
 
     // MARK: - FavoriteLocationStore

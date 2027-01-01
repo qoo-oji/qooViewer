@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // ファイルブラウザのAppKit部品(リスト = NSTableView、ツリー = NSOutlineView、アイコン = NSCollectionView)が共有する小物
 // (改善要望7 段階3、2026-09-13)。
 //
-// ■ すりガラス面の決まりごと(CLAUDE.md)をAppKitで守る
+// ■ すりガラス面の決まりごと(.claude/rules/text-tooltips-surfaces.md)をAppKitで守る
 // ウェルカム画面は`PanelSurface.welcome`で、面を文字色で塗りつぶされうる。SwiftUIの
 // `.panelOutlinedContent()`はAppKitのセルには届かないので、同じ輪郭(反対色の形を上下左右へ
 // ずらして後ろに敷く。PanelContentShadow)をセルの描画で行う:
@@ -260,7 +260,7 @@ final class FileBrowserCellView: NSTableCellView {
 
     /// 行の子を読んでいる間、アイコンの位置に小さな回転表示を出す(ファイルブラウザのツリー。2026-10-06 の応答性の点検 R5-2 ――
     /// 以前は三角を開いてから子を読み終えるまで、行が空のまま何も出なかった)。アイコンの無いセルでは何もしない。
-    /// 輪郭は付けない: 置き換えるアイコン(画像)と同じ扱い(CLAUDE.md の面の決まりの「image/thumbnail → leave it alone」)。
+    /// 輪郭は付けない: 置き換えるアイコン(画像)と同じ扱い(.claude/rules/text-tooltips-surfaces.md の面の決まりの「image/thumbnail → leave it alone」)。
     func setBusy(_ busy: Bool) {
         guard let icon else { return }
         if busy {
@@ -467,7 +467,7 @@ private extension NSImage {
 
 /// 列の見出し。**不透明な地を自分で敷く。** 既定の見出しは半透明のマテリアルで、ウェルカム画面の面を
 /// 文字色で塗りつぶすと(ダーク+白100%)見出しの文字ごと面に溶けて消えた(実測 2026-09-13)。
-/// 地があれば輪郭は要らない(CLAUDE.md の「不透明な地を持つ部品」)。
+/// 地があれば輪郭は要らない(.claude/rules/text-tooltips-surfaces.md)。
 final class FileBrowserTableHeaderView: NSTableHeaderView {
     override func draw(_ dirtyRect: NSRect) {
         NSColor.controlBackgroundColor.setFill()

@@ -652,16 +652,11 @@ struct FileBrowserThumbnailTests {
         // 使用量はディスクの上で確保された量(DiskFootprint)なので、ブロック単位に切り上がる。
         #expect(await cache.totalBytes() >= data.count)
 
-        await cache.configure(isEnabled: false, maxTotalBytes: 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: false, maxTotalBytes: 1024 * 1024)
         #expect(await cache.data(for: key) == nil)
-        // 削除は裏で走るので、消えるまで待つ。
-        _ = await eventuallyHere { !FileManager.default.fileExists(atPath: directory.path) }
         #expect(!FileManager.default.fileExists(atPath: directory.path))
         await cache.store(data, for: key)
         #expect(!FileManager.default.fileExists(atPath: directory.path))
-        // 古い世代の設定は捨てる。
-        await cache.configure(isEnabled: true, maxTotalBytes: 1024 * 1024, generation: 1)
-        #expect(await cache.isEnabled == false)
     }
 
     // MARK: - 提供役

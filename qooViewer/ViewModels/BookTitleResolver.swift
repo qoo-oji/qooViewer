@@ -29,7 +29,7 @@ import Foundation
 /// 誰がいつ変えても、次に読んだときには必ず新しい値になる。
 @MainActor
 final class BookTitleResolver {
-    private let metadataStore: BookMetadataStore
+    let metadataStore: BookMetadataStore
     private let rulesStore: MetadataRulesStore
 
     /// bookID -> 表示するタイトル。

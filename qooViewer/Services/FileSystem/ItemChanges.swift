@@ -41,7 +41,7 @@ nonisolated extension FileAccess {
             // qooLibrary では共有の中の移動がすべて壊れていた)ので、そのときだけ lstat で確かめてから rename(2)。
             // 縮退で失うのはアトミック性だけ(lstat と rename の間のマイクロ秒の窓)。
             var code = renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 ? 0 : errno
-            if code == ENOTSUP || code == EOPNOTSUPP { code = FileSystem.renameCheckingDestinationFirst(from: source, to: target) }
+            if code == ENOTSUP || code == EOPNOTSUPP { code = renameCheckingDestinationFirst(from: source, to: target) }
             if code != 0 { throw ItemProblem(errno: code) }
         case .overwriting:
             guard Darwin.rename(source.path, target.path) == 0 else { throw ItemProblem(errno: errno) }
@@ -74,7 +74,7 @@ nonisolated extension FileAccess {
                     try FileManager.default.removeItem(at: url)
                     return nil
                 } catch {
-                    guard FileSystem.itemExists(at: url) else { return nil }
+                    guard exists(url, followingLinks: false) else { return nil }
                     return (ItemProblem(foundationError: error), FileSystem.isTransientRemovalFailure(error))
                 }
             case .fileOnly, .emptyFolderOnly:
@@ -176,19 +176,6 @@ nonisolated extension FileSystem {
         return place
     }
 
-    /// シンボリックリンク自体も「ある」と数える(lstat。fileExists はリンクを辿るので、リンク切れを「無い」と誤る)。
-    static func itemExists(at url: URL) -> Bool {
-        var info = stat()
-        return lstat(url.path, &info) == 0
-    }
-
-    /// `move` の縮退経路。**この経路だけを切り離して確かめられるよう internal**
-    /// (非対応のボリュームは衝突時に EEXIST を返すので、move 越しの衝突テストは縮退経路へ入らない)。
-    static func renameCheckingDestinationFirst(from source: URL, to target: URL) -> Int32 {
-        if itemExists(at: target) { return EEXIST }
-        return Darwin.rename(source.path, target.path) == 0 ? 0 : errno
-    }
-
     /// 消す試みを、一過性の失敗なら 0.1 秒おきに 3 回まで試し直す(`remove(_:_:)` のコメント)。中止した後の片付けでも
     /// 要るので、中止は見ない。`attempt` は済んだら nil、失敗ならその答えと一過性か。**試し直しだけを切り離して確かめられるよう internal**(一過性の失敗は手元で起こせない)。
     static func retryingTransientRemoval(_ attempt: () -> (problem: ItemProblem, isTransient: Bool)?) throws(ItemProblem) {
@@ -216,6 +203,13 @@ nonisolated extension FileSystem {
 }
 
 nonisolated extension FileAccess {
+    /// `move` の縮退経路。**この経路だけを切り離して確かめられるよう internal**
+    /// (非対応のボリュームは衝突時に EEXIST を返すので、move 越しの衝突テストは縮退経路へ入らない)。
+    func renameCheckingDestinationFirst(from source: URL, to target: URL) -> Int32 {
+        if exists(target, followingLinks: false) { return EEXIST }
+        return Darwin.rename(source.path, target.path) == 0 ? 0 : errno
+    }
+
     /// `url` のあるファイルシステムのパス全体の上限バイト数(`pathconf(_PC_PATH_MAX)`、終端の NUL を含む)。答えないファイルシステム
     /// (exFAT/FAT は -1)では nil。利用者の項目の操作の下調べ(`FileOperationPreflight.checkFits`)が使う(段 6)。
     func pathLimit(at url: URL) -> Int? {

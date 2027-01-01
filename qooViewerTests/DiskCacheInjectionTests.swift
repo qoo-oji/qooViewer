@@ -121,7 +121,7 @@ struct DiskCacheInjectionTests {
     func thumbnailsRoundTripThroughInjectedDiskCache() async throws {
         let temporary = try TemporaryDirectory("cache-thumbnail")
         let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
-        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024, generation: 1)
+        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024)
         let book = try await FixtureBook.load(try makeZipBook(in: temporary))
         let key = thumbnailKey(for: book)
         let firstPageID = book.pages[0].id
@@ -145,7 +145,7 @@ struct DiskCacheInjectionTests {
     func privateLoaderNeverTouchesInjectedDiskCache() async throws {
         let temporary = try TemporaryDirectory("cache-thumbnail-off")
         let caches = BookDiskCaches(folder: DocumentFolder(testRoot: temporary.file("caches")))
-        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024, generation: 1)
+        await caches.thumbnails.configure(isEnabled: true, maxTotalBytes: 16 * 1024 * 1024)
         let book = try await FixtureBook.load(try makeZipBook(in: temporary))
         let key = thumbnailKey(for: book)
         await caches.thumbnails.store(PageImageFactory.cgImage(number: 42), bookKey: key, pageID: book.pages[1].id)

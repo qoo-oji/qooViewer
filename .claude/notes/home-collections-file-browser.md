@@ -1,20 +1,8 @@
----
-paths:
-  - "qooViewer/Views/Welcome/**"
-  - "qooViewer/Views/FileBrowser/**"
-  - "qooViewer/Services/FileBrowser/**"
-  - "qooViewer/Services/FileOperations/**"
-  - "qooViewer/ViewModels/FileCommands/**"
-  - "qooViewer/ViewModels/*Collection*.swift"
-  - "qooViewer/ViewModels/FileBrowser*.swift"
-  - "qooViewer/Models/Book{Collection,Library}*.swift"
-  - "qooViewer/Services/Collection*.swift"
-  - "qooViewer/Models/BulkRename.swift"
-  - "qooViewer/Models/FinderAliasName.swift"
----
+# home-collections-file-browser
 
-<!-- CLAUDE.md の 326〜455 行目(2026-12-15 版)から原文のまま移した。公式の勧め(CLAUDE.md は 200 行未満)に従い、触るファイルに合わせて読み込まれるようにした。 -->
+`.claude/rules/home-collections-file-browser.md` の理由・経緯・実測・実装の説明(2027-01-01 に分けた時点の全文)。守る決まりは rules が正。
 
+## Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps Welcome, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (collection groups / collections)
 **Welcome screen (UI name: 「ホーム」 / "Home" since 2026-09-15; code keeps `Welcome*`, and the file browser's home directory is "Home Folder" / 「ホームフォルダ」) = the bookshelf (collection groups / collections)**: `Views/Welcome/` plus `CollectionStore`,
 `CollectionCoverStore` (covers on disk under Application Support — not a cache, never evicted),
 `CollectionCoverExtractor` (one app-wide queue) and `CollectionAutoFolderScanner` + `FolderChangeWatcher`
@@ -27,6 +15,7 @@ creating or renaming a group, because the user may choose that name. A group is 
 flag — no row is ever "adopted" as the default by its name (`adoptDefaultLibraryName` was removed 2026-12-06: it turned a user's own
 group named like the new default into the default group). Covers are stored uncropped; aspect ratio / crop anchor
 are per-library and applied at draw time. The auto-add folder holds a *path only* — folder permission stays with `FolderAccessStore`.
+## A collection can sync with its auto-add folder (2026-12-05, user decision; BookCollection.autoFolderSyncs, default OFF = add
 **A collection can sync with its auto-add folder (2026-12-05, user decision; `BookCollection.autoFolderSyncs`, default OFF = add
 only, as before; the Collection Settings toggle "Sync with This Folder"; docs/14)**: a synced collection (`isSynced`) mirrors the
 folder (details below; registration only, never the book's saved data; an empty folder keeps an empty collection) and takes no
@@ -43,6 +32,7 @@ removed in store generation 11, unreleased) not connected there → nothing; no 
 follow will rewrite the path) → nothing; bookmark resolving into the Trash or saying no such file → flagged as a deletion candidate. A bar inside
 the collection ("Review…") and a sidebar mark open the **same sheet as the launch missing-book sweep** (`MissingBooksCleanupSheet`, one
 list for all synced collections — `syncReviewSweep`; per-row checkboxes; `DataUndoStack.applyMissingBookSweep`, one undo step). Folders without a recorded volume or a bookmark flag nothing unless present.
+## Auto-add folders (both modes) are registered as real paths
 **Auto-add folders (both modes) are registered as real paths** (`CollectionStore.AutoFolder`, only made by `AutoFolder.canonical` on `FileSystem`, which calls window B's `ItemFacts.realPath`:
 symlinks resolved, on-disk spelling, stopping before network volumes) — every entry point that sets one goes through it, so the sync
 review compares the folder and the books' resolved paths directly (no link resolving or case folding at refresh time).
@@ -62,6 +52,7 @@ too; add only, never move), the left pane's Collections header / list background
 (`WelcomeDropHandling.createCollections(fromDropped:)`, dropped if Home was left meanwhile — `WelcomeLibraryState.creationEpoch`);
 Delete… / Remove from Collection are always in the context menus (dimmed in private windows), the Delete key does the same in both
 grids, ⌘A selects all. Do not reintroduce a mode for these.
+## The Home has no top bar (removed 2026-12-05, user decision)
 **The Home has no top bar (removed 2026-12-05, user decision)**: every non-classic Home screen has a left pane whose top is the same
 button row (`HomeLeftPaneHeader` in `HomeLeftPane`: last book, history, Open Book… only while the file browser is off, then one
 mode button per *enabled* feature — a lone enabled feature still gets its button; no special case for file-browser-only Home), the
@@ -105,8 +96,8 @@ beside the original as a visible `<name>.part` and touches the original only whe
 fails; not replaced at all if it cannot be trashed). A move across volumes erases its sources last, after `settleBeforeErasing`. Do not add a
 second way to write, name, check or clean up — extend this one. `ReplaceBackupJournal` / `ReplaceBackupRecovery` only restore what versions up to 1.94
 left behind (skipped under tests); nothing writes new records. SMB, measured on a NAS: write with `F_NOCACHE` (not `COPYFILE_NOCACHE`: macOS 26.4+ only) or modification dates
-turn into "now", and open read-write before `F_FULLFSYNC` (a read-only handle gets EACCES); disposable volumes do not show either (docs/12). Anything that deletes a tree item by item lists names with `readdir`
-(`FileItems.directoryEntryNames`, `Services/FileItems/`; it throws when `readdir` fails partway — never treat that as an empty or shorter folder): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
+turn into "now", and open read-write before `F_FULLFSYNC` (a read-only handle gets EACCES); disposable volumes do not show either (`.claude/skills/drive-app/references/network-and-volumes.md`). Anything that deletes a tree item by item lists names with `readdir`
+(`FileAccess.allNames`, `Services/FileSystem/Listing.swift`; it throws when `readdir` fails partway — never treat that as an empty or shorter folder): `FileManager.contentsOfDirectory` silently omits `._*` names even on APFS, and a
 `rmdir` on an exFAT folder left with only `._` files hung the kernel (and Finder) during the 2026-09-15 audit — do not run such
 experiments on FAT/exFAT disk images from parallel agents. A recursive delete refuses *before* deleting anything it could not finish
 (`FileItems.changeRefusal` / `firstUnremovableFolder`: `removeItem` empties a folder whose parent is not writable and only then
@@ -147,10 +138,12 @@ So does **Make Alias** (2026-10-01; `Models/FinderAliasName.swift`, `CreateItems
 (read from the global `AppleLanguages`, never the app's own, which the display-language setting rewrites), ` 2`… at the very end, 255 UTF-16 units;
 it creates its own file first (`PendingItem.createFile`, next number if taken) because `URL.writeBookmarkData` overwrites. Quick Look from the context menu and ⌘Y
 is a `FileBrowserState.requestQuickLook` that the list/icon coordinator picks up — the panel's controller is the AppKit list view.
+## Context-menu and File-menu order
 **Context-menu and File-menu order** (2026-10-01, user decision): Finder-derived items first in Finder's group order, app-specific items
 (collections, metadata/export, smart library, auto rename) in groups at the end, never mixed in one group — not slavishly Finder's exact order,
 just sensible groups (`FileBrowserMenuCommand.groups(for:)`, pinned by `appSpecificItemsComeAfterFinderItems`; docs/15「右クリック」). New items
 are placed by this rule.
+## A tree row gets the same menu as that folder in the right pane
 **A tree row gets the same menu as that folder in the right pane** (2026-10-04, user decision; `groups(for: .tree) == groups(for: .folder)`):
 root rows (volumes, Home, Favorite Locations — `FileBrowserMenuContext.isTreeRoot`) dim cut/trash/rename/Quick Look/Edit Metadata, and the three items
 that work on the list's selection (rename, Quick Look, Edit Metadata) first reveal the row in the right pane (`FileBrowserActions.performOnTreeRowInList`;

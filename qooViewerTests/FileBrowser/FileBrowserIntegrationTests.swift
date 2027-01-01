@@ -1497,6 +1497,31 @@ struct FileBrowserIntegrationTests {
         ).message(locale: locale))
     }
 
+    @Test("本と本でないものを一緒に選ぶと、登録でも作成でも、本でないものの数を知らせる(ホームへのドロップと同じ文。2027-01-01)")
+    func mixedSelectionsSayWhatWasNotABook() async throws {
+        let fixture = try Fixture("fb-mixed-collection")
+        defer { fixture.close() }
+        let first = try fixture.archive("01.cbz", number: 1)
+        let second = try fixture.archive("02.cbz", number: 2)
+        let empty = try fixture.temporary.directory("empty")
+        let target = try #require(fixture.library.collections.libraries.first)
+        let firstItem = try #require(CollectionStore.makePendingItem(for: first))
+        let collection = try #require(fixture.library.collections.createCollection(name: "Shelf", in: target, items: [firstItem]))
+        let locale = fixture.preferences.effectiveLocale
+        let skipped = WelcomeDropHandling.skippedMessage(1, locale: locale)
+
+        await fixture.actions.addToCollection([fixture.entry(second), fixture.entry(empty)], collectionID: collection.id)?.value
+        #expect(fixture.library.collections.items(in: collection).count == 2)
+        #expect(fixture.state.toast.message == CollectionBookAdding.Result(
+            addedTitles: ["02"], requestedCount: 1, collectionName: "Shelf"
+        ).message(locale: locale) + " " + skipped)
+
+        await fixture.actions.createCollection(from: [fixture.entry(second), fixture.entry(empty)])?.value
+        #expect(fixture.welcome.pendingCreations.map(\.books) == [[second]])
+        #expect(fixture.state.toast.message == skipped)
+        #expect(fixture.presenter.problems.isEmpty)
+    }
+
     @Test("名前の欄を変えずに確定したら(前後の空白だけの違いも)、何も始めない")
     func unchangedNameStartsNothing() async throws {
         let fixture = try Fixture("fb-unchanged-name")

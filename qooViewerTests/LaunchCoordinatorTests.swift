@@ -98,6 +98,21 @@ struct LaunchCoordinatorTests {
         #expect(env.coordinator.openAppState(forBookAt: URL(fileURLWithPath: "/x"), isPrivate: false) == nil)
     }
 
+    @Test("読み込んでいる最中の本も、開いているものとして見つける(続けて頼んでも 2 枚にならない)")
+    func aLoadingBookCountsAsOpen() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let url = try env.makeFolder("loading")
+        let state = env.makeAppState()
+        env.coordinator.registerOpenAppState(state)
+        state.opening.open(request: BookOpenRequest(url))
+        #expect(state.currentBook == nil)
+        #expect(env.coordinator.openAppState(forBookAt: url, isPrivate: false) === state)
+        #expect(env.coordinator.openAppState(forBookAt: url, isPrivate: true) == nil)
+        state.opening.cancelOpen()
+        #expect(env.coordinator.openAppState(forBookAt: url, isPrivate: false) == nil)
+    }
+
     // MARK: - URL で探す
 
     @Test("同じ本を開いているウインドウが見つかる")

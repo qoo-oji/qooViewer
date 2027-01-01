@@ -36,11 +36,7 @@ enum HomeBookPasteboard {
         guard !urls.isEmpty else { return }
         let scope = FileSystem.beginAccess(scopedURLs)
         defer { scope.end() }
-        pasteboard.clearContents()
-        pasteboard.writeObjects(urls.map { $0 as NSURL })
-        // ⌘C と同じ: 前のカットの記憶を下ろす(FileBrowserOperations.write)。ファイルブラウザが無くても、記憶はペーストの前に
-        // changeCount で確かめ直される(FileCutClipboard.validate)。
-        fileBrowser?.cutClipboard.set([], on: pasteboard)
+        (fileBrowser?.cutClipboard ?? .shared).write(urls.map { $0 as NSURL }, to: pasteboard)
         fileBrowser?.refreshPasteboardState()
     }
 }
@@ -219,7 +215,8 @@ final class CollectionMenuCacheBox {
     var cache: CollectionMenuCache?
 }
 
-/// 本(分類済み)をコレクションへ登録する。ファイルブラウザ・スマートライブラリの「コレクションに登録」が共有する。
+/// 本(分類済み)をコレクションへ登録し、コレクションを作る。どの画面もここを通る。**待った後にライブラリ機能が OFF になっていたら、
+/// 足さず・作らず、知らせもしない**(OFF の間はコレクションの行に触らない ―― AppStores.init。確かめるのはここで、呼ぶ側は確かめない)。
 @MainActor
 enum CollectionBookAdding {
     struct Result {
@@ -266,26 +263,21 @@ enum CollectionBookAdding {
 
     /// - Returns: 登録した結果(`place`)。待つのを中止した・入れる本が無ければ nil。
     ///
-    /// - Parameter isStillEnabled: ブックマークを作り終えた後で訊く「ライブラリ機能はまだ ON か」。OFF にされていたら登録しない
-    ///   (OFF の間はコレクションの行に触らない。AppStores.init)。
     /// - Parameter decidedNotSecret: 開いた時点でシークレットフォルダの外と決まっている本(表示中の本。CollectionStore.makePendingItems)。
     /// - Parameter opening: 待つ間の札を出す窓(`BookOpening.waitToOpen`)。
     /// - Parameter notResponding: 本かどうかを確かめる段で、場所が応答しなかったもの(知らせに入れる)。
     static func add(
         _ books: [URL], to collectionID: UUID, in opening: @autoclosure () -> BookOpening?, notResponding: [URL] = [],
-        collectionStore: CollectionStore?, coverExtractor: CollectionCoverExtractor?,
-        decidedNotSecret: Set<String> = [],
-        locale: Locale, isStillEnabled: @MainActor () -> Bool = { true }
+        context: CollectionAddingContext, decidedNotSecret: Set<String> = []
     ) async -> Result? {
         // StackNest の参照ファイルの本は、呼び出し側の分類によらず入れない(多重の守り)。
         let books = books.filter { !isHandoffFile($0.lastPathComponent) }
         // ブックマークの生成はメインアクターの外で(CollectionStore.makePendingItemsのコメント)。
-        guard var pending = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isStillEnabled, {
+        guard var pending = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: { context.isLibraryFeatureEnabled }, {
             await CollectionStore.makePendingItems(for: books, decidedNotSecret: decidedNotSecret)
         }) else { return nil }
         pending.notResponding += notResponding
-        guard let collectionStore else { return nil }
-        return place(pending, in: collectionID, collectionStore: collectionStore, coverExtractor: coverExtractor, locale: locale)
+        return place(pending, in: collectionID, context: context)
     }
 
     /// 新しいコレクションを作って最初の本を入れ、表紙の抽出を頼む(「＋」とドロップの作成・「本を追加」パネルの 1 冊目)。
@@ -295,28 +287,28 @@ enum CollectionBookAdding {
     /// - Returns: 作ったコレクションと、入った本。作れなければ nil(`CollectionStore.createCollection`)。
     static func create(
         name: String, in library: LibraryRow, items: [CollectionStore.PendingItem], autoFolder: CollectionStore.AutoFolder?, syncs: Bool = false,
-        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor
+        context: CollectionAddingContext
     ) -> (collection: CollectionRow, items: [CollectionItemRow])? {
-        guard let created = collectionStore.createCollection(name: name, in: library, items: items, allowsEmpty: syncs) else { return nil }
+        guard context.isLibraryFeatureEnabled, let collectionStore = context.collectionStore,
+              let created = collectionStore.createCollection(name: name, in: library, items: items, allowsEmpty: syncs) else { return nil }
         if let autoFolder { collectionStore.setAutoFolder(autoFolder, for: created) }
         collectionStore.setAutoFolderSyncs(syncs, for: created)
         let added = collectionStore.items(in: created, sort: .dateAddedAscending)
-        coverExtractor.enqueue(added)
+        context.coverExtractor?.enqueue(added)
         return (created, added)
     }
 
     /// 名前のシートで決めた内容でコレクションを作る(ホームと「コレクションの管理」ウインドウ。2026-12-30 に WelcomeView から移した)。
     ///
-    /// - Parameter isCancelled: 待っている間に打ち切られたか(作らない)。
+    /// - Parameter isCancelled: 待っている間に打ち切られたか(作らない)。機能の OFF は、ここが自分で確かめる。
     /// - Parameter notify: 入れなかった本などの知らせを出す。
     /// - Returns: 続けて「本を追加」パネルを出す相手。出さないなら nil。
     static func create(
         _ creation: WelcomeLibraryState.PendingCollectionCreation, name: String, autoFolder chosen: CollectionNameSheet.AutoFolderField,
-        in library: LibraryRow, preferences: AppPreferences, folderAccess: FolderAccessStore,
-        collectionStore: CollectionStore, coverExtractor: CollectionCoverExtractor, autoFolderScanner: CollectionAutoFolderScanner,
+        in library: LibraryRow, context: CollectionAddingContext, folderAccess: FolderAccessStore, autoFolderScanner: CollectionAutoFolderScanner,
         isCancelled: () -> Bool, notify: (String) -> Void
     ) async -> WelcomeLibraryState.AddBooksTarget? {
-        let order = preferences.siblingBookOrder
+        let order = context.preferences?.siblingBookOrder ?? .byName
         var books = creation.books
         // 自動登録フォルダは実体のパスにしてから使う(CollectionStore.AutoFolder。走査で拾う本のパスも実体のパスになる)。
         var canonicalFolder: CollectionStore.AutoFolder?
@@ -341,12 +333,12 @@ enum CollectionBookAdding {
         // 同一性(前の実体を指す)を写さない。
         let madeKeys = Set(pending.map { PlaceKey($0.url) })
         let missed = creation.reusesRegisteredRows
-            ? books.filter { !madeKeys.contains(PlaceKey($0)) }.compactMap { collectionStore.items(forBookID: $0.path).first }
+            ? books.filter { !madeKeys.contains(PlaceKey($0)) }.compactMap { context.collectionStore?.items(forBookID: $0.path).first }
             : []
-        pending.append(contentsOf: collectionStore.pendingItems(reusing: missed))
-        guard !isCancelled() else { return nil }
+        pending.append(contentsOf: context.collectionStore?.pendingItems(reusing: missed) ?? [])
+        guard !isCancelled(), context.isLibraryFeatureEnabled else { return nil }
         // 入れなかった本(シークレットフォルダの本・応答しない場所の本)を知らせる。
-        let refusal = made.refusal(locale: preferences.effectiveLocale)
+        let refusal = made.refusal(locale: context.locale)
         if let refusal { notify(refusal) }
         // 本の入っていない作成(「＋」から)は、行を作らずに「本を追加」パネルへ進む。
         // 1冊目が入った時点でCollectionStore.createCollectionが行を作る ―― 選ばれていた
@@ -360,7 +352,7 @@ enum CollectionBookAdding {
             guard !creation.fromDrop else {
                 // 名前まで入れたのに何も起きない、にしない(入れなかった本があれば、上でもう知らせてある)。
                 if refusal == nil {
-                    notify(WelcomeDropHandling.noBooksMessage(locale: preferences.effectiveLocale))
+                    notify(WelcomeDropHandling.noBooksMessage(locale: context.locale))
                 }
                 return nil
             }
@@ -377,8 +369,7 @@ enum CollectionBookAdding {
             await folderAccess.add(url: autoFolder)
         }
         guard let (created, added) = create(
-            name: name, in: library, items: pending, autoFolder: canonicalFolder, syncs: chosen.syncs,
-            collectionStore: collectionStore, coverExtractor: coverExtractor
+            name: name, in: library, items: pending, autoFolder: canonicalFolder, syncs: chosen.syncs, context: context
         ) else { return nil }
         // 同期を選んだら、フォルダの本をすぐ入れ、監視も始める(設定の面で同期を入れたときと同じ)。
         if chosen.syncs { autoFolderScanner.scheduleScan() }
@@ -399,11 +390,12 @@ enum CollectionBookAdding {
     ///
     /// - 待っている間に消されたコレクションには足さない(id で引き直す。**同じ名前で作り直さない** ―― 監査 H-9)。
     /// - フォルダと同期しているコレクションへは、手では足さない(CollectionRow.isSynced)。
-    /// - Returns: 結果。入れる本も、入れなかった理由も無ければ nil。
+    /// - Returns: 結果。ライブラリ機能が OFF・入れる本も入れなかった理由も無ければ nil。
     static func place(
-        _ pending: CollectionStore.PendingItems, in collectionID: UUID, collectionStore: CollectionStore,
-        coverExtractor: CollectionCoverExtractor?, locale: Locale
+        _ pending: CollectionStore.PendingItems, in collectionID: UUID, context: CollectionAddingContext
     ) -> Result? {
+        guard context.isLibraryFeatureEnabled, let collectionStore = context.collectionStore else { return nil }
+        let locale = context.locale
         guard let collection = collectionStore.collection(withID: collectionID) else {
             return Result(addedTitles: [], requestedCount: 0, collectionName: "",
                           refusal: WelcomeDropHandling.collectionGoneMessage(locale: locale))
@@ -416,10 +408,10 @@ enum CollectionBookAdding {
             // 全部シークレットフォルダの本・応答しない場所の本だった(何も足さなかったことを知らせる)。
             return refusal.map { Result(addedTitles: [], requestedCount: 0, collectionName: collection.name, refusal: $0) }
         }
-        // 足してから表紙の抽出を頼む。`coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
+        // 足してから表紙の抽出を頼む。`context.coverExtractor?.enqueue(store.add(...))` と 1 行で書くと、抽出役が居ないときに
         // 引数ごと評価されず、本が足されない(テストで踏んだ)。
         let added = collectionStore.add(pending.items, to: collection)
-        coverExtractor?.enqueue(added)
+        context.coverExtractor?.enqueue(added)
         return Result(addedTitles: added.map(\.title), requestedCount: pending.items.count, collectionName: collection.name,
                       refusal: refusal, addedItemIDs: added.map(\.id))
     }

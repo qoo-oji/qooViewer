@@ -2,8 +2,7 @@ import Foundation
 
 /// FileItems が外の世界(ゴミ箱)に触る 2 つの口。本物は窓口の `FileSystem.trash`・`FileAccess.trashNow`(段 6)。
 ///
-/// **テストは実ゴミ箱に触れない**(開発機の `~/.Trash` がテストの残骸で埋まる。CLAUDE.md の
-/// 「テストは共有の状態に触れない」)。テストは `.pseudoTrash(at:)` で一時フォルダをゴミ箱の代わりにし、
+/// **テストは実ゴミ箱に触れない**(開発機の `~/.Trash` がテストの残骸で埋まる。.claude/rules/tests-and-verification-ports.md)。テストは `.pseudoTrash(at:)` で一時フォルダをゴミ箱の代わりにし、
 /// ゴミ箱の有無の判定と「戻す」の経路だけを確かめる(計画 §2.6)。例外は使い捨てボリュームの中だけ: `DisposableVolumeTrashTests` が
 /// `live` をボリュームの中に限って使い、そのボリュームの `.Trashes` へ送る(2026-12-18、利用者の判断)。差し替えの口はこの部品の側に残る(表 3 の trash)。
 nonisolated struct FileOperationEnvironment: Sendable {

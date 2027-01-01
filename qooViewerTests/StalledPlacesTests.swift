@@ -376,6 +376,43 @@ struct StalledPlacesTests {
         await catalog.waitForPendingSaves()
     }
 
+    @Test("スマートライブラリ: 探している間に対象フォルダの項目が続けて増えても、その探索は最後まで進んで一覧に出て、探し直すのは 1 回")
+    func smartLibraryFinishesTheScanWhileItemsKeepArriving() async throws {
+        let library = try InMemoryLibrary(label: "smart-arriving")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let places = try Places("smart-arriving")
+        let folder = places.stalled.deletingLastPathComponent()
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        store.addFolder(folder)
+        let catalog = SmartLibraryCatalog(
+            metadataStore: library.metadata, store: store, rulesStore: library.metadataRules, records: library.records,
+            volumeChanges: Empty().eraseToAnyPublisher())
+        var loading: [Bool] = []
+        let watching = catalog.$isLoading.removeDuplicates().sink { loading.append($0) }
+        defer { watching.cancel() }
+        let added = folder.appendingPathComponent("c.cbz")
+        // 知らせのパスは、登録した対象フォルダと綴りが違うことがある(CI では `/var/…` と `/private/var/…`)。
+        let reported = URL(filePath: FileBrowserState.dataVolumePrefix + added.path(percentEncoded: false))
+        await FileSystem.$stalling.withValue(places.stall) {
+            catalog.activate()
+            #expect(await eventuallyHere { places.stall.waitingCount == 1 })
+            try? FileManager.default.copyItem(at: places.plain, to: added)
+            for _ in 0..<3 {
+                catalog.handleFileSystemChange(FileSystemChange(created: [reported]))
+                await Task.after(.zero) {}.value
+            }
+            places.stall.release()
+            #expect(await eventuallyHere { !catalog.isLoading && catalog.books.count == 2 && loading.count >= 5 })
+        }
+        #expect(loading == [false, true, false, true, false])
+        // 1 回の探索で、フォルダと 2 冊のタグの 3 つを読む。
+        #expect(places.stall.askedCount == 2 * 3)
+        catalog.deactivate()
+        await catalog.waitForPendingSaves()
+    }
+
     @Test("「タグを更新」: 応答しない本のタグは前のまま、ほかの本は読み直す")
     func updatingTagsFinishesPastAStalledBook() async throws {
         let places = try Places("stalled-tags")
@@ -467,8 +504,8 @@ struct StalledPlacesTests {
         defer { library.close() }
         let places = try Places("stalled-bookmark")
         let records = library.bookmarks.itemRecords
-        #expect(await StoredBookLocator.fileNodeIdentifier(forBookID: places.plain.path, records: records) != nil)
-        #expect(await places.run { await StoredBookLocator.fileNodeIdentifier(forBookID: places.stalled.path, records: records) } == nil)
+        #expect(await LibraryImportExportService.identify([places.plain.path], records: records)[0]?.identifier != nil)
+        #expect(await places.run { await LibraryImportExportService.identify([places.stalled.path], records: records)[0] } == nil)
     }
 
     @Test("コレクションへの登録: 待つ間は札が出て中止できる。応答しない本は入らずに知らせ、ほかの本は入る")
@@ -481,10 +518,13 @@ struct StalledPlacesTests {
         try FileManager.default.copyItem(at: places.plain, to: added)
         let window = AppState(usesPageListCache: false)
         let opening = window.opening
-        let english = Locale(identifier: "en")
+        let suite = PreferencesSuite(label: "stalled-adding")
+        let preferences = suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        preferences.displayLanguage = .english
+        let context = CollectionAddingContext(collectionStore: library.collections, coverExtractor: nil, preferences: preferences)
         let add: @MainActor () async -> CollectionBookAdding.Result? = {
-            await CollectionBookAdding.add([places.stalled, added], to: shelf.id, in: opening,
-                                           collectionStore: library.collections, coverExtractor: nil, locale: english)
+            await CollectionBookAdding.add([places.stalled, added], to: shelf.id, in: opening, context: context)
         }
         let cancelled = Task { await FileSystem.$stalling.withValue(places.stall) { await add() == nil } }
         #expect(await eventuallyHere { opening.openWaitPurpose == .adding && places.stall.waitingCount == 1 })
@@ -575,7 +615,7 @@ struct StalledPlacesTests {
         let records = try TestItemRecords.make()
         let folder = places.stalled.deletingLastPathComponent()
         let memory = LastUsedFolderMemory(defaultsKey: "stalled-folder", defaults: suite.defaults)
-        await memory.remember(folder, records: records)
+        await memory.remember(PanelPlace(chosen: folder), records: records)
         #expect(await places.run { await memory.lastFolder(records: records) } == nil)
         let slow = Task { await FileSystem.$stalling.withValue(places.stall) { await memory.lastFolder(records: records) } }
         #expect(await eventuallyHere { places.stall.waitingCount == 2 })
@@ -627,7 +667,7 @@ struct StalledPlacesTests {
             metadataStore: library.metadata, rulesStore: library.metadataRules, corpusStore: MetadataCorpusStore(records: library.records),
             knownBooks: { Set(books) },
             probe: { ids in
-                await AppStores.probeExistence(BookExistenceProbe.make(bookIDs: ids, records: library.metadata.records, folderAccess: access))
+                await AppStores.probeExistence(await BookExistenceProbe.make(bookIDs: ids, records: library.metadata.records, folderAccess: access))
             })
         await places.run { await generator.update() }
         #expect(generator.listedBookIDs == [places.plain.path])

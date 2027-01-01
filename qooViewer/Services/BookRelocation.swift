@@ -194,7 +194,7 @@ nonisolated struct BookRelocationNotice: Sendable {
 
 /// 待っている間に本が移ったら、移った先の bookID へ付いていく小さな控え(2026-10-11 の規約監査のレビュー)。
 ///
-/// メインの外での解決を待ってから bookID で書く所(一括リネームの表紙のブックマークなど)が使う。CLAUDE.md の決まりどおり、
+/// メインの外での解決を待ってから bookID で書く所(一括リネームの表紙のブックマークなど)が使う。.claude/rules/efficiency-rules.md の決まりどおり、
 /// 書き込みの宛先は付け替えの知らせ(`.booksDidRelocate`)でだけ動かす。作ってから `current` を読むまでの間だけ知らせを受ける。
 @MainActor
 final class BookIDFollower {

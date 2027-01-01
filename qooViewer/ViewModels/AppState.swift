@@ -713,6 +713,18 @@ final class AppState: ObservableObject {
         hasSettledWindowFrame = true
     }
 
+    /// このウインドウが利用者に見えるようになったか(画面に出ていて、透明でない)。起動時のフルスクリーンと、シートを出す知らせが待つ。
+    ///
+    /// 画面に出ただけでは足りない: 起動したウインドウは本を渡されての起動かが分かるまで、タブで開くウインドウはタブへ入るまで
+    /// 透明にしてある。
+    @Published private(set) var hasShownWindow = false
+
+    /// 上を立てる唯一の口。見えるようになりうる所(ウインドウが決まった・キーになった・透明を戻した)から呼び、見えているかはここで見る。
+    func noteWindowMayHaveShown() {
+        guard !hasShownWindow, let hostWindow, hostWindow.isVisible, hostWindow.alphaValue > 0 else { return }
+        hasShownWindow = true
+    }
+
     /// 「最近開いたファイルを開く」メニュー用の履歴。開くのに成功するたびに記録する。
     /// (QooViewerAppのonAppearで設定される)
     weak var recentFiles: RecentFilesStore?
@@ -940,11 +952,13 @@ final class AppState: ObservableObject {
         // 開いている本の種別は、開いたときにメインの外で求めてある(`MangaBook.sourceFacts`)。それ以外は FinderReveal が FileSystem の上で
         // 確かめる(2026-10-11 の規約監査 ―― 以前はここでメインで stat していた)。
         let isDirectory = currentBook.flatMap { $0.sourceURL == url ? $0.sourceFacts?.isDirectory : nil }
-        BookOpening.locate([(url.path, url.lastPathComponent)], records: ItemRecords(records: records), for: self, missing: { [weak self] _, failure in
-            guard failure != .unreadable else { return reveal(url, isDirectory) }
-            self?.postViewerNotice(failure.toast(
-                name: url.lastPathComponent, locale: self?.preferences?.effectiveLocale ?? AppLanguage.currentLocale))
-        }, perform: { reveal($0[0], isDirectory) })
+        let items = ItemRecords(records: records)
+        Task { [weak self] in
+            let found = await BookOpening.locate(
+                [(url.path, url.lastPathComponent)], records: items, grants: self?.folderAccess, in: self?.opening, purpose: .revealing,
+                notify: BookOpenFailure.notice(in: self))
+            if let found = found.first { reveal(found, isDirectory) }
+        }
     }
 }
 
@@ -1004,11 +1018,11 @@ struct MenuCheckmarkState: Equatable {
     var hideSidePanel = false
     /// **ビューアに出ている本**(`ViewerHandoff.shown`)の値。
     ///
-    /// `currentBook` ではなく出ている本で作る(2026-10-04 の監査 M-6)。本を替えるときは新しい本の最初の見開きが揃うまで(最長
-    /// 300ms)前の中身を出しておく(ViewerHandoff)が、ビューアの登録(`performViewerAction` など)も前の本のまま残る。以前は
+    /// `currentBook` ではなく出ている本で作る(2026-10-04 の監査 M-6)。本を替えるときは新しい本に見せるものが
+    /// できるまで前の中身を出しておく(ViewerHandoff)が、ビューアの登録(`performViewerAction` など)も前の本のまま残る。以前は
     /// メニューの淡色だけが `currentBook`(新しい本)から作られ、シークレットフォルダの本 → ノーマルの本の間に押せた「ブックマークに
     /// 追加」を前の本のビューアが黙って断る・ホーム → 本の間に表示メニューがビューアの項目に替わって ⌘1〜⌘4 が何もしない、が起きた。
-    /// ウインドウの題は `currentBook` に従う(secret-folder-plan.md の決定。外観とは 300ms ずれてよいとした)ので、ここには入れない。
+    /// ウインドウの題は `currentBook` に従う(secret-folder-plan.md の決定。外観とはその間ずれてよいとした)ので、ここには入れない。
     var shownBook = MenuShownBook()
     var viewer = ViewerMenuState()
     /// 表示中の見開き(起点のページと相方のページ)のどちらかにブックマークがあるか。編集メニューの「このページをブックマークに

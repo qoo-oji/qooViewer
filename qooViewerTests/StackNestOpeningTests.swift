@@ -2,6 +2,7 @@ import Foundation
 import StackNestViewerKit
 import StackNestViewerKitTesting
 import SwiftData
+import SwiftUI
 import Testing
 
 @testable import qooViewer
@@ -353,8 +354,12 @@ struct StackNestOpeningTests {
         let collection = try #require(library.collections.createCollection(
             name: "Shelf", in: target, items: await CollectionStore.makePendingItems(for: [folder]).items
         ))
+        let suite = PreferencesSuite(label: "stacknest-collection")
+        let preferences = suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        let adding = CollectionAddingContext(collectionStore: library.collections, coverExtractor: nil, preferences: preferences)
         let result = await CollectionBookAdding.add(
-            [fixture.referenceURL], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
+            [fixture.referenceURL], to: collection.id, in: nil, context: adding
         )
         #expect(result == nil)
         #expect(library.collections.items(in: collection).count == 1)
@@ -362,7 +367,7 @@ struct StackNestOpeningTests {
         let other = fixture.temporary.file("Other Book")
         try FixtureFolder.make(at: other, pages: [.init("001.png", number: 1)])
         let mixed = await CollectionBookAdding.add(
-            [fixture.referenceURL, other], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
+            [fixture.referenceURL, other], to: collection.id, in: nil, context: adding
         )
         #expect(mixed?.requestedCount == 1)
         #expect(library.collections.items(in: collection).count == 2)
@@ -384,6 +389,34 @@ struct StackNestOpeningTests {
         try fixture.writeReference(token: "renewed-token-0123456789", pageCount: 6, startPage: 2)
         let rewritten = try StackNestBookReference.load(contentsOf: fixture.referenceURL)
         #expect(AppState.reloadsForStackNestReference(showing: shown, read: rewritten))
+    }
+
+    @Test("編集ウインドウで読み込み中の本のページを開くと、その窓で、選んだページから開き直す")
+    func editorLandsOnThePageOfABookStillLoading() async throws {
+        let fixture = try StackNestTestBook(pageCount: 6, startPage: 0)
+        defer { fixture.close() }
+        let library = try InMemoryLibrary(label: "editor-loading")
+        defer { library.close() }
+        let suite = PreferencesSuite(label: "editor-loading")
+        let state = AppState(isPrivateWindow: false, usesPageListCache: false)
+        state.preferences = suite.makePreferences()
+        let coordinator = LaunchCoordinator()
+        coordinator.registerOpenAppState(state)
+        // 読み込みを、StackNest の最初の応答を止めて途中に留める。
+        let held = fixture.server.gate(.manifest)
+        defer { held.open() }
+        state.opening.open(request: BookOpenRequest(fixture.referenceURL))
+        #expect(await FileSystem.run { _ in held.waitForArrival() })
+
+        let closed = OneShotSignal()
+        EditorBookOpening.open(
+            bookID: fixture.referenceURL.path, at: (3, "000003.jpg"), records: library.layouts.records,
+            folderAccess: FolderAccessStore(defaults: suite.defaults), pending: PendingBookOpens(), failure: .constant(nil),
+            launchCoordinator: coordinator, openWindow: EnvironmentValues().openWindow, closeEditor: { closed.fire() })
+        #expect(await closed.wait())
+        #expect(state.opening.pendingInitialPage?.pageKey == "000003.jpg")
+        #expect(state.opening.loadingProgress != nil)
+        state.opening.cancelOpen()
     }
 
     @Test("同じ本を表示しているほかのウインドウを前へ出すとき: StackNest が参照ファイルを書き直していれば、そのウインドウで新しい鍵の本を読み込み直す。中身が同じ本・参照ファイルでない本は読み込み直さない")

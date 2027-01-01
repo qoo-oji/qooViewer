@@ -40,7 +40,7 @@ nonisolated struct LibraryRow: Hashable, Identifiable {
     /// 表示言語の訳を返す(`BookLibrary.usesDefaultName` のコメント参照)。
     ///
     /// - Parameter language: 表示言語のLocale。ビューは`@Environment(\.locale)`、
-    ///   それ以外は`AppLanguage.currentLocale`(Localization の決まりごと。CLAUDE.md)。
+    ///   それ以外は`AppLanguage.currentLocale`(Localization の決まりごと。.claude/rules/concurrency-io-sandbox-localization.md)。
     func displayName(language: Locale) -> String {
         usesDefaultName ? Self.defaultName(language: language) : name
     }

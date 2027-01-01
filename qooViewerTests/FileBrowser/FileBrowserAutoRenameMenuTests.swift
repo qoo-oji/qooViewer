@@ -92,7 +92,7 @@ struct FileBrowserAutoRenameMenuTests {
         #expect(fixture.store.rule(withID: rule.id)?.targets.first?.path == PlaceKey.spelling(of: library.path))
         // ブックマークは対象フォルダの記録(窓口 C)に置く(2026-12-13)。
         let libraryPath = PlaceKey.spelling(of: library.path)
-        #expect(fixture.store.records.anchorsNow(for: [libraryPath])[libraryPath]?.bookmarkData != nil)
+        #expect(fixture.store.records.anchors(for: libraryPath)?.bookmarkData != nil)
         #expect(toggles().map(\.1) == [true])
 
         // 外すほうはその場で済む(Task は返らない)。

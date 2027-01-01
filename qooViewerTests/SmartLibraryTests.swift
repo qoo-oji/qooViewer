@@ -1206,6 +1206,25 @@ struct SmartLibraryTests {
         catalog.deactivate()
     }
 
+    @Test("集め直しを頼んだ直後に画面が消えたら集めず、また出たら集める")
+    func aRebuildAskedBeforeTheListDisappearsIsNotRun() async throws {
+        let library = try InMemoryLibrary(label: "smart-leave")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let catalog = SmartLibraryCatalog(metadataStore: library.metadata, store: SmartLibraryStore(defaults: suite.defaults),
+                                          rulesStore: library.metadataRules, records: library.records,
+                                          volumeChanges: Empty().eraseToAnyPublisher())
+        catalog.activate()
+        catalog.deactivate()
+        // 頼んだ分の番が過ぎるまで(同じ順番待ちの後ろに並ぶ)。
+        await Task.after(.zero) {}.value
+        #expect(!catalog.hasLoaded && !catalog.isLoading)
+        catalog.activate()
+        #expect(await wait { catalog.hasLoaded })
+        catalog.deactivate()
+    }
+
     @Test("対象フォルダのボリュームが繋がっていない回は、保存した一覧を空で上書きしない(2026-09-22 の監査)")
     func anUnmountedRootDoesNotOverwriteTheSavedList() async throws {
         let library = try InMemoryLibrary(label: "smart-unmounted")
@@ -1411,7 +1430,7 @@ struct SmartLibraryTests {
         let offline = "/Volumes/qooViewer-no-such-volume-\(UUID().uuidString)/book.cbz"
 
         let checked = await StoredBookLocator.check(
-            [present.path, gone.path, offline].map { .init(recordedPath: $0, bookmark: nil) }, purpose: .background)
+            [present.path, gone.path, offline].map { .init(bookID: $0) }).map(\.status)
         #expect(checked.map { BookOpenFailure($0) } == [nil, .missing, .volumeNotConnected])
     }
 
@@ -1420,7 +1439,7 @@ struct SmartLibraryTests {
         let temporary = try TemporaryDirectory("smart-open-trash")
         let book = try temporary.directory(".Trash").appendingPathComponent("book.cbz")
         try Data().write(to: book)
-        let status = await StoredBookLocator.check([.init(recordedPath: book.path, bookmark: nil)], purpose: .background)[0]
+        let status = await StoredBookLocator.check([.init(bookID: book.path)])[0].status
         #expect(BookOpenFailure(status) == .inTrash)
     }
 }

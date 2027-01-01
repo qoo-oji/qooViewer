@@ -87,7 +87,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 本体(MangaBook)の読み込みが終わり、レイアウトの変更・並べ替えが行える状態かどうか。
     ///
     /// ページ一覧のキャッシュだけで先に行を描いている間はfalse。この間、レイアウト設定の
-    /// 書き込み(LayoutStore.setPageLayoutStateなど)はMangaBookを必要とするため実行できない。
+    /// 書き込み(LayoutStore.setPageLayoutStatesなど)はMangaBookを必要とするため実行できない。
     /// 押しても何も起きないボタンを見せるほうが不親切なので、呼び出し側(BookmarkListView)は
     /// この値を見て該当する操作を明示的に無効化する。
     @Published private(set) var isBookReady = false
@@ -128,7 +128,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// ファイル自身(EPUB/PDF/ComicInfo)の指定 > 最後にビューアで表示していた向き(BookReadingState) > 環境設定の既定値。
     ///
     /// ■ 2026-09-26 に直した2点(「暗黙の既定値」の点検)
-    /// 以前はファイルの指定を上書きより**先に**見ていた(ファイルの指定が常に勝った頃の名残。CLAUDE.md
+    /// 以前はファイルの指定を上書きより**先に**見ていた(ファイルの指定が常に勝った頃の名残。.claude/rules/book-loading-and-pages.md
     /// 「EPUB/PDF layout is a seed」)。EPUB の向きを変えたあとも、見開き右/左の計算だけがファイルの向きで行われていた。
     /// ファイルの指定は初めて開いたときに上書きとして取り込まれる(LayoutStore.importSourceLayoutIfNeeded)ので、
     /// 取り込み済みの本では見ない。
@@ -264,7 +264,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // ブックマークだけを見たので、ブックマークしか持たない本(許可の無い場所の本を直接開いてブックマークだけ付けた)は素のパスが
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
-        let status = await StoredBookLocator.status(forBookID: bookID, records: layoutStore.records, purpose: .background)
+        let status = await StoredBookLocator.check([bookID], records: layoutStore.records)[0].status
         guard let url = status.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
@@ -502,7 +502,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
             // 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
             // 問題が、ここ(ページ並べ替え確定時に隣接関係が変わった見開き左/右の設定を削除する処理)
-            // にも残っていた。以前はここでlayoutStore.setPageLayoutState(state: nil)を対象ページ数
+            // にも残っていた。以前はここで1ページの削除を対象ページ数
             // ぶんループで個別に呼んでおり、そのたびに同期save()+reloadLayoutBookIDs()(全件
             // フェッチ)+通知が発生していた。見開きページを多く手動指定している本を大きく並べ替える
             // (先頭のページを末尾近くへ動かす等)と、隣接関係が変わる見開きページの数だけこれが
@@ -651,25 +651,26 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // (ViewerViewModel.wideImageAspectRatios)は既に、ピクセルデコードを伴わない
         // PageLoader.pageSize(at:)(フォーマットのヘッダーだけを読む)へ置き換え済みで、
         // この編集ウインドウ側だけが古いままだった。同じ方式に揃える。
-        let keySet = Set(readable)
-        var result: [String: Bool] = [:]
-        for row in rows where keySet.contains(row.pageKey) {
-            guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
-            result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
-        }
-        let wideness = result
-        // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
-        guard follower.current == bookID else { return }
-        let states = LayoutAutoCalculator.states(
-            setting: pageKey, to: state, in: readable, scope: scope,
-            isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
-        )
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
-        // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
-        // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
-        refreshEffectiveIndices()
-        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
+        await RunningWorkRegistry.start(.save) { [self] in
+            let keySet = Set(readable)
+            var result: [String: Bool] = [:]
+            for row in rows where keySet.contains(row.pageKey) {
+                guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
+                result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
+            }
+            let wideness = result
+            // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
+            guard follower.current == bookID else { return }
+            let states = LayoutAutoCalculator.states(
+                setting: pageKey, to: state, in: readable, scope: scope,
+                isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
+            )
+            layoutStore.setPageLayoutStates(for: book, states, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+            // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
+            // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
+            refreshEffectiveIndices()
+            layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
+        }.value
     }
 
     /// 4.2節の「レイアウト」ドロップダウンで「レイアウトなし」に戻した場合。伝播範囲の選択は
@@ -679,7 +680,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard let book else { return }
         let overridesByKey = currentOverridesByKey()
         let wasExcluded = overridesByKey[pageKey] == .excluded
-        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil, recording: recording)
+        layoutStore.clearPageLayoutStates(for: book, pageKeys: [pageKey])
         // 「レイアウトなし」に戻す操作も、除外からの解除に当たる場合はsetPageLayoutと同じく
         // ファイル名基準の位置へ補正する(repositionExcludedPageByFilename参照)。
         if wasExcluded {

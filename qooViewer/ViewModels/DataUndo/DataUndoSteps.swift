@@ -149,7 +149,7 @@ extension BookRelocationNotice {
         let moves = Dictionary(
             rows.compactMap { row in newBookID(for: row.bookID).map { (row.bookID, $0) } }, uniquingKeysWith: { $1 })
         guard !moves.isEmpty else { return rows }
-        let anchors = records.anchorsNow(for: moves.flatMap { [$0, $1] })
+        let anchors = records.anchors(for: moves.flatMap { [$0, $1] })
         let mounts = FileSystem.volumes()
         var sameVolume: [[String]: Bool] = [:]  // 答えはフォルダの組ごとに 1 つ(1 冊ずつ調べると 1 万冊で 0.9 秒メインを止めた)
         let copied = moves.filter { old, new in
@@ -219,7 +219,7 @@ extension DataUndoStack {
     ) {
         let plan = store.missingBookSweepPlan(sweep, books: books, collections: collections)
         // 一覧を出している間に、外すものが無くなった(別のウインドウで同期を外した・本が外れた・フォルダが戻った)。黙って終わらずに
-        // 鳴らす(CLAUDE.md「断る・失敗する入口は知らせる」。2026-12-06 のコードレビュー)。
+        // 鳴らす(.claude/rules/dialogs-and-failures.md。2026-12-06 のコードレビュー)。
         guard !plan.items.isEmpty || !plan.collections.isEmpty else {
             UserFeedback.beep()
             return

@@ -27,7 +27,7 @@ import Foundation
 /// 内部に排他制御を持たず、**所有者ごとに1インスタンス**を持つ約束にしている
 /// (PageLoaderはactor隔離、BookContentsBrowserStateはMainActor隔離、BookLoaderは
 /// 読み込みタスク内のローカル)。共有してロックで守る形にすると、PageLoaderが守っている
-/// 「アーカイブのハンドルはactorに閉じる」という不変条件(CLAUDE.md)が崩れるため。
+/// 「アーカイブのハンドルはactorに閉じる」という不変条件(.claude/rules/book-loading-and-pages.md)が崩れるため。
 ///
 /// nonisolated: BookLoader(Task.detached内)とPageLoader(actor)の両方から使うため
 /// (詳細はArchiveReading.swift冒頭のコメント参照)。

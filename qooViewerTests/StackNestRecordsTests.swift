@@ -130,7 +130,8 @@ struct StackNestRecordsTests {
             [BookmarkRow(bookID: Self.key, pageIndex: 0, pageKey: "000000.jpg", name: "x")],
             forBookID: Self.key, anchors: BookRowAnchors(name: "Handed Title"), recording: .kept)
         #expect(library.bookmarks.groups.map(\.displayName) == ["Handed Title"])
-        let status = await StoredBookLocator.status(forBookID: Self.key, records: library.bookmarks.itemRecords, purpose: .userOpen)
+        let materials = await StoredBookLocator.materials(forBookIDs: [Self.key], records: library.bookmarks.itemRecords)
+        let status = await StoredBookLocator.check(materials, purpose: .userOpen)[0].status
         #expect(status == .opensFromItsApp(reason: nil))
         #expect(BookOpenFailure(status) == .opensFromItsApp(reason: nil))
         #expect(BookOpenFailure(status)?.removesEntry == false)

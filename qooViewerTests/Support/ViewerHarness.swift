@@ -21,9 +21,6 @@ final class ViewerHarness {
     let preferencesSuite: PreferencesSuite
     let preferences: AppPreferences
     private var openViewers: [ViewerViewModel] = []
-    /// StackNest の本の書き戻しの役を載せる登録簿(プロセスで 1 つの `StackNestProgressRegistry.shared` に試験の役を残さない)。
-    /// 終了のときの送り切りの試験は、これの `flushAllBlocking` を呼ぶ。
-    let stackNestProgressRegistry = StackNestProgressRegistry()
     /// このハーネスが作るビューアの書き戻しのまとめ待ち(既定は部品の既定)。閉じた・送り切ったことで送ったかを確かめる試験は
     /// `neverBatches` にする(まとめ待ちが試験の間に来ないので、届いたことがそのまま「待たずに送った」ことになる ―― 要求 Q48)。
     var stackNestProgressTiming = StackNestProgressReporter.Timing()
@@ -117,7 +114,7 @@ final class ViewerHarness {
             book: book, records: library.records, preferences: preferences,
             layoutStore: library.layouts, metadataStore: library.metadata, bookmarkStore: library.bookmarks,
             skipsPersistence: skipsPersistence, writesBackToStackNest: writesBackToStackNest,
-            stackNestProgressRegistry: stackNestProgressRegistry, stackNestProgressTiming: stackNestProgressTiming,
+            stackNestProgressTiming: stackNestProgressTiming,
             // 実物のアプリと共有するディスクキャッシュ(サムネイル・ページ寸法)には触れない。
             // DB(メモリ内のコンテナ)へは書く ―― この組み合わせを表すための引数。キャッシュを使うときも作業フォルダのもの。
             usesDiskCaches: usesDiskCaches, diskCaches: diskCaches,

@@ -31,7 +31,7 @@ struct DiskCacheTests {
     func aStoredThumbnailComesBack() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
         let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
-        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024)
         let key = bookKey("/books/a")
 
         #expect(await cache.hasThumbnail(bookKey: key, pageID: "p1") == false)
@@ -47,7 +47,7 @@ struct DiskCacheTests {
     func nothingIsWrittenOrReadWhileDisabled() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
         let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
-        await cache.configure(isEnabled: false, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: false, maxTotalBytes: 10 * 1024 * 1024)
         let key = bookKey("/books/a")
 
         await cache.store(try decodedImage(number: 1), bookKey: key, pageID: "p1")
@@ -60,7 +60,7 @@ struct DiskCacheTests {
     func theKeyCoversEverythingThatChangesTheImage() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
         let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
-        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024, generation: 1)
+        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024)
         await cache.store(try decodedImage(number: 1), bookKey: bookKey("/books/a"), pageID: "p1")
 
         #expect(await cache.hasThumbnail(bookKey: bookKey("/books/a"), pageID: "p1"))
@@ -76,14 +76,15 @@ struct DiskCacheTests {
         #expect(await cache.hasThumbnail(bookKey: bookKey("/books/a"), pageID: "p2") == false)
     }
 
-    @Test("古い設定が遅れて届いても、新しい設定を上書きしない")
-    func anOlderConfigurationIsIgnored() async throws {
+    @Test("OFF の設定から戻ったときには、溜まっていたサムネイルの削除が済んでいる(環境設定が使用量を測り直せる)")
+    func disablingReturnsAfterTheFilesAreGone() async throws {
         let temporary = try TemporaryDirectory("thumbnails")
         let cache = ThumbnailDiskCache(folder: DocumentFolder(testRoot: temporary.url))
-        await cache.configure(isEnabled: true, maxTotalBytes: 1024 * 1024, generation: 2)
-        // AppPreferencesは独立したTaskで設定を送るので、到着順は保証されない。
-        await cache.configure(isEnabled: false, maxTotalBytes: 1024 * 1024, generation: 1)
-        #expect(await cache.isEnabled)
+        await cache.configure(isEnabled: true, maxTotalBytes: 10 * 1024 * 1024)
+        await cache.store(try decodedImage(number: 1), bookKey: bookKey("/books/a"), pageID: "p1")
+        #expect(await cache.totalBytes() > 0)
+        await cache.configure(isEnabled: false, maxTotalBytes: 10 * 1024 * 1024)
+        #expect(await cache.totalBytes() == 0)
     }
 
     @Test("上限を超えたら、最終アクセスが古いものから上限の8割まで削る")

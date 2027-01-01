@@ -170,7 +170,6 @@ final class LibraryCleanupViewModel: ObservableObject {
                 isCheckingExistence = false
                 return
             }
-            let probes = BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
             existenceScanGeneration &+= 1
             let generation = existenceScanGeneration
             isCheckingExistence = true
@@ -178,18 +177,19 @@ final class LibraryCleanupViewModel: ObservableObject {
             // 解決が協調スレッドを塞いだうえ、開き直すたびに全件の判定を新しく始めて前のものを止めなかった ―― 開き直すたびに 1 本ずつ塞がり、
             // コア数ほど開き直すとアプリの async 処理が止まりえた。前の判定は取り消す(結果は世代で捨てていたので、見え方は変わらない)。
             existenceScanTask?.cancel()
-            existenceScanTask = Task { [weak self] in
+            existenceScanTask = Task { [weak self, metadataStore, folderAccess] in
+                let probes = await BookExistenceProbe.make(bookIDs: pending, records: metadataStore.records, folderAccess: folderAccess)
                 // 判定は**記録したパスに今あるか**(`evaluateAtRecordedPath`。メタデータの編集ウインドウと同じ。2026-09-22 の監査)。
                 // 以前はブックマークが改名・ゴミ箱を追った先を見て「ある」と答え、アプリの外で名前を変えた本の古いパス・ゴミ箱の本・
                 // 本ではないフォルダを「ある」と出していた ―― 「見つからない本だけ」の絞り込みで掃除したい行そのもの。応答しなければ「不明」。
-                let answers = await BookExistenceProbe.evaluateAtRecordedPaths(probes)
-                let result = Dictionary(probes.map { probe -> (String, FileExistence) in
-                    switch answers[probe.bookID] {
-                    case .exists: (probe.bookID, .exists)
-                    case .missing: (probe.bookID, .missing)
-                    case .unknown, nil: (probe.bookID, .unknown)
+                var result = Dictionary(pending.map { ($0, FileExistence.unknown) }, uniquingKeysWith: { $1 })
+                for (bookID, answer) in await BookExistenceProbe.check(probes, { $0.evaluateAtRecordedPath($1, access: $2) }) {
+                    switch answer {
+                    case .exists: result[bookID] = .exists
+                    case .missing: result[bookID] = .missing
+                    case .unknown: break
                     }
-                }, uniquingKeysWith: { $1 })
+                }
                 guard let self, !Task.isCancelled else { return }
                 // スキャン結果を一覧へ差し込む。自分より新しいスキャンが既に始まっている場合は破棄する。
                 guard generation == self.existenceScanGeneration else { return }
@@ -260,9 +260,6 @@ final class LibraryCleanupViewModel: ObservableObject {
     }
 
     // MARK: - 実在判定(非同期)
-
-    /// メインアクターの外へ渡す判定材料(BookExistenceProbe へ切り出した。メタデータの編集ウインドウも同じ判定を使う)。
-    private typealias ExistenceProbe = BookExistenceProbe
 
     /// bookIDごとの実在判定の結果。まだ判定できていないものは入っていない。
     private var existenceByBookID: [String: FileExistence] = [:]

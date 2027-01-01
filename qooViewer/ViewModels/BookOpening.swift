@@ -86,6 +86,10 @@ final class BookOpening: ObservableObject {
     /// ウェルカム画面が出たきりで、大きな入れ子の本を開くと「固まったのか、読んでいるのか」が
     /// 全く分からなかった。
     @Published private(set) var loadingProgress: BookLoadProgress?
+    /// 最後に読み込みを始めた要求の本(複数の画像をまとめる要求なら nil)。
+    private var requestedBook: PlaceKey?
+    /// いま読み込んでいる本(同じ本を二重に開かないため ―― LaunchCoordinator.openAppState(forBookAt:isPrivate:))。
+    var loadingBook: PlaceKey? { loadingProgress == nil ? nil : requestedBook }
 
     /// いま走っている読み込みの識別子。読み込みは非同期で進み、進捗の通知はメインアクターへ
     /// ホップしてから届くため、**中止した/次の本に切り替わった後に古い通知が遅れて届く**。
@@ -117,6 +121,8 @@ final class BookOpening: ObservableObject {
     /// 1冊がファイル1つとは限らない(Finderで複数選択された画像から組み立てた本)ため配列で持つ。
     /// **開けたものだけ**を入れること。開けなかったURLは何も消費していないので、閉じる対象にも
     /// ならない(素のfile URLでは開けないため、通常この配列は空のままになる)。
+    ///
+    /// 開く側から受け取った許可(`keepAccess`)もここに入る。
     private var securityScopedBookURLs: [AccessScope] = []
 
     /// **このウインドウが引き受けた一時コピーの本**(入れ子の書庫を一時フォルダへ書き出したもの。`MangaBook.isTemporaryCopy`)のパス。
@@ -296,13 +302,11 @@ final class BookOpening: ObservableObject {
         // 取られた窓をまたぐ意図(編集ウインドウの「開く」が NAS の本の解決を待つ間に、本 B の新しい窓を作った)がその窓で照合に
         // 通り、B が黙って置き換わった。番号を窓が出た時点で新しく振らないのは、窓を作ると頼んだ後・窓が出る前に取られた意図
         // (Finder から続けて届いた回のまとめ直し)まで捨てさせないため。通り抜けの入れ替え先の控え(R7-5)は窓が開いた後に取るので
-        // (BookWindowOpener の onOpened は、この窓が開いている窓の一覧に載った後 ―― 載るのと最初の要求を開くのは ContentView の
-        // 同じ onAppear)、ここで番号が進んでも外れない。
+        // (BookWindowOpener の onOpened は、ContentView の onAppear が最初の要求を開いた後)、ここで番号が進んでも外れない。
         if isInitialRequest {
-            // 窓を作った要求を開く(`open(request:isInitialRequest: true)`)。頼んだ時点の番号を引き取る。控えが無ければ(窓を作る所を
+            // 窓を作った要求を開く。頼んだ時点の番号(`intent`)を引き取る。無ければ(窓を作る所を
             // 通らずに作られた窓)今の時計で新しく振る ―― 少なくとも、窓が出る前に取られた意図は通さない側へ倒す。開いた回数は数えない。
-            let noted = Self.windowCreatingIntentSerials.removeValue(forKey: request)
-            let serial = noted?.serial ?? Self.beginOpenIntentForAnyWindow().serial
+            let serial = (intent ?? Self.beginOpenIntentForAnyWindow()).serial
             latestOpenIntentSerial = max(latestOpenIntentSerial, serial)
         } else {
             noteOpenRequest(fulfilling: intent)
@@ -412,6 +416,7 @@ final class BookOpening: ObservableObject {
         openToken = token
         if isInitialRequest { initialOpenToken = token }
         loadingProgress = BookLoadProgress()
+        requestedBook = request.bundlesMultipleImages ? nil : request.primaryURL.map { PlaceKey($0) }
         // 進捗はメインアクター外(BookLoaderの読み込みタスク)から届く。**必ずweakで捕まえる**
         // ―― 読み込みは未接続の外付け/ネットワークボリューム上の本では長く待つため、強参照だと
         // そのあいだこのAppStateごと解放できなくなる(上のcachesPageListと同じ話)。
@@ -582,7 +587,7 @@ final class BookOpening: ObservableObject {
                 // 同じファイルノードを指す記録の鍵(窓口 C)。下の反映の中で 4 つのストアへ同じ値を渡す(以前は各ストアが自分の行の
                 // 識別子の写しと比べていた)。
                 let movedCandidates: [String] = if let identifier, let itemRecords = self.appState?.metadataStore?.records {
-                    await itemRecords.keys(sharing: identifier)
+                    itemRecords.keys(sharing: identifier)
                 } else {
                     []
                 }
@@ -1028,21 +1033,19 @@ final class BookOpening: ObservableObject {
     }
 
     /// 並びの残りを近い順に確かめ、最初に開ける本の位置と URL を返す(見つからない本は飛ばす)。確かめは FileSystem の上で、応答しない
-    /// 本で止まる。繋がっていないボリューム上のパスは触らずに飛ばす。openSibling と、開いた本が画像の本でない EPUB だったときの
+    /// 本で止まる。openSibling と、開いた本が画像の本でない EPUB だったときの
     /// 続き(open(request:step:))が使う。
     private func nextReachable(in steps: inout SequenceSteps, stillWanted: () -> Bool) async -> SequenceProbeResult {
-        let mounts = FileSystem.volumes()
         while !steps.remaining.isEmpty {
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             let position = steps.remaining.removeFirst()
             let entry = steps.sequence.entries[position]
-            if case .file(let path) = entry, mounts.isOnDisconnectedVolume(URL(fileURLWithPath: path, isDirectory: false)) { continue }
             // コレクションの本は、開いた後にアプリの中で移していれば項目の今のパスで。
             var bookID = entry.path
             if case .collectionItem(let id, _) = entry, let item = appState?.collectionStore?.item(withID: id) { bookID = item.bookID }
             guard let records = appState?.records else { return .abandoned }
             // 裏の解決 ―― 飛ばす本の共有へ繋ぎに行かない。
-            let status = await StoredBookLocator.status(forBookID: bookID, records: ItemRecords(records: records), purpose: .background)
+            let status = await StoredBookLocator.check([bookID], records: ItemRecords(records: records))[0].status
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             if status == .notResponding { return .timedOut(name: URL(filePath: entry.path).lastPathComponent) }
             if let url = status.usableURL { return .found(position: position, url: url) }
@@ -1089,8 +1092,8 @@ final class BookOpening: ObservableObject {
     ///   `beginOpenIntentForAnyWindow()` で意図を取り、決まった窓の `isStillWanted(_:)` で照合する。番号はアプリ全体で 1 本の
     ///   時計から振るので、窓をまたいでも「どちらが後に頼まれたか」が比べられる。焦点の無いメニューの「最近使った項目」は、開く先の
     ///   窓を押した時点で決めるので、その窓の `beginOpenIntent()`(置き換えるときだけ。`RecentFilesStore.resolveForOpening`)。
-    /// - 窓を作った要求は、窓を作ると頼んだ時点で時計から番号を取り(`noteWindowCreatingRequest`。窓を作る所が `openWindow` の
-    ///   直前に呼ぶ)、作られた窓が最初の要求を開くときにそれを引き取る(`open`)。それより前に取られた窓をまたぐ
+    /// - 窓を作った要求は、窓を作ると頼んだ時点で時計から番号を取り(`BookWindowOpener.ExpectedWindow.intent`)、
+    ///   作られた窓が最初の要求を開くときにそれを引き取る(`open`)。それより前に取られた窓をまたぐ
     ///   意図は、その窓では通らない(レビューの RC-2)。
     /// - 自分では何も頼んでいない入口(サイドパネルのフォルダブラウザの通り抜けで画像を映す、起動時に前回の本を開き直す、
     ///   スライドショーの末尾・書き出しの後の動作で次の本へ進む ―― `openSibling(claimsOpenIntent: false)`)は
@@ -1108,15 +1111,6 @@ final class BookOpening: ObservableObject {
     private var latestOpenIntentSerial: UInt64 = 0
     /// この窓で `open(request:)` を受けた回数(窓を作った要求は数えない)。`openIntentWithoutClaiming` の控えが見る。
     private var openRequestCount: UInt64 = 0
-    /// 窓を作ると頼んだ時点の意図の番号(上の決まりの「窓を作った要求」。2026-10-04 のレビューの RC-2)。キーは要求の値
-    /// (WindowGroup の値と同じ。同じ値の窓が既にあれば SwiftUI はそれを前へ出すだけなので、後から頼んだ方で上書きしてよい ――
-    /// そのとき残る行は、同じ値の次の窓が作られるときに上書きされる)。
-    ///
-    /// **古い行は捨てる**(2026-10-05 の監査 A2-3)。行が消えるのは作った窓が最初の要求を開いたときだけなので、窓が作られなかった
-    /// (同じ値の窓を前へ出しただけ)・出る前に閉じられたときは残り続けた。値は要求ごと(一覧の並び `BookSequence` も入る)なので、
-    /// 頼むたびに積もる。窓は頼んでから 1 秒もかからずに最初の要求を開くので、`windowCreatingIntentLifetime` を過ぎた行は要らない。
-    private static var windowCreatingIntentSerials: [BookOpenRequest: (serial: UInt64, notedAt: ContinuousClock.Instant)] = [:]
-    private static let windowCreatingIntentLifetime: Duration = .seconds(60)
 
     /// 待ってから開く入口が、待ち始めるときに呼ぶ(この窓で先に頼まれていた入口の結果を捨てさせる)。
     func beginOpenIntent() -> Intent {
@@ -1130,14 +1124,6 @@ final class BookOpening: ObservableObject {
     static func beginOpenIntentForAnyWindow() -> Intent {
         openIntentClock += 1
         return Intent(serial: openIntentClock, openCount: nil)
-    }
-
-    /// 窓を作る所(`BookWindowOpener.presentNewWindow`)が、本の要求で `openWindow` を呼ぶ直前に
-    /// 呼ぶ(RC-2)。
-    static func noteWindowCreatingRequest(_ request: BookOpenRequest) {
-        let now = ContinuousClock.now
-        windowCreatingIntentSerials = windowCreatingIntentSerials.filter { now - $0.value.notedAt < windowCreatingIntentLifetime }
-        windowCreatingIntentSerials[request] = (beginOpenIntentForAnyWindow().serial, now)
     }
 
     /// 自分では何も頼んでいない入口の控え(上の決まりの最後)。
@@ -1169,10 +1155,13 @@ final class BookOpening: ObservableObject {
         /// nil は新しいタブ・ウインドウへ開く入口(この窓の本と競わない)。
         fileprivate let intentSerial: UInt64?
 
-        /// 札の文言を分ける(開く入口か、本の場所を確かめるだけの入口 ―― スマートライブラリの「Finder に表示」「コピー」など ―― か)。
+        /// 何のために待つか(開く入口か、本の場所を確かめるだけの入口 ―― 「コピー」など ―― か)。札の文言を分ける。
         enum Purpose: Sendable {
             case opening
             case locating
+            /// 場所を示すだけ(Finder・ファイルブラウザ・情報を見る)。札の文は `locating` と同じで、`locate` は場所を読めない本を記録した
+            /// パスで答える(Finder へ頼むのに読む許可は要らない)。
+            case revealing
             /// コレクションへ本を足している(ホームへのドロップの振り分けとブックマークの作成)。
             case adding
             /// フォルダの許可・決めてある保存先を確かめている。
@@ -1193,7 +1182,7 @@ final class BookOpening: ObservableObject {
     var openWaitPurpose: Wait.Purpose? {
         guard !activeOpenWaits.isEmpty else { return nil }
         if activeOpenWaits.contains(where: { $0.purpose == .opening }) { return .opening }
-        if activeOpenWaits.contains(where: { $0.purpose == .locating }) { return .locating }
+        if activeOpenWaits.contains(where: { $0.purpose == .locating || $0.purpose == .revealing }) { return .locating }
         return activeOpenWaits.contains { $0.purpose == .adding } ? .adding : .checking
     }
 
@@ -1248,48 +1237,41 @@ final class BookOpening: ObservableObject {
         return isEnabled() && isWanted() ? result : nil
     }
 
-    /// 記録している本の場所を確かめて `perform` へ渡す(コレクション・スマートライブラリ・サイドパネルのツリー・開いている本を示すとき)。
+    /// 記録している本の今の場所を探す。**どの画面もここを通る**(コレクション・スマートライブラリ・サイドパネルのツリー・履歴・開いている本・
+    /// ブックマークとレイアウトの編集・メタデータの編集。2027-01-01)。画面ごとに違うのは渡す値だけ。
+    ///
     /// 記録のブックマークで今の場所を探し、繋がっていない共有へは繋ぎに行く。記録の無い本は記録したパスで見る。
     ///
     /// **解決と在るかの確かめはメインの外で**(2026-09-27、表示の切り替えの監査の 11)。以前はメインのまま `.userOpen` で解決していて、
     /// 眠っている・応答しない NAS の本だと、SMB のタイムアウト(約 30 秒)まで何も出ないまま固まった(StoredBookLocator の型コメント)。
-    /// 待つ間の札と、待つ間に機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ばれた時点で写し取って渡す(待つ間に
+    /// 待つ間の札と、待つ間に機能が OFF になったときの取りやめは `waitToOpen`。行の値は呼ぶ前に写し取って渡す(待つ間に
     /// 外されていることがある)。
     ///
-    /// 見つかった本だけを渡し、見つからない本があれば最初の 1 冊の理由を窓の下に短く知らせる(2026-12-27。以前はスマートライブラリが黙って
-    /// 落とした)。1 冊も無く `missing` があれば、期限切れのほかはその本の番号と理由をそちらへ渡す。
+    /// - Parameter grants: フォルダの許可(`StoredBookLocator.check`)。
+    /// - Parameter opening: 札を出す窓(`waitToOpen`)。道具のウインドウは nil で、`PendingBookOpens` の中から呼ぶ。
+    /// - Parameter purpose: `.revealing` なら、場所を読めない本は記録したパスで答える。
+    /// - Parameter notify: 答えられない本があれば、最初の 1 冊の番号・名前・理由と、1 冊も答えられなかったか。
+    /// - Returns: 見つかった場所。要らなくなった(`waitToOpen`)・取り消されたら空で、`notify` も呼ばない ―― 利用者はもう別のことをしている。
     static func locate(
-        _ books: [(bookID: String, name: String)], records: ItemRecords, for appState: AppState?,
-        purpose: Wait.Purpose = .locating, intent: Intent? = nil, isEnabled: @escaping @MainActor () -> Bool = { true },
-        missing: (@MainActor (Int, BookOpenFailure) -> Void)? = nil, perform: @escaping @MainActor ([URL]) -> Void
-    ) {
-        Task { @MainActor [weak appState] in
-            let folderAccess = appState?.folderAccess
-            let answer = await waitToOpen(in: appState?.opening, purpose, intent: intent, isEnabled: isEnabled) {
-                let materials = await StoredBookLocator.materials(forBookIDs: books.map(\.bookID), records: records)
-                // ブックマークの無い本はフォルダの許可で見るので、起動直後はその裏の解決を待つ(O-5)。1 冊なら、その本を覆う許可だけ。
-                let unmarked = materials.filter { $0.bookmark == nil }.compactMap(\.recordedPath)
-                var grants: (@Sendable () async -> Void)?
-                if !unmarked.isEmpty {
-                    grants = {
-                        if unmarked.count == 1 {
-                            await folderAccess?.waitForPendingResolutions(covering: URL(filePath: unmarked[0]))
-                        } else {
-                            await folderAccess?.waitForPendingResolutions()
-                        }
-                    }
-                }
-                return await StoredBookLocator.check(materials, purpose: .userOpen, after: grants)
-            }
-            guard let answer else { return }
-            let urls = answer.compactMap(\.usableURL)
-            if let index = answer.firstIndex(where: { $0.usableURL == nil }), let failure = BookOpenFailure(answer[index]) {
-                if urls.isEmpty, failure != .timedOut, let missing { return missing(index, failure) }
-                let locale = appState?.preferences?.effectiveLocale ?? AppLanguage.currentLocale
-                appState?.postViewerNotice(failure.toast(name: books[index].name, locale: locale))
-            }
-            if !urls.isEmpty { perform(urls) }
+        _ books: [(bookID: String, name: String)], records: ItemRecords, grants: FolderAccessStore?,
+        in opening: @autoclosure () -> BookOpening?, purpose: Wait.Purpose, intent: Intent? = nil,
+        isEnabled: () -> Bool = { true }, asksItsApp: Bool = false, opensPrivately: Bool = false,
+        notify: (_ index: Int, _ name: String, _ failure: BookOpenFailure, _ noneFound: Bool) -> Void
+    ) async -> [URL] {
+        let answers = await waitToOpen(in: opening(), purpose, intent: intent, isEnabled: isEnabled) {
+            await StoredBookLocator.check(
+                books.map(\.bookID), records: records, purpose: .userOpen, grants: grants,
+                asksItsApp: asksItsApp, opensPrivately: opensPrivately).map(\.status)
         }
+        guard let answers, !Task.isCancelled else { return [] }
+        let urls = zip(books, answers).map { book, status in
+            status.usableURL ?? (purpose == .revealing && BookOpenFailure(status) == .unreadable ? URL(filePath: book.bookID) : nil)
+        }
+        let found = urls.compactMap(\.self)
+        if let index = urls.firstIndex(where: { $0 == nil }), let failure = BookOpenFailure(answers[index]) {
+            notify(index, books[index].name, failure, found.isEmpty)
+        }
+        return found
     }
 
     /// 開く意図が先へ進んだ(この窓で別の本が頼まれた・中止した)ので、それより前の意図の札を下ろす。今の意図の札(読み込みへ移る
@@ -1334,7 +1316,8 @@ final class BookOpening: ObservableObject {
 
     /// シークレットフォルダの本をシークレットウインドウで開いてほしい、という頼み(2026-10-03。`open(request:)` が出し、ContentView が
     /// 受けて BookWindowOpener.openSecretBookPrivately を呼ぶ ―― 窓を開く OpenWindowAction は AppState に持たせない約束なので)。
-    @Published private(set) var privateRedirect: PrivateRedirect?
+    /// 受けた側が nil に戻す(`access` を握り続けない)。
+    @Published var privateRedirect: PrivateRedirect?
 
     struct PrivateRedirect: Equatable {
         let id = UUID()
@@ -1347,6 +1330,8 @@ final class BookOpening: ObservableObject {
         /// (2026-10-04 の監査: 以前は窓ごとの「本を開くために作った」だけで決めていたので、最初の本が開けずにホームへ戻った窓から
         /// 後でシークレットフォルダの本を開くと、利用者が使っていたその窓が閉じた)。
         var closesUnusedWindow = false
+        /// 回した先の窓が本を読むための許可(棚のフォルダなど、本の URL だけでは読めないとき)。
+        var access: AccessScope?
         static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
     }
 
@@ -1357,59 +1342,39 @@ final class BookOpening: ObservableObject {
     /// 回した先で開いた直後の、その窓の開く意図の控え(`openIntentWithoutClaiming`。2026-10-04 のレビューの R7-5)。これが今も
     /// 通る(その窓でその後何も頼まれていない)間は、その窓を入れ替え先にする。
     private var passThroughPrivateIntent: Intent?
-    /// 初回(新しいタブ・窓を作った)で、その窓がまだ分からない間に来た次の通り抜けの要求と、待ち始めた時刻(R7-5)。窓が分かったら
-    /// そこで開く。以前はこの間にも新しいタブを足していた。
-    private var passThroughPrivatePendingSince: Date?
-    private var passThroughPrivatePendingRequest: BookOpenRequest?
-    /// 初回の窓が分かるのを待つ上限(BookWindowOpener.presentNewWindow が探すのは 0.5 秒ほど)。過ぎたら見失ったものとして、
-    /// 次の通り抜けはまた新しく開く。控えた要求は、過ぎた時点で回し直す(`takeExpiredPassThroughPending`。レビューの RC-6)。
-    static let passThroughPendingLimit: TimeInterval = 3
+    /// 初回(新しいタブ・窓を作った)で、その窓が出来るのを待っているか。その間に来た次の通り抜けは控え、出来たらそこで開く(R7-5。
+    /// 以前はこの間にも新しいタブを足していた)。
+    private var awaitsPassThroughPrivateWindow = false
+    private var passThroughPrivatePending: (request: BookOpenRequest, access: AccessScope?)?
 
     /// 回した先で開いた(`target` がその窓。`target.open` の**後**に呼ぶ)。
     func notePassThroughPrivateTarget(_ target: AppState, url: URL) {
         passThroughPrivateTargetState = target
         passThroughPrivateURL = url
         passThroughPrivateIntent = target.opening.openIntentWithoutClaiming()
-        passThroughPrivatePendingSince = nil
+        awaitsPassThroughPrivateWindow = false
     }
 
-    /// 初回で、新しいタブ・窓を作り始めた(窓はまだ分からない)。
+    /// 初回で、新しいタブ・窓を作り始めた。
     func notePassThroughPrivateTargetPending(url: URL) {
         passThroughPrivateTargetState = nil
         passThroughPrivateURL = url
         passThroughPrivateIntent = nil
-        passThroughPrivatePendingSince = Date()
-        passThroughPrivatePendingRequest = nil
+        awaitsPassThroughPrivateWindow = true
+        passThroughPrivatePending = nil
     }
 
-    /// 初回の窓を作り始めた後、窓が分かる前に次の通り抜けが来たら、その要求を控えて true(窓が分かったら開く。`takePassThroughPending`)。
-    func deferPassThroughWhileTargetIsPending(_ request: BookOpenRequest, now: Date = Date()) -> Bool {
-        guard let since = passThroughPrivatePendingSince else { return false }
-        guard now.timeIntervalSince(since) < Self.passThroughPendingLimit else {
-            passThroughPrivatePendingSince = nil
-            passThroughPrivatePendingRequest = nil
-            return false
-        }
-        passThroughPrivatePendingRequest = request
+    /// 初回の窓が出来る前に次の通り抜けが来たら、その要求を控えて true(出来たら開く。`takePassThroughPending`)。
+    func deferPassThroughWhileTargetIsPending(_ request: BookOpenRequest, access: AccessScope? = nil) -> Bool {
+        guard awaitsPassThroughPrivateWindow else { return false }
+        passThroughPrivatePending = (request, access)
         return true
     }
 
-    /// 初回の窓が分からないまま上限を過ぎていたら、控えていた要求を取り出す(呼ぶ側が回し直す)。2026-10-04 のレビューの RC-6:
-    /// 窓が見つからない(`BookWindowOpener.presentNewWindow` は見つけられないと onOpened を呼ばない)と、控えた要求は次の通り抜けまで
-    /// 残り、次が来なければ黙って捨てられた。窓が分かった後・まだ上限の内なら nil。
-    func takeExpiredPassThroughPending(now: Date = Date()) -> BookOpenRequest? {
-        guard let since = passThroughPrivatePendingSince,
-              now.timeIntervalSince(since) >= Self.passThroughPendingLimit else { return nil }
-        return takePassThroughPending()
-    }
-
-    /// 初回の窓が分かった(または見失った)。窓が分かる前に来た要求があれば返す(呼ぶ側がその窓で開く)。
-    func takePassThroughPending() -> BookOpenRequest? {
-        defer {
-            passThroughPrivatePendingSince = nil
-            passThroughPrivatePendingRequest = nil
-        }
-        return passThroughPrivatePendingRequest
+    /// 初回の窓が出来る前に来た要求があれば取り出す(呼ぶ側がその窓で開く)。
+    func takePassThroughPending() -> (request: BookOpenRequest, access: AccessScope?)? {
+        defer { passThroughPrivatePending = nil }
+        return passThroughPrivatePending
     }
 
     /// 次の通り抜けで入れ替える先。控えた窓がまだ開いていて、**回した後その窓で何も頼まれていない**ときだけ ―― 利用者がその
@@ -1455,6 +1420,11 @@ final class BookOpening: ObservableObject {
         }
     }
 
+    /// 開く側が先に開いた許可を受け取り、次の本を開くか閉じるまで持つ(ウインドウを作って渡すとき・棚の本を回すとき)。
+    func keepAccess(_ scope: AccessScope?) {
+        if let scope, scope.isOpen { securityScopedBookURLs.append(scope) }
+    }
+
     /// URL ごとにスコープを開き、開けたものだけを返す(1 つずつ閉じられるように ―― `releaseScopes`)。
     private static func beginAccess(_ urls: [URL]) -> [AccessScope] {
         urls.map { FileSystem.beginAccess($0) }.filter(\.isOpen)
@@ -1474,15 +1444,16 @@ final class BookOpening: ObservableObject {
         else { return false }
         let initialEdge = pendingInitialEdge, startsSlideshow = pendingStartsSlideshow
         // 回した先の窓が本を読めるよう、棚のフォルダのアクセスを渡す(この窓はすぐ下で閉じる。コードレビューの指摘: 棚をパネルや
-        // ドロップで開いて許可の外にあると、本の URL だけでは読めない)。新しい窓・タブへの受け渡しと同じ 10 秒の橋渡し。
+        // ドロップで開いて許可の外にあると、本の URL だけでは読めない)。
         // EPUB を飛ばした先の本(一覧の並びのブックマークから解いた本)も渡す(R7-1。棚の中の本なら棚のぶんで足りるが、
         // 渡しても害は無い)。
-        FileSystem.beginAccess(shelfRequest.urls + [book]).handOff()
+        let access = FileSystem.beginAccess(shelfRequest.urls + [book])
         restoreState(beforeOpen)
         if let step { passedOverBook = PassedOverBook(forward: step.forward, url: book, sequence: sequence) }
         privateRedirect = PrivateRedirect(
             request: BookOpenRequest(book, recordsInHistory: shelfRequest.recordsInHistory, sequence: sequence),
-            initialEdge: initialEdge, startsSlideshow: startsSlideshow, closesUnusedWindow: token == initialOpenToken)
+            initialEdge: initialEdge, startsSlideshow: startsSlideshow, closesUnusedWindow: token == initialOpenToken,
+            access: access)
         return true
     }
 }

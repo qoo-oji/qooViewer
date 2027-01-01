@@ -61,7 +61,7 @@ struct HomeInspectorBookView: View {
     @State private var loadedFacts: HomeInspectorFileFacts?
     /// 場所を探す材料(項目ごとの記録 ―― 窓口 C ―― から `.task` が読む。読むまでは nil。
     /// 読み終えてもブックマークの無い本はある ―― その本は記録したパスで読む)。
-    @State private var material: ItemStatus.Material?
+    @State private var material: StoredBookLocator.Material?
 
     private final class URLBox {
         var url: URL?
@@ -233,10 +233,10 @@ struct HomeInspectorBookView: View {
             material.map {
                 HomeInspectorTagTarget(
                     url: URL(filePath: smartBook.id, directoryHint: smartBook.kind == .folder ? .isDirectory : .notDirectory),
-                    bookmark: $0.bookmark)
+                    bookmark: $0.bookmarks.first)
             }
         case .collectionItem(_, let bookID):
-            material.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmark) }
+            material.map { HomeInspectorTagTarget(url: URL(filePath: bookID), bookmark: $0.bookmarks.first) }
         }
     }
 
@@ -300,19 +300,19 @@ struct HomeInspectorBookView: View {
     /// **ブロッキングする**(FileSystem の上で)。**読むのはブックマークのスコープを開けている間**(許可したフォルダの外の本はそのブックマーク
     /// でしか読めない ―― スコープを閉じてから確かめると、開ける本を「見つかりません」と出す)。フォルダの本の大きさも同じスコープの中で
     /// 数える(ネットワーク越し・保護下の場所では数えない)。
-    nonisolated static func read(_ material: ItemStatus.Material, access: borrowing FileAccess) -> Reading {
-        var reading = Reading(status: ItemStatus.judge(material, volumes: .current(), access: access))
-        guard let url = reading.status.usableURL else { return reading }
-        let scope = FileSystem.beginAccess(url)
-        defer { scope.end() }
-        var kindCache: [String: String] = [:]
-        let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access)
-        reading.entry = entry
-        if entry.isNavigableFolder, entry.fileSize == nil,
-           DirectoryProbe.mayReadUnentered(url, from: nil, mountTable: FileSystem.volumes()),
-           case .measured(let bytes, false) = HomeInspectorFolderSize.sum(url, access: access) {
-            reading.folderSize = bytes
+    nonisolated static func read(_ material: StoredBookLocator.Material, access: borrowing FileAccess) -> Reading {
+        let answer = StoredBookLocator.answer(material, volumes: .current(), access: access) { _, status, access -> Reading? in
+            guard let url = status.usableURL else { return nil }
+            var kindCache: [String: String] = [:]
+            let entry = FileBrowserListing.makeEntry(url, kindCache: &kindCache, access: access)
+            var reading = Reading(status: status, entry: entry)
+            if entry.isNavigableFolder, entry.fileSize == nil,
+               DirectoryProbe.mayReadUnentered(url, from: nil, mountTable: FileSystem.volumes()),
+               case .measured(let bytes, false) = HomeInspectorFolderSize.sum(url, access: access) {
+                reading.folderSize = bytes
+            }
+            return reading
         }
-        return reading
+        return answer.value ?? Reading(status: answer.status)
     }
 }

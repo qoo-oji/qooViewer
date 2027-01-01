@@ -12,7 +12,7 @@ struct BookExistenceProbeRecordedPathTests {
         let bookmarks = try url.map {
             [try $0.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)]
         } ?? []
-        return BookExistenceProbe(bookID: path, bookmarkCandidates: bookmarks, isPathCovered: true)
+        return BookExistenceProbe(material: .init(bookID: path, bookmarks: bookmarks), isPathCovered: true)
     }
 
     @Test("記録どおりの場所にある本のファイルは exists")
@@ -66,10 +66,10 @@ struct BookExistenceProbeRecordedPathTests {
         let workspace = try TemporaryDirectory("probe-nonbook-undetermined")
         let shelf = try workspace.directory("shelf")
         try Data("a".utf8).write(to: shelf.appendingPathComponent("01.cbz"))
-        let broken = BookExistenceProbe(bookID: shelf.path, bookmarkCandidates: [Data([0xFF, 0x00, 0x01])], isPathCovered: true)
+        let broken = BookExistenceProbe(material: .init(bookID: shelf.path, bookmarks: [Data([0xFF, 0x00, 0x01])]), isPathCovered: true)
         #expect(!broken.isNonBookFolderAtRecordedPath())
         // ブックマークの無い本は、以前どおり記録したパスを読んで確かめる。
-        #expect(BookExistenceProbe(bookID: shelf.path, bookmarkCandidates: [], isPathCovered: true).isNonBookFolderAtRecordedPath())
+        #expect(BookExistenceProbe(material: .init(bookID: shelf.path, bookmarks: []), isPathCovered: true).isNonBookFolderAtRecordedPath())
     }
 
     @Test("許可済みの場所で見つからなければ missing、許可の外なら unknown")
@@ -77,9 +77,9 @@ struct BookExistenceProbeRecordedPathTests {
         let workspace = try TemporaryDirectory("probe-missing")
         let path = workspace.file("gone.cbz").path
 
-        #expect(BookExistenceProbe(bookID: path, bookmarkCandidates: [], isPathCovered: true)
+        #expect(BookExistenceProbe(material: .init(bookID: path, bookmarks: []), isPathCovered: true)
             .evaluateAtRecordedPath() == .missing)
-        #expect(BookExistenceProbe(bookID: path, bookmarkCandidates: [], isPathCovered: false)
+        #expect(BookExistenceProbe(material: .init(bookID: path, bookmarks: []), isPathCovered: false)
             .evaluateAtRecordedPath() == .unknown)
     }
 
@@ -87,8 +87,10 @@ struct BookExistenceProbeRecordedPathTests {
     func aBookOnAnUnmountedVolumeIsUnknown() {
         // マウントされていない /Volumes の下(マウントの一覧だけで判定するので、パスには触らない)。
         let path = "/Volumes/qooViewerTestsNotMounted-\(UUID().uuidString)/book.cbz"
-        let probe = BookExistenceProbe(bookID: path, bookmarkCandidates: [], isPathCovered: true)
-        #expect(probe.evaluateAtRecordedPath() == .unknown)
+        for bookmarks in [[], [Data([0xFF, 0x00, 0x01])]] {
+            let probe = BookExistenceProbe(material: .init(bookID: path, bookmarks: bookmarks), isPathCovered: true)
+            #expect(probe.evaluateAtRecordedPath() == .unknown)
+        }
     }
 
     @Test("記録したボリュームが繋がっていなければ、記録したパスに何があっても unknown(2026-12-13 のレビューの M3)")
@@ -96,8 +98,8 @@ struct BookExistenceProbeRecordedPathTests {
         let workspace = try TemporaryDirectory("probe-volume-gone")
         let url = workspace.file("book.cbz")
         try Data("a".utf8).write(to: url)
-        let probe = BookExistenceProbe(
-            bookID: url.path, bookmarkCandidates: [], isPathCovered: true, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)")
+        let gone = FileNodeIdentifier(inodeNumber: 1, volumeDeviceNumber: 1, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)")
+        let probe = BookExistenceProbe(material: .init(bookID: url.path, identifier: gone), isPathCovered: true)
         #expect(probe.evaluateAtRecordedPath() == .unknown)
         #expect(!probe.isNonBookFolderAtRecordedPath())
     }

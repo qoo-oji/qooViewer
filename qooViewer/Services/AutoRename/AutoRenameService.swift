@@ -315,12 +315,14 @@ final class AutoRenameService: ObservableObject {
 
     /// 移動の提案で「更新」する(§6.3)。新しい場所のボリュームとブックマークを読み直してから書き換える。
     func applyMoveSuggestions(_ suggestions: [MoveSuggestion]) async {
-        for suggestion in suggestions where suggestion.status == .updatable {
-            guard let found = suggestion.foundPath else { continue }
-            guard let anchors = await FileSystem.read(at: URL(filePath: found), { access in Self.anchors(for: found, access: access) }) else { continue }
-            store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
-        }
-        refreshAvailability()
+        await RunningWorkRegistry.start(.save) { [self] in
+            for suggestion in suggestions where suggestion.status == .updatable {
+                guard let found = suggestion.foundPath else { continue }
+                guard let anchors = await FileSystem.read(at: URL(filePath: found), { access in Self.anchors(for: found, access: access) }) else { continue }
+                store.relocate(targetIDs: suggestion.targetIDs, to: found, anchors: anchors)
+            }
+            refreshAvailability()
+        }.value
     }
 
     /// 実行ログの行を元の名前に戻す。戻した項目は規則の対象から外す(AutoRenameStore.excludedPaths)。
@@ -332,65 +334,67 @@ final class AutoRenameService: ObservableObject {
     /// 戻している途中で読み取り専用へ切り替わったら、残りは戻さずにそう報告する(戻したぶんはそのまま)。
     func restore(entryIDs: Set<UUID>) async -> String? {
         let currentLocale = locale()
-        var firstProblem: String?
-        for entry in log.entries where entryIDs.contains(entry.id) {
-            guard case .renamed(let newName) = entry.outcome else { continue }
-            guard !preferences.fileBrowserReadOnly else {
-                return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+        return await RunningWorkRegistry.start(.operation) { [self] in
+            var firstProblem: String?
+            for entry in log.entries where entryIDs.contains(entry.id) {
+                guard case .renamed(let newName) = entry.outcome else { continue }
+                guard !preferences.fileBrowserReadOnly else {
+                    return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+                }
+                // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
+                let current = URL(filePath: entry.folderPath + "/" + newName)
+                let originalPath = entry.folderPath + "/" + entry.originalName
+                // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
+                // 飛ばす・ファイルブラウザの名前の変更が断る(`FileItems.changeRefusal`)のと同じ決まりで、
+                // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
+                // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
+                // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
+                //
+                // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
+                // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
+                // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
+                let identity = entry.identity
+                // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
+                let matches = await FileSystem.read(at: current) { access in FileIdentity.matches(current, identity, access: access) }
+                guard let matches else {
+                    firstProblem = firstProblem ?? BookOpenFailure.timedOut.toast(name: newName, locale: currentLocale)
+                    continue
+                }
+                guard matches else {
+                    firstProblem = firstProblem ?? currentLocale.text(
+                        "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
+                    )
+                    continue
+                }
+                // 待つ間に読み取り専用へ切り替わったら、残りは戻さない(上の確かめと同じ答え)。
+                guard !preferences.fileBrowserReadOnly else {
+                    return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+                }
+                if FileItems.overlaps(
+                    URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
+                    anyOf: fileOps.environment.openBookPaths().map { PlaceKey.spelling(of: $0) }
+                ) {
+                    firstProblem = firstProblem ?? currentLocale.text(
+                        "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
+                    )
+                    continue
+                }
+                // 先に除外してから戻す(戻した瞬間の FSEvents でまた変えないように)。
+                store.exclude(path: originalPath)
+                recentlyRenamed[current.path] = Date()
+                recentlyRenamed[originalPath] = Date()
+                do {
+                    _ = try await fileOps.rename(current, to: entry.originalName, keepsNameExactly: true)
+                    var restored = entry
+                    restored.outcome = .restored(fromName: newName)
+                    restored.date = Date()
+                    log.replace(restored)
+                } catch {
+                    firstProblem = firstProblem ?? error.localizedDescription
+                }
             }
-            // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-            let current = URL(filePath: entry.folderPath + "/" + newName)
-            let originalPath = entry.folderPath + "/" + entry.originalName
-            // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
-            // 飛ばす・ファイルブラウザの名前の変更が断る(`FileItems.changeRefusal`)のと同じ決まりで、
-            // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
-            // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
-            // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
-            //
-            // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
-            // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
-            // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
-            let identity = entry.identity
-            // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-            let matches = await FileSystem.read(at: current) { access in FileIdentity.matches(current, identity, access: access) }
-            guard let matches else {
-                firstProblem = firstProblem ?? BookOpenFailure.timedOut.toast(name: newName, locale: currentLocale)
-                continue
-            }
-            guard matches else {
-                firstProblem = firstProblem ?? currentLocale.text(
-                    "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
-                )
-                continue
-            }
-            // 待つ間に読み取り専用へ切り替わったら、残りは戻さない(上の確かめと同じ答え)。
-            guard !preferences.fileBrowserReadOnly else {
-                return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
-            }
-            if FileItems.overlaps(
-                URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
-                anyOf: fileOps.environment.openBookPaths().map { PlaceKey.spelling(of: $0) }
-            ) {
-                firstProblem = firstProblem ?? currentLocale.text(
-                    "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
-                )
-                continue
-            }
-            // 先に除外してから戻す(戻した瞬間の FSEvents でまた変えないように)。
-            store.exclude(path: originalPath)
-            recentlyRenamed[current.path] = Date()
-            recentlyRenamed[originalPath] = Date()
-            do {
-                _ = try await fileOps.rename(current, to: entry.originalName, keepsNameExactly: true)
-                var restored = entry
-                restored.outcome = .restored(fromName: newName)
-                restored.date = Date()
-                log.replace(restored)
-            } catch {
-                firstProblem = firstProblem ?? error.localizedDescription
-            }
-        }
-        return firstProblem
+            return firstProblem
+        }.value
     }
 
     func suppressMoveSuggestions(_ suggestions: [MoveSuggestion]) {
@@ -422,11 +426,13 @@ final class AutoRenameService: ObservableObject {
         guard let rule = store.rule(withID: ruleID) else { return .limitReached }
         if rule.target(at: path) != nil { return .alreadyAdded }
         guard rule.targets.count < AutoRename.maxTargetsPerRule else { return .limitReached }
-        guard let anchors = await FileSystem.read(at: url, { access in Self.anchors(for: path, access: access) }) else {
-            return .ineligible(.notResponding)
-        }
-        return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
-            ? .added : .alreadyAdded
+        return await RunningWorkRegistry.start(.save) { [self] in
+            guard let anchors = await FileSystem.read(at: url, { access in Self.anchors(for: path, access: access) }) else {
+                return .ineligible(.notResponding)
+            }
+            return store.add(target: AutoRenameTarget(path: path), anchors: anchors, toRule: ruleID)
+                ? .added : .alreadyAdded
+        }.value
     }
 
     /// そのフォルダを対象にできるか(よく使う項目の配下のローカルのフォルダ。§6.1)。できなければ理由。
@@ -462,7 +468,7 @@ final class AutoRenameService: ObservableObject {
             let watchStartingAt = FileSystem.currentWatchPosition()
             let targets = store.rules.flatMap(\.targets)
             // 登録したときのボリュームは対象フォルダの記録(窓口 C)から。
-            let recorded = await store.records.anchors(for: targets.map(\.path))
+            let recorded = store.records.anchors(for: targets.map(\.path))
             guard isCurrent(generation) else { return }
             let inputs = targets.map { target in
                 AutoRenameTargetProbe.Input(
@@ -547,7 +553,7 @@ final class AutoRenameService: ObservableObject {
             if !groups.isEmpty {
                 // 移った先を追うブックマークは対象フォルダの記録(窓口 C)から。場所の割り出しは窓口 C(`ItemStatus.judge` ―― スコープは確かめる
                 // 間だけ開いて閉じる。提案の「更新」は下の権限・よく使う項目の判定を通ったものだけ)。
-                let recorded = await store.records.anchors(for: Array(groups.keys))
+                let recorded = store.records.anchors(for: Array(groups.keys))
                 if isCurrent(generation) {
                     let bookmarks = Dictionary(uniqueKeysWithValues: groups.keys.map { ($0, recorded[$0]?.bookmarkData) })
                     let originals = Array(bookmarks.keys)

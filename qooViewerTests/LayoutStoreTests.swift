@@ -57,6 +57,28 @@ struct LayoutStoreTests {
         #expect(library.layouts.pageOrderSnapshot(forBookID: source.book.id).coverPageKey == nil)
     }
 
+    @Test("ページのレイアウトを書くと、並べ方しだいで並びの変わる本は、今の並びに固定される(2027-01-01 からは書く口の中で)")
+    func writingAPageLayoutPinsTheOrder() async throws {
+        let library = try InMemoryLibrary(label: "layout-pins-order")
+        defer { library.close() }
+        let temporary = try TemporaryDirectory("layout-pins-order")
+        // 大文字と小文字が混ざった名前は、Finder の並びと 1.36 以前の並びが違う。
+        func book(_ label: String, _ names: [String]) async throws -> MangaBook {
+            let folder = temporary.file(label)
+            try FixtureFolder.make(at: folder, pages: names.enumerated().map { .init($1, number: UInt8($0 + 1)) })
+            return try await FixtureBook.load(folder)
+        }
+        let mixed = try await book("mixed", ["Beta.jpg", "alpha.jpg"])
+        let plain = try await book("plain", ["001.jpg", "002.jpg"])
+        for book in [mixed, plain] {
+            let keys = book.pages.map(\.sortKey)
+            library.layouts.setPageLayoutStates(for: book, [keys[0]: .single], allPageKeys: keys, recording: .kept)
+        }
+        #expect(settings(library, mixed)?.pageOrderOverride == mixed.pages.map(\.sortKey))
+        #expect(settings(library, plain) != nil)
+        #expect(settings(library, plain)?.pageOrderOverride == nil)
+    }
+
     @Test("ページごとの書き込みは、頼んだページの行だけを足し・書き換える")
     func writesOnlyChangedPages() async throws {
         let library = try InMemoryLibrary(label: "layout-page-rows")
@@ -412,7 +434,7 @@ struct LayoutStoreTests {
         // ブックマークは画像の記録(窓口 C)に置き、行は画像のパスだけを持つ(2026-12-13)。
         #expect(settings(library, source.book)?.externalCoverPath == coverFile.path)
         #expect(settings(library, source.book)?.externalCoverBookmarkData == nil)
-        #expect(library.layouts.records.anchorsNow(for: [coverFile.path])[coverFile.path]?.bookmarkData != nil)
+        #expect(library.layouts.records.anchors(for: coverFile.path)?.bookmarkData != nil)
         #expect(library.layouts.externalCoverPaths == [coverFile.path])
         let resolved = await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id)
         #expect(resolved.map { PlaceKey($0) } == PlaceKey(coverFile))
@@ -437,13 +459,18 @@ struct LayoutStoreTests {
             row.externalCoverFileName = "cover.jpg"
         }
         #expect(settings(library, source.book)?.hasCoverOverride == true)
+        // 同じ画像を、別の本が先に記録している。
+        let newer = try coverFile.bookmarkData(
+            options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess], includingResourceValuesForKeys: nil, relativeTo: nil)
+        library.layouts.records.register(
+            coverFile.path, anchors: BookRowAnchors(bookmarkData: newer), owner: .externalCover, recording: .kept)
 
         let resolved = try #require(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id))
         #expect(PlaceKey(resolved) == PlaceKey(coverFile))
         let row = try #require(settings(library, source.book))
         #expect(row.externalCoverBookmarkData == nil)
         let path = try #require(row.externalCoverPath)
-        #expect(library.layouts.records.anchorsNow(for: [path])[path]?.bookmarkData != nil)
+        #expect(library.layouts.records.anchors(for: path)?.bookmarkData == newer, "移し替えが新しい記録を上書きした")
         // 2 回目は記録から解く。
         #expect(await library.layouts.resolvedExternalCoverURL(forBookID: source.book.id).map { PlaceKey($0) } == PlaceKey(coverFile))
     }

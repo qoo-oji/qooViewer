@@ -242,7 +242,7 @@ struct MouseTrigger: Hashable, Identifiable {
     /// ローカライズ済みの断片(ボタン名・位置・ホイールの向き)を組み立てて作る。
     /// String(localized:)ではなくTextの連結にしているのは、このアプリの表示言語が
     /// OSのロケールとは独立して `.environment(\.locale, ...)` で与えられるため
-    /// (CLAUDE.mdのLocalization節参照)。
+    /// (.claude/rules/concurrency-io-sandbox-localization.md のLocalization節参照)。
     var label: Text {
         guard let prefix = modifiers.displayName else { return input.label }
         return Text(verbatim: "\(prefix) + ") + input.label

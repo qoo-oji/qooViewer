@@ -156,6 +156,8 @@ struct MetadataBookTable: NSViewRepresentable {
     var commit: (Column, Int, String, String, MetadataBookRow) -> Void
     /// 段を足した(足した位置・書いた文字)。空の文字では呼ばない。
     var insert: (Column, Int, String, MetadataBookRow) -> Void
+    /// 書いた値の計算し直しが、まだ行に届いていないか(いまの値。`controlTextDidEndEditing`)。届くと `apply` が呼ばれる。
+    var awaitsCalculation: () -> Bool
     /// 右クリックのメニュー(右クリックした本、または選んだ本すべてについて)。
     var contextMenu: (Set<MetadataBookRow.ID>) -> [MenuNode]
     /// 鍵の列を押した(その本のロックを切り替える)。
@@ -241,7 +243,7 @@ struct MetadataBookTable: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        // AppKit の部品が窓より長く生きても、画面の閉包を握り続けない(CLAUDE.md「NSViewRepresentable の callbacks」)。
+        // AppKit の部品が窓より長く生きても、画面の閉包を握り続けない(.claude/rules/windows-and-leaks.md)。
         coordinator.release()
     }
 
@@ -414,13 +416,11 @@ struct MetadataBookTable: NSViewRepresentable {
         private var insertion: (bookID: String, column: Column, lines: [String])?
         /// 書き換えの最中に届いた中身(入力を途中で消さないよう、終わってから入れる)。
         private var pendingRows: (books: [MetadataBookRow], positions: [Int])?
-        /// 値を変えて Tab / ⇧Tab で抜けたときの、行き先へ移る頼み。直した値の行(段の数)が届いてから移る(`controlTextDidEndEditing`)。
-        /// `expectedLineCount` は書いたあとのその欄の段の数(これだけの段の行が届いたら移る)、`serial` は待ちきれないときの打ち切りの
-        /// 突き合わせ。**「行が変わったら」では待たない** ―― 確定するとまず直した欄の印だけが変わった行(値はまだ前のまま)が届き、
+        /// 値を変えて Tab / ⇧Tab で抜けたときの、行き先へ移る頼み。計算し直した行が届いてから移る(`controlTextDidEndEditing`)。
+        /// **「行が変わったら」では待たない** ―― 確定するとまず直した欄の印だけが変わった行(値はまだ前のまま)が届き、
         /// それを見て古い段の数で移っていた(2026-10-01 の実機検証)。
-        private var pendingTabMove: (move: TabMove, expectedLineCount: Int, serial: Int)?
+        private var pendingTabMove: TabMove?
         private typealias TabMove = (column: Column, line: Int, span: Int, bookID: String, forward: Bool)
-        private var tabMoveSerial = 0
         /// 見えている列(行の高さは、見えている列の段の数で決める。隠した列の段で行を伸ばさない)。
         private var visibleColumns: [Column] = Column.all
         /// 最後に表へ入れた、選んだ段(変わったら、前と今の行を描き直す)。
@@ -475,18 +475,11 @@ struct MetadataBookTable: NSViewRepresentable {
                 pendingRows = (parent.books, parent.positions)
             } else {
                 setRows(parent.books, parent.positions, in: table)
-                // 待っていた Tab / ⇧Tab の行き先へ、直した本の行が届いていたら移る(`apply` が行を入れたあと)。
-                if let (move, expectedLineCount, _) = pendingTabMove {
-                    if editing == nil, let row = index(of: move.bookID) {
-                        if move.column.lines(of: book(row)).count == expectedLineCount {
-                            pendingTabMove = nil
-                            // 入れたばかりの行の高さ・セルが整ってから入る(次の回)。
-                            DispatchQueue.main.async { [weak self] in self?.moveEditing(move) }
-                        }
-                    } else {
-                        // 書き換えをほかで始めた・本が一覧から外れたら、移らない。
-                        pendingTabMove = nil
-                    }
+                // 待っていた Tab / ⇧Tab の行き先へ、計算し直した行が届いていたら移る(`apply` が行を入れたあと)。
+                if let move = pendingTabMove, !parent.awaitsCalculation() {
+                    pendingTabMove = nil
+                    // 入れたばかりの行の高さ・セルが整ってから入る(次の回)。
+                    DispatchQueue.main.async { [weak self] in self?.moveEditing(move) }
                 }
             }
             select(parent.selection, in: table)
@@ -535,14 +528,19 @@ struct MetadataBookTable: NSViewRepresentable {
             // 配列の == は、同じ中身を指していればすぐ終わる(選択が変わっただけのとき)。
             guard !(sameOrder && newBooks == books) else { return }
             let oldBooks = books
+            let shownCount = table.numberOfRows
             books = newBooks
             positions = newPositions
             indexByID = nil
             if sameOrder, oldBooks.count == newBooks.count {
                 reload(IndexSet(newPositions.indices.filter { oldBooks[newPositions[$0]] != newBooks[newPositions[$0]] }))
             } else {
-                // 高さはすべての行で取り直される(`reloadData` が聞き直す)。
-                table.reloadData()
+                // 行数は末尾で合わせ、見えている行は中身だけ入れ替える(高さも全部の行で取り直す)。`reloadData` は見えている行とセルを
+                // すべて捨てて作り直すので、絞り込み・並べ替えのたびに 37 行で約 140ms かかった(2027-01-01 の実測。今は 45ms 前後)。
+                let count = newPositions.count
+                if count < shownCount { table.removeRows(at: IndexSet(count..<shownCount), withAnimation: []) }
+                if count > shownCount { table.insertRows(at: IndexSet(shownCount..<count), withAnimation: []) }
+                reload(IndexSet(0..<count))
             }
         }
 
@@ -731,16 +729,11 @@ struct MetadataBookTable: NSViewRepresentable {
         func controlTextDidEndEditing(_ notification: Notification) {
             let movement = notification.userInfo?["NSTextMovement"] as? Int
             let edited = editing.map { (bookID: $0.bookID, column: $0.column, line: $0.line) }
-            // 値を変えたか(確定すると、計算し直した行が後から届く ―― `finishEditing`)と、確定したこの段が書いたあと何段になるか
-            // (著者は「、」で分かれ、空にした段・空のまま足した段は消える)。Tab の行き先は、書いたあとの段で数える。
-            var changesRow = false
+            // 確定したこの段が書いたあと何段になるか(著者は「、」で分かれ、空にした段・空のまま足した段は消える)。Tab の行き先は、書いたあとの段で数える。
             var lineSpan = 1
-            var isInserting = false
             if let edit = editing {
-                isInserting = edit.inserting
                 let value = (edit.cell.label(at: edit.line)?.stringValue ?? "").trimmed
-                changesRow = edit.inserting ? !value.isEmpty : value != edit.original
-                if changesRow || edit.inserting, let field = edit.column.lineColumn {
+                if edit.inserting || value != edit.original, let field = edit.column.lineColumn {
                     lineSpan = MetadataWorkspace.linePieces(field, value).count
                 }
             }
@@ -752,23 +745,11 @@ struct MetadataBookTable: NSViewRepresentable {
             // 行が並び直すことがあるので、本の id で行を引き直し、書き換えを終えた後の次の回で入る。
             // **値を変えたときは、計算し直した行が届いてから移る**(2026-10-01 のレビュー: 行はメタデータ生成の読み直しの後に届くので、
             // 次の回ではまだ古い行のまま。著者の 1 段に「A、B」と書いて Tab を押すと、2 段に分かれる前の段の数で行き先を決め、
-            // B の段へ行かずに隣の列へ飛んでいた)。届かないまま(読み直しても行が同じ)なら、少し待って古い行のまま移る。
+            // B の段へ行かずに隣の列へ飛んでいた)。
             if let edited, movement == NSTextMovement.tab.rawValue || movement == NSTextMovement.backtab.rawValue {
                 let move: TabMove = (edited.column, edited.line, lineSpan, edited.bookID, movement == NSTextMovement.tab.rawValue)
-                if changesRow, let row = index(of: edited.bookID) {
-                    tabMoveSerial &+= 1
-                    let serial = tabMoveSerial
-                    // 書いたあとの段の数: 今の値の数から、直した段(足した段なら無し)を除いて、書いた値の数を足す。値の無い欄は空の 1 段に見える。
-                    let shown = edited.column.lines(of: book(row))
-                    let values = shown == [""] ? 0 : shown.count
-                    let replaced = isInserting || values == 0 ? 0 : 1
-                    let expected = max(1, values - replaced + lineSpan)
-                    pendingTabMove = (move, expected, serial)
-                    Task.after(.seconds(1)) { [weak self] in
-                        guard let self, self.pendingTabMove?.serial == serial else { return }
-                        self.pendingTabMove = nil
-                        self.moveEditing(move)
-                    }
+                if parent?.awaitsCalculation() == true {
+                    pendingTabMove = move
                 } else {
                     DispatchQueue.main.async { [weak self] in self?.moveEditing(move) }
                 }

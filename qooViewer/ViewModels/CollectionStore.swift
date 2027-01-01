@@ -19,7 +19,7 @@ import Combine
 ///   棚そのものの決めごとなのでDB(BookLibrary)に持つ(全ウインドウ共通。setPinnedCollection)。
 /// - 件数・階層の上限は無い(ライブラリ → コレクション → 本の2段で固定)。
 ///
-/// ■ SwiftDataの約束事(docs/06・CLAUDE.md)
+/// ■ SwiftDataの約束事(docs/06・.claude/rules/persistence-and-saved-data.md)
 /// - `#Predicate`での絞り込みフェッチは使わない。絞り込み無しで全件取得してSwift側で振り分ける
 ///   (LayoutStore.bookLayoutSettings(forBookID:)のコメント参照。絞り込みフェッチが誤って
 ///   0件を返す事象を踏んでいる)。
@@ -78,7 +78,7 @@ final class CollectionStore: ObservableObject {
     let existenceTurns = ReadTurns<Bool>()
     /// 画面で選んだ自動登録フォルダと同期の書き込み。どの入り口(設定の面・「コレクションの管理」の「変更…」)からも、選んだ順にここへ並べる
     /// ―― 画面ごとに列を持つと、応答の遅いフォルダが、別の入り口で後から選んだものを上書きする。
-    let folderChanges = SerialWork()
+    let folderChanges = SerialWork(counting: .save)
 
     /// ライブラリ機能が有効か(環境設定「ライブラリを有効にする」。AppStores.init)。OFFの間は**実体の存在確認を走らせない**
     /// ―― 登録した全冊のブックマーク解決と stat で、契機(起動・アクティブ化・ボリュームの着脱)のたびに走る、このストアでいちばん
@@ -902,7 +902,7 @@ final class CollectionStore: ObservableObject {
     ///   登録」。2026-10-04 の監査 X-8・決定 10 の (a))。開いている本の扱いは開いた時点で決まる(決定 16。`MangaBook.isInSecretFolder`)ので、
     ///   淡色の判定(`AppState.canAddCurrentBookToCollection`)と同じくその値で通す ―― 以前は淡色は開いた時点の値、拒否は今の一覧で、
     ///   開いた後にそのフォルダをシークレットフォルダへ足すと、押せるのに断られた。開かずに書く経路(ドロップ・本を追加・ファイル
-    ///   ブラウザ・サイドパネル)は渡さない(場所で決める。CLAUDE.md「Secret folders」)。
+    ///   ブラウザ・サイドパネル)は渡さない(場所で決める。.claude/rules/private-and-secret.md)。
     ///
     /// 1 冊ごとにファイルへ問い合わせるブロッキング I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7 ―― 以前は `@concurrent` で
     /// 協調スレッドプールの上を走り、応答しない共有の本を落とすとプールのスレッドを塞いだ)。
@@ -947,12 +947,12 @@ final class CollectionStore: ObservableObject {
 
     /// 登録済みの本を、その登録のブックマークを引き継いで別のコレクションへ足すための材料(ファイルには触らない。
     /// WelcomeDropHandling.addKnownBooks)。**シークレットフォルダの本は外す**(`makePendingItems` と同じ ―― 開かずに本の
-    /// パスを書く経路は、場所で決める。CLAUDE.md「Secret folders」)。アプリの一覧の写し(作り置きの照合役)で確かめる。
+    /// パスを書く経路は、場所で決める。.claude/rules/private-and-secret.md)。アプリの一覧の写し(作り置きの照合役)で確かめる。
     func pendingItems(reusing items: [CollectionItemRow]) -> [PendingItem] {
-        // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(CLAUDE.md「Secret folders」)。
+        // 何冊も続けて確かめるので、照合役を 1 回だけ取り出す(.claude/rules/private-and-secret.md)。
         let secretFolders = SecretFolderStore.currentAppWideMatcher
         // 手がかりは記録から 1 回の問い合わせで(窓口 C)。
-        let anchors = records.anchorsNow(for: items.map(\.bookID))
+        let anchors = records.anchors(for: items.map(\.bookID))
         return items.compactMap { item in
             guard !secretFolders.contains(path: item.bookID), let bookmark = anchors[item.bookID]?.bookmarkData else { return nil }
             return PendingItem(
@@ -1005,7 +1005,7 @@ final class CollectionStore: ObservableObject {
     /// 足す本の行を決める(書かない。createCollection/addが共有する)。`existing` はそのコレクションに今ある本。
     private func plannedItems(_ items: [PendingItem], collectionID: UUID, existing: [CollectionItemRow]) -> PlannedItems {
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
-        var present = PresentBooks(existing, anchors: records.anchorsNow(for: existing.map(\.bookID)))
+        var present = PresentBooks(existing, anchors: records.anchors(for: existing.map(\.bookID)))
         var planned = PlannedItems()
         var nextSortOrder = existing.count
 
@@ -1189,6 +1189,37 @@ final class CollectionStore: ObservableObject {
         if syncs { scheduleExistenceRefresh() }
     }
 
+    /// 画面で選んだ自動登録フォルダと同期を、選んだ順に書き、走査を予約する(設定の面と「コレクションの管理」の「変更…」)。変わっていなければ
+    /// 何もしない。
+    ///
+    /// フォルダは実体のパスにしてから書く(`AutoFolder`。リンクを解くのでメインの外で)。同期の印は同じ回に書く ―― 実体のパスになる前の
+    /// フォルダで同期を始めない。走査を直後に予約するのは、指定した瞬間にそのフォルダの本が入ってほしいため(次にアプリがアクティブになるまで
+    /// 何も起きないと、設定が効いているのか分からない)。
+    /// - Parameters:
+    ///   - folder: nil なら今のまま。`.some(nil)` は外す。
+    ///   - syncs: nil なら今のまま。
+    ///   - prepare: 順番が来てから、書く前にすること(選んだフォルダの許可を預ける)。
+    @discardableResult
+    func changeAutoFolder(
+        of id: UUID, to folder: URL?? = nil, syncs: Bool? = nil, scanner: CollectionAutoFolderScanner,
+        after prepare: @escaping @MainActor () async -> Void = {}
+    ) -> Task<Void, Never> {
+        folderChanges.add {
+            await prepare()
+            // 選んだ、今と違うフォルダの実体のパス。変えないフォルダは書かない ―― 実体のパスを待つ間に変わったフォルダを、古い方へ戻さない。
+            var canonical: AutoFolder?
+            if let folder = folder ?? nil, let current = self.collection(withID: id),
+               PlaceKey(folder) != current.autoFolderPath.map(PlaceKey.init(path:)) { canonical = await .canonical(folder) }
+            // 待つ間にコレクションが消えていれば何もしない。
+            guard let before = self.collection(withID: id) else { return }
+            if canonical != nil || folder == .some(nil) { self.setAutoFolder(canonical, for: before) }
+            // 待つ間に一覧のスイッチで変えた同期を戻さないよう、引き直した値から決める。フォルダを外したら、同期も外す。
+            guard let current = self.collection(withID: id) else { return }
+            self.setAutoFolderSyncs((syncs ?? current.autoFolderSyncs) && current.autoFolderPath != nil, for: current)
+            if self.collection(withID: id) != before { scanner.scheduleScan() }
+        }
+    }
+
     /// アプリの中での移動・名前の変更に、自動登録フォルダを付いていかせる(2026-09-22 の監査。以前は付け替える先が無く、
     /// ファイルブラウザで自動登録フォルダの名前を変えると、自動登録が黙って止まった ―― .claude/plans/fs-ui-consistency-audit.md の M4)。
     /// ライブラリ機能が OFF でも付け替える(設定を正しく保つ仕事。AppStores.init の決まり)。
@@ -1340,19 +1371,13 @@ final class CollectionStore: ObservableObject {
         guard isLibraryFeatureEnabled, !didRelease else { return }
         existenceTurns.start(true) { [weak self] in
             guard let self else { return }
-            // メインアクターにいるうちに、確かめに要る値(UUIDとData)だけを写し取る。
-            // 手がかりは記録から 1 回の問い合わせで(窓口 C)。記録にブックマークの無い本は記録したパスで見る。
-            let items = allItems()
-            let anchors = records.anchorsNow(for: items.map(\.bookID))
-            let probes = items.map {
-                BookLocationResolver.Probe(
-                    itemID: $0.id, bookmark: anchors[$0.bookID]?.bookmarkData, recordedPath: $0.bookID,
-                    volumeUUID: anchors[$0.bookID]?.fileNodeIdentifier?.volumeUUID
-                )
-            }
+            // メインアクターにいるうちに、確かめに要る値だけを写し取る。
+            let items = allItems().map { (id: $0.id, bookID: $0.bookID) }
+            let materials = await StoredBookLocator.materials(forBookIDs: items.map(\.bookID), records: records)
+            guard !Task.isCancelled else { return }
             // 同期しているコレクションのフォルダ(パスと、フォルダの設定の控えのブックマーク ―― SyncFolderStatus)。
             // 記録したボリュームはフォルダの記録(窓口 C)から 1 回の問い合わせで。
-            let recordedFolderVolumes = records.anchorsNow(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
+            let recordedFolderVolumes = records.anchors(for: allCollections().filter(\.isSynced).compactMap(\.autoFolderPath))
             let syncFolders: [UUID: SyncFolderProbe] = Dictionary(
                 allCollections().compactMap { collection -> (UUID, SyncFolderProbe)? in
                     guard collection.isSynced, let path = collection.autoFolderPath else { return nil }
@@ -1361,7 +1386,7 @@ final class CollectionStore: ObservableObject {
                         path: path, recordedVolume: recordedFolderVolumes[path]?.mountVolume,
                         isAccessible: self.syncFolderIsAccessible(normalized), bookmark: self.syncFolderBookmark(normalized)))
                 }, uniquingKeysWith: { first, _ in first })
-            guard !probes.isEmpty || !syncFolders.isEmpty else {
+            guard !items.isEmpty || !syncFolders.isEmpty else {
                 if !locationByItemID.isEmpty { locationByItemID = [:] }
                 if !fileDatesByItemID.isEmpty { fileDatesByItemID = [:] }
                 publishSyncAttention(folderStatuses: [:])
@@ -1370,20 +1395,12 @@ final class CollectionStore: ObservableObject {
             // 確かめ(ブックマークの解決・日付の読み取り)はブロッキングする I/O なので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は
             // `Task.detached` で、アクティブ化・ボリュームの着脱のたびに、応答しない共有の本があると協調スレッドプールのスレッドを冊数 ×
             // 30 秒塞いだ)。取り消し(ライブラリ機能を OFF にした)は FileSystem が中の旗へ橋渡しする。
-            // マウント中のボリュームは1回だけ数えて使い回す(本ごとに数え直すと、
-            // 数百冊の棚でマウント一覧の問い合わせがそのぶん繰り返される)。
-            let volumes = ItemStatus.Volumes.current()
-            let books = await FileSystem.each(probes, at: \.recordedPath, urgency: .soon) { probe, access -> (BookLocation, BookFileDates?)? in
-                let status = BookLocationResolver.status(of: probe, volumes: volumes, access: access)
-                guard status != .notResponding else { return nil }
-                let location = BookLocationResolver.location(for: status)
+            let books = await StoredBookLocator.check(materials, urgency: .soon) { _, status, access -> BookFileDates? in
                 // 実体に届いた本だけ、ついでに作成日・変更日を読む(fileDatesByItemIDのコメント)。
-                // 読むのは属性だけだが、サンドボックスの外の本なのでスコープを開けてから。
-                guard let url = location.url else { return (location, nil) }
-                let scope = FileSystem.beginAccess(url)
-                defer { scope.end() }
-                return (location, BookFileDates.read(at: url, access: access))
+                status.usableURL.flatMap { BookFileDates.read(at: $0, access: access) }
             }
+            // マウント中のボリュームは1回だけ数えて、フォルダの確かめで使い回す。
+            let volumes = ItemStatus.Volumes.current()
             let folders = Array(syncFolders)
             // 様子と、在るのを見た同期フォルダのうちボリュームをまだ記録していないものの同定(フォルダの記録の `mountVolume`)。
             let statuses = await FileSystem.each(folders, at: \.value.path, urgency: .soon) { entry, access -> (SyncFolderStatus, String?) in
@@ -1397,10 +1414,10 @@ final class CollectionStore: ObservableObject {
             // 応答しなかった本・フォルダは、前に分かっていた様子のまま。
             var result: [UUID: BookLocation] = [:]
             var dates: [UUID: BookFileDates] = [:]
-            for (probe, answer) in zip(probes, books) {
-                let known = answer ?? nil
-                result[probe.itemID] = known?.0 ?? self.locationByItemID[probe.itemID]
-                dates[probe.itemID] = known == nil ? self.fileDatesByItemID[probe.itemID] : known?.1
+            for (item, answer) in zip(items, books) {
+                let isKnown = answer.status != .notResponding
+                result[item.id] = isKnown ? BookLocationResolver.location(for: answer.status) : self.locationByItemID[item.id]
+                dates[item.id] = isKnown ? answer.value : self.fileDatesByItemID[item.id]
             }
             var folderStatuses: [UUID: SyncFolderStatus] = [:]
             var folderVolumes: [UUID: String] = [:]
@@ -1409,7 +1426,7 @@ final class CollectionStore: ObservableObject {
                     : self.missingSyncFolderCollectionIDs.contains(id) ? .missing : .unknown)
                 folderVolumes[id] = answer?.1
             }
-            let recordedPaths = Dictionary(probes.map { ($0.itemID, $0.recordedPath) }, uniquingKeysWith: { first, _ in first })
+            let recordedPaths = Dictionary(items.map { ($0.id, $0.bookID) }, uniquingKeysWith: { first, _ in first })
             let fileDates = dates
             //
             // **確かめ始めた時点のパス(`recordedPaths`)と今の `bookID` が違う項目は知らせない**(2026-09-22 の監査): 確かめている
@@ -1453,18 +1470,8 @@ final class CollectionStore: ObservableObject {
             // 在るのを初めて見た同期フォルダのボリュームを、フォルダの記録(窓口 C の `mountVolume`、札 `.folderSetting`)に書く。
             // 記録がもう値を持てば変えない(確かめる前に読んだ値が nil だったものだけが来る)。
             // 画面に出る値ではないので、保存だけして知らせは出さない。
-            // - Parameter volumes: フォルダのパス → ボリューム。
-            do {
-                let volumes = foundVolumes
-                if !volumes.isEmpty {
-                    let known = self.records.anchorsNow(for: Array(volumes.keys))
-                    var entries: [String: BookRowAnchors?] = [:]
-                    for (path, volume) in volumes where known[path]?.mountVolume == nil {
-                        entries[path] = BookRowAnchors(mountVolume: volume)
-                    }
-                    if !entries.isEmpty { self.records.register(entries, owner: .folderSetting, recording: .kept) }
-                }
-            }
+            self.records.register(
+                foundVolumes.mapValues { BookRowAnchors(mountVolume: $0) }, owner: .folderSetting, recording: .kept, precedence: .recorded)
             self.publishSyncAttention(
                 folderStatuses: folderStatuses.filter { current.contains($0.key) })
         }
@@ -1490,7 +1497,7 @@ final class CollectionStore: ObservableObject {
     /// 同期フォルダの設定の控えのブックマーク(パス → ブックマーク。AppStores が `FolderSettingBookmarks` から渡す)。
     /// 無ければ、そのフォルダが見つからなくても、動いたのか消えたのかを見分けられない(SyncFolderStatus.unknown)。
     var syncFolderBookmark: (String) -> Data? = { _ in nil }
-    /// 同期フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
+    /// 自動登録フォルダを読む許可があるか(パス → 許可。AppStores が `FolderAccessStore.isPathCovered` を渡す)。
     var syncFolderIsAccessible: (String) -> Bool = { _ in true }
 
     /// 同期フォルダが見つからないコレクション(確認の一覧に削除の候補として並べる)。
@@ -1934,7 +1941,7 @@ final class CollectionStore: ObservableObject {
         var shortfalls: [DataUndoShortfall] = []
         // 識別子は記録から 1 回の問い合わせで(窓口 C)。
         let collectionIDs = Set(record.items.compactMap(\.collectionID))
-        let anchors = records.anchorsNow(
+        let anchors = records.anchors(
             for: record.items.map(\.bookID) + collectionIDs.flatMap { itemsOf($0).map(\.bookID) })
         for snapshot in record.items {
             guard item(withID: snapshot.id) == nil else { continue }
@@ -2071,6 +2078,6 @@ final class CollectionStore: ObservableObject {
         // 値は同じまま)。「何かが変わった」ことだけを表す通し番号を進めて描き直させる
         // (MenuBarMenuRefresher.revisionと同じ手。値そのものは誰も読まない)。
         revision &+= 1
-        SavedDataChange(bookIDs: bookID.map { [$0] }, isCoverResult: isCoverResult).post(.collectionsDidChange, from: nil)
+        SavedDataChange(bookIDs: bookID.map { [$0] }, isCoverResult: isCoverResult).post(.collectionsDidChange, from: self)
     }
 }

@@ -12,8 +12,8 @@ import SwiftData
 ///   ブックマークを持たない記録(読書位置だけの本)は追えない。
 /// - コレクションの本は、ライブラリ機能が ON ならコレクションの実在確認(`CollectionStore.foundMoves`)が同じことを
 ///   するので、ここでは見ない(全冊のブックマークを 2 度解決しない)。
-/// - 繋がっていないボリュームの本は見ない。判定は `VolumeTable` だけで、ファイルシステムには触らない。以前は `/Volumes/<名前>` の `fileExists` をメインで本ごとに
-///   呼んでいて、切れたネットワークの共有があると起動が固まりえた(2026-09-22 の監査)。
+/// - 外してあるボリュームの本は付け替えない(今の場所が見つからない。裏の解決は繋ぎに行かない)。名前を変えたボリュームの本は、ほかの
+///   移動と同じく付け替える(2027-01-01、利用者の決定。以前はボリュームの名前を見て先に外し、開くまで古い場所のまま残った)。
 /// - ゴミ箱の中へ移った本は付け替えない(`locateAtRecordedPath` が「無い」にする)。
 /// - 付け替えはアプリの中での移動・改名と同じ `BookRecordRelocator`。
 @MainActor
@@ -28,17 +28,13 @@ enum ExternalMoveSweeper {
             metadataStore: metadataStore, bookmarkStore: bookmarkStore, layoutStore: layoutStore,
             collectionStore: collectionStore, records: records))
         if skipsCollectionBooks { known.subtract(collectionStore.allRegisteredBookIDs()) }
-        let probes = BookExistenceProbe.make(bookIDs: known.sorted(), records: metadataStore.records, folderAccess: folderAccess)
-            .filter { !$0.bookmarkCandidates.isEmpty }
+        let probes = await BookExistenceProbe.make(bookIDs: known.sorted(), records: metadataStore.records, folderAccess: folderAccess)
+            .filter { !$0.material.bookmarks.isEmpty }
         guard !probes.isEmpty else { return [] }
-        // ブックマークの解決は FileSystem の上で(CLAUDE.md の FileSystem の約束。以前は Task.detached。2026-10-05 の効率の監査)。
-        let volumes = ItemStatus.Volumes.current()
-        return await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access -> FileSystemChange.Relocation? in
-            // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
-            guard !volumes.mounts.isOnDisconnectedVolume(URL(fileURLWithPath: probe.bookID, isDirectory: false)),
-                  let movedTo = probe.movedDestination(volumes: volumes, access: access) else { return nil }
-            return .init(from: access.fileURL(path: probe.bookID), to: access.fileURL(path: movedTo))
-        }.compactMap { $0 ?? nil }
+        // 動いていない本の中は読まない(`movedDestination` のコメント。答えは `locateAtRecordedPath().movedTo` と同じ)。
+        return await BookExistenceProbe.check(probes) { $0.movedDestination($1, access: $2) }.compactMap { bookID, movedTo in
+            movedTo.map { .init(from: URL(filePath: bookID), to: URL(filePath: $0)) }
+        }
     }
 
     /// ビューアで開いている本(とその中・その上のフォルダ)に当たる付け替えを外す(2026-09-22 の監査)。

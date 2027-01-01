@@ -1,4 +1,6 @@
+import AVFoundation
 import CoreGraphics
+import Combine
 import Foundation
 import Testing
 import UniformTypeIdentifiers
@@ -7,9 +9,9 @@ import UniformTypeIdentifiers
 
 /// ファイルブラウザの動画の絵(段階 7b。Services/FileBrowserThumbnails/)。
 ///
-/// 実物の作り方(QuickLook・VideoToolbox)は、結果が入っている QuickLook 拡張と実物の動画に左右されるので自動テストの
+/// 実物の作り方のうち QuickLook・再タグ付け・Media Extensions(QLVideo)は、結果が入っている QuickLook 拡張と実物の動画に左右されるので自動テストの
 /// 対象にしない(qooLibrary と同じ方針。実機で確かめる)。ここで固定するのは、形式の見分け方・寸法の読み方・作り方の
-/// 並び・提供役と先に作る役の決まりごと。作り方は作り物(`ScriptedVideoLoader`)に差し替える。
+/// 並び・提供役と先に作る役の決まりごとと、AVFoundation で直接作る絵(OS のデコーダで読める合成の mp4 だけ)。作り方は作り物(`ScriptedVideoLoader`)に差し替える。
 ///
 /// **拡張子は必ず mp4 を使う。** mkv の `.movie` への準拠は、mkv を扱うアプリが入っているかで変わる(qooLibrary の CI で落ちた)。
 @MainActor
@@ -134,7 +136,7 @@ struct FileBrowserVideoThumbnailTests {
 
     // MARK: - 作り方の並び
 
-    @Test("最初にできた作り方で止まる。できなければ次を試す。既定は QuickLook → 再タグ付け")
+    @Test("最初にできた作り方で止まる。できなければ次を試す。既定は 直接 → QuickLook → 再タグ付け")
     func compositeOrder() async {
         let url = URL(fileURLWithPath: "/nonexistent/clip.mp4")
         let first = ScriptedVideoLoader { _ in nil }
@@ -147,9 +149,121 @@ struct FileBrowserVideoThumbnailTests {
         #expect(third.calls.isEmpty)
 
         let loaders = CompositeVideoThumbnailLoader().loaders
-        #expect(loaders.count == 2)
-        #expect(loaders.first is QuickLookVideoThumbnailLoader)
+        #expect(loaders.count == 3)
+        #expect(loaders.first is AssetVideoThumbnailLoader)
+        #expect(loaders[1] is QuickLookVideoThumbnailLoader)
         #expect(loaders.last is RetaggedHEVCThumbnailLoader)
+    }
+
+    // MARK: - AVFoundation で直接作る
+
+    @Test("絵にする場面は 10 秒と尺の半分の早いほう。尺が分からなければ先頭", arguments: [
+        (1.0, 0.5), (3.0, 1.5), (8.0, 4.0), (20.0, 10.0), (300.0, 10.0), (0.0, 0.0), (Double.nan, 0.0),
+    ])
+    func pictureTimeMatchesTheSystem(_ duration: Double, _ expected: Double) {
+        let time = duration.isNaN ? CMTime.indefinite : CMTime(seconds: duration, preferredTimescale: 600)
+        #expect(VideoThumbnailer.pictureTime(duration: time).seconds == expected)
+    }
+
+    @Test("表示の縦横比で、上下左右を保って作る(横長・縦長・画素が正方形でない)", arguments: [
+        (320, 180, 1, 1, 128, 72), (180, 320, 1, 1, 72, 128), (720, 480, 32, 27, 128, 72),
+    ])
+    func assetLoaderKeepsDisplayAspect(_ w: Int, _ h: Int, _ parH: Int, _ parV: Int, _ shownW: Int, _ shownH: Int) async throws {
+        let temporary = try TemporaryDirectory("video-asset")
+        let url = temporary.file("clip.mp4")
+        try await Self.writeVideo(to: url, width: w, height: h, pixelAspect: (parH, parV))
+        let image = try #require(await AssetVideoThumbnailLoader().makeThumbnail(for: url, maxPixelSize: 128))
+        #expect(abs(image.width - shownW) <= 1)
+        #expect(abs(image.height - shownH) <= 1)
+        // 左上の 4 分の 1 だけ赤い絵。
+        #expect(Self.isRed(image, x: 0.1, y: 0.1))
+        #expect(!Self.isRed(image, x: 0.9, y: 0.1))
+        #expect(!Self.isRed(image, x: 0.1, y: 0.9))
+    }
+
+    @Test("埋め込みのカバー画像があれば、場面ではなくそれを使う")
+    func assetLoaderPrefersEmbeddedArtwork() async throws {
+        let temporary = try TemporaryDirectory("video-artwork")
+        let url = temporary.file("clip.mp4")
+        let artwork = try #require(ImageDecoder.pngData(from: PageImageFactory.cgImage(number: 5)))
+        try await Self.writeVideo(to: url, width: 320, height: 180, artwork: artwork)
+        let image = await AssetVideoThumbnailLoader().makeThumbnail(for: url, maxPixelSize: 128)
+        let covers = AVMetadataItem.metadataItems(
+            from: try await AVURLAsset(url: url).load(.metadata), filteredByIdentifier: .iTunesMetadataCoverArt)
+        #expect(covers.count == 1, "試験の動画にカバー画像が入っている")
+        // 大きさで見分ける(カバーは 8×12、場面は 128×72)。
+        #expect(image?.width == PageImageFactory.width)
+        #expect(image?.height == PageImageFactory.height)
+    }
+
+    @Test("別の形式の拡張子を名乗る動画も、実体の形式で読む。動画でなければ nil")
+    func mislabeledVideoIsReadAsItsRealFormat() async throws {
+        let temporary = try TemporaryDirectory("video-mislabeled")
+        let url = temporary.file("clip.mkv")
+        try await Self.writeVideo(to: temporary.file("clip.mp4"), width: 320, height: 180)
+        try FileManager.default.moveItem(at: temporary.file("clip.mp4"), to: url)
+        let image = try #require(await AssetVideoThumbnailLoader().makeThumbnail(for: url, maxPixelSize: 128))
+        #expect(image.width == 128)
+        #expect(image.height == 72)
+        #expect(Self.isRed(image, x: 0.1, y: 0.1))
+
+        let broken = temporary.file("broken.mkv")
+        try Data(Self.realISOBMFFHeader).write(to: broken)
+        #expect(await AssetVideoThumbnailLoader().makeThumbnail(for: broken, maxPixelSize: 128) == nil)
+    }
+
+    /// 左上の 4 分の 1 だけ赤い、2 秒の H.264 の mp4。**メインの外で書く**(符号化の用意がメインを塞ぐと、同時に走る画面のテストの
+    /// 焦点の受け渡しを邪魔しうる)。
+    @concurrent nonisolated private static func writeVideo(
+        to url: URL, width: Int, height: Int, pixelAspect: (Int, Int) = (1, 1), artwork: Data? = nil
+    ) async throws {
+        // カバー画像は `.m4v` で書く。`.mp4` は、OS によって iTunes の形(`covr`)で入らない。入れ物はどちらも ISO。
+        let writer = try AVAssetWriter(url: url, fileType: artwork == nil ? .mp4 : .m4v)
+        if let artwork {
+            let item = AVMutableMetadataItem()
+            item.identifier = .iTunesMetadataCoverArt
+            item.dataType = kCMMetadataBaseDataType_PNG as String
+            item.value = artwork as NSData
+            writer.metadata = [item]
+        }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoPixelAspectRatioKey: [
+                AVVideoPixelAspectRatioHorizontalSpacingKey: pixelAspect.0, AVVideoPixelAspectRatioVerticalSpacingKey: pixelAspect.1,
+            ],
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: nil)
+        writer.add(input)
+        #expect(writer.startWriting())
+        writer.startSession(atSourceTime: .zero)
+        var created: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &created)
+        let buffer = try #require(created)
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let context = try #require(CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer), width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        ))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: height / 2, width: width / 2, height: height / 2))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        for frame in 0..<4 {
+            #expect(await eventuallyHere { input.isReadyForMoreMediaData })
+            #expect(adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 2)))
+        }
+        input.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 1))
+        await writer.finishWriting()
+        #expect(writer.status == .completed)
+    }
+
+    /// 絵の中の位置(左上が原点、0〜1)が赤いか。
+    private static func isRed(_ image: CGImage, x: Double, y: Double) -> Bool {
+        let pixel = PixelGrid.pixels(of: image).rgb(Int(Double(image.width) * x), Int(Double(image.height) * y))
+        return pixel.0 > 150 && pixel.2 < 100
     }
 
     // MARK: - 種類
@@ -227,8 +341,7 @@ struct FileBrowserVideoThumbnailTests {
                 dependencies: .init(
                     diskCache: disk, loader: loader, isRemote: isRemote, isDataless: isDataless,
                     protectedPrefixes: protectedPrefixes, formatFailureThreshold: 3
-                ),
-                debounce: .zero
+                )
             )
         }
 
@@ -312,8 +425,7 @@ struct FileBrowserVideoThumbnailTests {
                 dependencies: .init(
                     diskCache: cache, loader: fixture.loader, isRemote: { _ in false }, isDataless: { _, _ in false },
                     protectedPrefixes: [], formatFailureThreshold: 3
-                ),
-                debounce: .zero
+                )
             )
             return try #require(await sweep(warmer, roots: [fixture.root]))
         }
@@ -410,8 +522,7 @@ struct FileBrowserVideoThumbnailTests {
             dependencies: .init(
                 diskCache: gated.disk, loader: GatedVideoLoader(gate: gate, wrapped: gated.loader),
                 isRemote: { _ in false }, isDataless: { _, _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
-            ),
-            debounce: .zero
+            )
         )
         stopping.update(roots: [gated.root], isEnabled: true)
         await gate.waitUntilFirstCall()
@@ -419,6 +530,49 @@ struct FileBrowserVideoThumbnailTests {
         gate.open()
         await stopping.awaitCurrentSweep()
         #expect(gated.loader.calls.map(\.lastPathComponent) == ["a.mp4"])
+    }
+
+    @Test("先に作る役: 回っている間に対象が続けて変わっても、前の回が終わってから次を始め、最後の対象だけを回る")
+    func warmerSweepsOneAtATimeAndEndsWithTheLastRoots() async throws {
+        let fixture = try warmerFixture("warm-serial")
+        for name in ["first/a.mp4", "skipped/b.mp4", "last/c.mp4"] { try fixture.video(name) }
+        let gate = VideoLoaderGate()
+        let warmer = FileBrowserVideoThumbnailWarmer(dependencies: .init(
+            diskCache: fixture.disk, loader: GatedVideoLoader(gate: gate, wrapped: fixture.loader),
+            isRemote: { _ in false }, isDataless: { _, _ in false }, protectedPrefixes: [], formatFailureThreshold: 3
+        ))
+        func roots(_ name: String) -> [URL] { [fixture.root.appendingPathComponent(name)] }
+        warmer.update(roots: roots("first"), isEnabled: true)
+        await gate.waitUntilFirstCall()
+        warmer.update(roots: roots("skipped"), isEnabled: true)
+        warmer.update(roots: roots("last"), isEnabled: true)
+        // 止めた回が降りるまで、後の 2 回は列で待つ。
+        #expect(warmer.sweeps.tasks.count == 3)
+        gate.open()
+        await warmer.awaitCurrentSweep()
+        #expect(fixture.loader.calls.map(\.lastPathComponent) == ["a.mp4", "c.mp4"])
+        #expect(warmer.lastReport?.generated.map(\.lastPathComponent) == ["c.mp4"])
+    }
+
+    @Test("先に作る役: 起動してから最初のウインドウが見えるまで始めず、見えたらよく使う項目の中を作る")
+    func warmerStartsWhenTheFirstWindowIsShown() async throws {
+        let fixture = try warmerFixture("warm-launch")
+        try fixture.video("a.mp4")
+        let suite = PreferencesSuite()
+        let favorites = FavoriteLocationStore(defaults: suite.defaults)
+        favorites.add(fixture.root)
+        let preferences = suite.makePreferences()
+        preferences.fileBrowserFeatureEnabled = true
+        preferences.fileBrowserVideoThumbnailsEnabled = true
+        preferences.fileBrowserThumbnailCacheEnabled = true
+        let warmer = fixture.warmer()
+        let hasShownWindow = LaunchCoordinator().hasShownWindow
+        warmer.connect(favorites: favorites, preferences: preferences, after: hasShownWindow)
+        #expect(warmer.sweeps.isEmpty)
+        hasShownWindow.send(true)
+        #expect(!warmer.sweeps.isEmpty)
+        await warmer.awaitCurrentSweep()
+        #expect(warmer.lastReport?.generated.map(\.lastPathComponent).contains("a.mp4") == true)
     }
 }
 

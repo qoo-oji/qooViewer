@@ -488,14 +488,14 @@ struct DataUndoTests {
         let (old, new) = (temporary.file("a.cbz"), temporary.file("b.cbz"))
         try Data().write(to: old)
         await store.recordInBackground(url: old).value
-        let bookmark = records.anchorsNow(for: [old.path])[old.path]?.bookmarkData
+        let bookmark = records.anchors(for: old.path)?.bookmarkData
         let stack = DataUndoStack()
 
         DataUndoStack.removeAllHistory(in: store, recordingOn: stack)
         try postMove(old, new)
         stack.undo()
         #expect(store.entries.map(\.path) == [new.path])
-        #expect(bookmark != nil && records.anchorsNow(for: [new.path])[new.path]?.bookmarkData == bookmark)
+        #expect(bookmark != nil && records.anchors(for: new.path)?.bookmarkData == bookmark)
         stack.redo()
         #expect(store.entries.isEmpty)
     }
@@ -516,7 +516,7 @@ struct DataUndoTests {
         let itemID = try #require(store.items(in: collection).first).id
         await store.settleExistenceRefresh()
         #expect(store.cachedLocation(for: try #require(store.item(withID: itemID)))?.exists == true)
-        let bookmark = store.records.anchorsNow(for: [book.path])[book.path]?.bookmarkData
+        let bookmark = store.records.anchors(for: book.path)?.bookmarkData
         let stack = DataUndoStack()
 
         switch kind {
@@ -540,7 +540,7 @@ struct DataUndoTests {
         #expect(restored.bookID == movedBook.path)
         #expect(restored.title == "book-b")
         // 手がかりの記録も引ける。覚えていた古い場所は戻さない(同期の確認が「フォルダの外」と読む)。
-        #expect(bookmark != nil && store.records.anchorsNow(for: [movedBook.path])[movedBook.path]?.bookmarkData == bookmark)
+        #expect(bookmark != nil && store.records.anchors(for: movedBook.path)?.bookmarkData == bookmark)
         #expect(store.cachedLocation(for: restored) == nil)
         if kind != "items" {
             #expect(PlaceKey(path: try #require(store.collection(withID: collection.id)?.autoFolderPath)) == PlaceKey(movedShelf))

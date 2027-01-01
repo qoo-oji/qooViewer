@@ -182,18 +182,17 @@ struct BookRecordRelocatorTests {
         #expect(library.collections.allRegisteredBookIDs() == [moved.path])
         let item = try #require(library.collections.allItems().first)
         // 手がかりは項目ごとの記録(窓口 C)。移した先で取り直したものに置き換わる。
-        let anchors = try #require(library.collections.records.anchorsNow(for: [moved.path])[moved.path])
+        let anchors = try #require(library.collections.records.anchors(for: moved.path))
         let after = try #require(anchors.fileNodeIdentifier)
         #expect(after != before)
         #expect(after == FileNodeIdentifier.current(for: moved))
         // ブックマークが記録に付いていること自体を確かめる(無いと記録したパスで判定され、移った先を追えない)。
         #expect(anchors.bookmarkData != nil)
         let location = BookLocationResolver.resolve(
-            .init(itemID: item.id, bookmark: anchors.bookmarkData, recordedPath: item.bookID,
-                  volumeUUID: after.volumeUUID),
+            .init(bookID: item.bookID, bookmarks: [anchors.bookmarkData].compactMap(\.self), identifier: after),
             mountedVolumeUUIDs: ItemStatus.Volumes.current().mountedVolumeUUIDs)
         #expect(location.exists, "移した先の本が棚で見つからない扱いになった")
-        #expect(library.collections.records.anchorsNow(for: [book.path]).isEmpty, "古いパスの記録が残った")
+        #expect(library.collections.records.anchors(for: [book.path]).isEmpty, "古いパスの記録が残った")
     }
 
     @Test("別ボリュームの同じ行き先へ 2 冊の記録が来ても、付け替えは終わる(古いパスの名前順で先の 1 冊が移る)")

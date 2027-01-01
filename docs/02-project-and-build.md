@@ -31,8 +31,9 @@ qooViewer/
 ├── scripts/release/              配る .app の検品・Sparkle の appcast の作成・公開後の確かめ(手元。下記「リリース」)
 ├── scripts/dev/                  開発の道具(Debug の制御口・計画の表・ライセンス文・禁止語リスト・git hook の導入など)
 ├── scripts/ledger/               資源アクセス台帳(手元だけ。→ 16)
-├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「CI」)
+├── scripts/git-hooks/            個人情報の流出を止める git hook(下記「個人情報の検査」)
 ├── docs/                         この仕様書
+├── .claude/                      AI アシスタント向け: skills/(作業の手順)・rules/(領域ごとの決まり)・notes/(決まりの理由と実測)・plans/(計画と記録)
 ├── README.md / MANUAL.md / CHANGELOG.md / LICENSE(MIT) / CLAUDE.md
 ├── .gitattributes                pbxproj と xcstrings は `-text merge=binary`、MANUAL/CHANGELOG は linguist-documentation
 └── .gitignore                    Local.xcconfig、DerivedData など
@@ -49,8 +50,7 @@ Swift のコードは、アプリ本体が約 15 万行、テストを含める�
 
 ## ビルド
 
-GUI アプリなので、確かめ方の中心は Xcode で `Cmd+R` して動かすことです
-(→ [12](12-verification-and-debugging.md))。UI を伴わない経路は `qooViewerTests` の単体テストで確かめます(下記)。
+GUI アプリなので、確かめ方の中心は Xcode で `Cmd+R` して動かすことです。UI を伴わない経路は `qooViewerTests` の単体テストで確かめます(下記)。
 
 **配布するビルドは Xcode 27(macOS 27 SDK)で作ります**(2026-09-16 に Xcode 26.6 から移行)。
 macOS 26 SDK で組んだアプリは macOS 27 で環境設定のポップアップが現在の値を出さなくなるためで、
@@ -63,8 +63,11 @@ Xcode 27 は macOS 26.6 以降・Apple シリコンで動き、最低動作 macO
 ```sh
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug build
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Release build
+# テスト。計測の組は分けて、後から 1 本ずつ流す(下の「テストの待ち方」)
 xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug \
-  -destination 'platform=macOS' test
+  -destination 'platform=macOS' $(scripts/test/timing-suites.sh skip) test
+xcodebuild -project qooViewer.xcodeproj -scheme qooViewer -configuration Debug \
+  -destination 'platform=macOS' -parallel-testing-enabled NO $(scripts/test/timing-suites.sh only) test-without-building
 ```
 
 依存パッケージは SwiftPM で自動解決されます(→ [11](11-forked-dependencies.md))。
@@ -80,7 +83,7 @@ Swift Testing の単体テストです(2026-09-05 追加)。アプリを TEST_HO
 EPUB / PDF の構造解決、書き出しのラウンドトリップ、そして**メモリ内の SwiftData の上で動かす
 保存データの取り込み**(段階 4。ストアはメインアクターの型なので、そこだけ `nonisolated` では
 ありません)を、下記のフィクスチャで通します。画面の自動操作(AX 経由)は再現性が低いので
-載せません(→ [12](12-verification-and-debugging.md))。
+載せません。
 
 suite の数は 270、テストは約 3,000 です(ほかに計測が 17 組・30 件。2026-12-30 時点)。以下は主なものです:
 
@@ -124,6 +127,8 @@ suite の数は 270、テストは約 3,000 です(ほかに計測が 17 組・3
 | `BookWindowSurfaceTests` / `BookWindowBehaviorTests` | **組み立てた本のウインドウ**(下の「画面を組み立てる試験」)―― 本の種類(フォルダ・書庫・章・StackNest・PDF・EPUB …)ごとに、サイドパネルの下段・ほかのモード・ツールバー・ページ一覧・題。章の追従、本を替える間に下段が消えないこと、パネルの隠し方、開けないファイル、シークレット |
 | `HomeSurfaceTests` | 組み立てたホーム ―― 3 つの機能の ON/OFF の 8 通りと途中の OFF、3 つの画面、ツリーのボリューム、インスペクタ、シークレット、小さいウインドウに収まること、本から戻ったときの位置 |
 | `ToolSurfaceTests` | 設定の全画面の項目の並び(**設定を足したらここも直す**)・面ごとの画面・選択肢の名前、道具のウインドウ、規則の画面の全項目、シートと吹き出し、1 冊の書き出しを最後まで、色・行き先のシート |
+| `TextEditingEndTests` | 焦点が入ったことが SwiftUI に伝わる前に欄を離れても、打った値を失わない。打ちかけのままウインドウを閉じると書き、アプリを終えると元の値が残る |
+| `SleepingDisplayWindowAnimationsTests` | ディスプレイが消えている間だけウインドウの動きを止め、点いたら戻す(消灯・点灯の知らせはテストが送る) |
 | `ViewerActionSurfaceTests` | 割り当てられる操作(`ViewerAction`)を本物のビューアで 1 つずつ動かした結果(**操作を足すと、結果を書くまでビルドが通らない**)、見開きの 1 ページずらしと右から左の向き |
 | `CoverOverrideControllerTests` / `SmallDecisionTableTests` | 表紙の指定・画像の指定・既定へ戻す・切り取るときに残す位置 / 新しいウインドウの種類、自動リネームの規則の並べ替え、規則を JSON で直す |
 | `SecretFolderTests` | シークレットフォルダの判定(中とサブフォルダ)・保存と付け替え・取り込みは足すだけ・保存データの JSON の往復・記録の残らない本になること(2026-10-03) |
@@ -131,7 +136,7 @@ suite の数は 270、テストは約 3,000 です(ほかに計測が 17 組・3
 | `BookPageListCacheEntryTests` / `ThumbnailDiskCacheTrimThresholdTests` / `TemporaryFileStoreStaleEntryTests`(`CacheHousekeepingTests.swift`) | 構造キャッシュの JSON(旧版含む)、刈り込みの境目、一時ファイルの残骸の判定 |
 | `ImageDecoderTests` / `ContrastCorrectorTests` | 対応形式・EXIF の回転・壊れた入力、カラー判定とオートレベル |
 | `DirectoryBrowserListingTests` / `DirectoryBrowserSortTests` / `SiblingFinderTests` / `FileNodeIdentifierTests`(`DirectoryBrowserTests.swift`) | 一覧と並べ替え(全順序)、`SiblingFinder`、`FileNodeIdentifier`(**ボリューム UUID が主・デバイス番号が控え**、補完の対象) |
-| `BookLocationTests` | 本が「いまどうなっているか」の判定 ―― 実体がある / **ボリュームは健在で消えている**(掃除の対象) / **ボリュームが未接続**(対象外) / ブックマークが使えず記録したパスにも無い(対象外。パスに在れば「ある」)、UUID を持たない古い行の見当のつけ方 |
+| `BookLocationTests` | 本が「いまどうなっているか」の判定 ―― 実体がある / **ボリュームは健在で消えている**(掃除の対象) / **ボリュームが未接続**(対象外) / ブックマークが使えず記録したパスにも無い(対象外。パスに在れば「ある」)、UUID を持たない古い行の見当のつけ方、候補のブックマークを順に試すこと |
 | `LibraryJSONSchemaTests` | 保存データの書き出し / 読み込みの往復と、版 2 のファイル |
 | `RemappableKeyTests` / `MouseTriggerTests`(`InputMappingTests.swift`) | `RemappableKey` / `MouseTrigger` の安定した識別子と判定 |
 | `AppLanguageTests` | `Locale.text(_:)` が**翻訳の選択まで**切り替えること |
@@ -191,7 +196,7 @@ deinit に任せられないのは、解放がメインスレッド以外で始�
 | `RecentFilesAndAccessTests` | 履歴(新しい順・重複除去・保持件数・新旧2形式への書き込み・一覧が空でも保存済みを消すこと・開けないときの理由と知らせ)と、フォルダのアクセス権(永続化・祖先/子孫の整理・区切り単位での配下判定・解決できない許可も一覧に出て取り消せること) |
 | `AppStateOpenTests` | 本を開く要求の受け口 ―― 表示と履歴、履歴に残さない要求、シークレットウインドウが履歴にも既存の行にも書かないこと、移動・リネームの追従、失敗時、画像の枚数の上限、スライドショーを次の本へ引き継ぐ指定(開いた本にだけ積まれ、受け取れば・指定の無い開き方で消える)、下調べ・兄弟探しを待つ間に開いた本を後から置き換えないこと(2026-10-04 の O-7) |
 | `BookOpeningCheckTests` | 本を開く前の確かめ(材料・1 冊ごとの答え・応答しない場所)、開けない理由の写し先と文、待つ間の札・中止・機能の OFF、新しいタブへの頼みが続けて 2 つとも残り頼んだ窓が閉じても残ること |
-| `BookLocatingTests`(2026-12-27) | 本を探して渡す(`BookOpening.locate`・`resolveForOpening`)―― Finder で動かした本をどの画面も動いた先で見つけること、確かめている間に動いた本の解き直し、見つからない本が混ざったときの理由の知らせ、履歴の行を消してよいとき(場所を読めない本・作業中・付け替え中は残す)、インスペクタの「見つかりません」の出し分け、ページの鍵で開く位置が決まること、1 万冊の時間の記録 |
+| `BookLocatingTests`(2026-12-27) | 本を探して渡す(`BookOpening.locate`・`resolveForOpening`)―― Finder で動かした本をどの画面も動いた先で見つけること、確かめている間に動いた本の解き直し、見つからない本が混ざったときの理由の知らせ、履歴の行を消してよいとき(場所を読めない本・作業中・付け替え中は残す)、インスペクタの「見つかりません」の出し分け、ページの鍵で開く位置が決まること、起動直後はフォルダの許可を待つこと、場所を読めない本を示すとき、名前を変えたボリュームの本を追うこと、1 万冊の時間の記録 |
 | `PendingBookOpensTests` | ブックマーク・レイアウトの編集ウインドウの「開く」が待つ仕事 ―― 置き換える「開く」同士は後が勝ち、新しいタブ・ウインドウへの「開く」は続けて頼んでも両方開き、ウインドウを閉じたらどれも開かない(2026-10-04 のレビューの RC-3) |
 | `MenuBarStateTests` | メニューバーへ出す値の写し(2026-10-04、監査の段 5)―― 編集メニューの文言は見開きの相方のブックマークも数え、サイドパネルの「+」の判定は起点のページだけ、ブックマーク一覧の作り直しの印が更新のたびに進むこと、本についての値はビューアに出ている本から作ること、削除の取り消しがファイルブラウザの画面で積んだかを覚えること |
 | `BookExportViewModelTests` | 書き出しの**前後** ―― 読み方向と見開き強制の優先順位(DB > 開いている本 > 既定)、鍵を持つ / 持たないブックマークの解決、出力先が元ファイルと同じでも書いている間ずっと元が生きていること、失敗とスキップで出力先に手を付けないこと、「キャンセル」がいま書いている本にも届き何も置かないこと(2026-10-04 の TW-4)、書き出しの最中に 2 本目を始めないこと(2026-10-05 の A5-1)、ページ一覧キャッシュを使わない指定(シークレットウインドウ)がカバー欄にも届くこと |
@@ -327,8 +332,8 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
   (`StackNestSessions.useConfigurationForTesting(_:under:)`・`NetworkVolumeReading.treatAsRemoteForTesting`)。表そのものを差し替える口は
   作らない(並行して走るテストが混ざる)。
 - **テストが加わってはいけないアプリで 1 つの帳簿**は `forCurrentProcess`(テストでは nil)で載せる(`MemoryUsageRegistry`)。帳簿その
-  もののテストは自分のインスタンスを作る。部品の帳簿(StackNestViewerKit の `StackNestProgressRegistry.shared`)は、作るときに登録簿を
-  渡せる(部品 0.2.0)ので、引数で渡す(`ViewerViewModel(stackNestProgressRegistry:)`。試験は `ViewerHarness` の登録簿)。
+  もののテストは自分のインスタンスを作る。終了の前に待つ仕事の帳簿もテストでは nil で、数えるのを見るテストは
+  自分のものを差し込む(`RunningWorkRegistry.$current.withValue`)。
 
 **確認のアラート・パネルの先とビープ**もテストから通せます(2026-10-11)。`SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [...]))`
 の中で入口を叩くと、`WindowSheet` は出す代わりに順に答え(ボタンの番号・選んだ URL・キャンセル)を返し、出したもの(見出し・
@@ -374,7 +379,7 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
 - **応答しない場所と、見切るまでの時計は `Support/StallTesting.swift` で作る**(`FileSystem.$stalling` に差し込む)。止める場所を名指しし、
   30 秒は待たずに `passStallLimit()` で過ぎたことにします。**時計を進めるのは、狙った待ちに入ったのを確かめてから**: 止まっている
   読み取りが無ければ、そのとき預かっている時計をすべて進めるので、先に走る別の読み取りまで見切られます(2026-12-30)。
-  製品の待ちの関数に締め切りを渡すときも同じ値を渡します(`flushAllBlocking(timeout: TestPatience.condition)`)。
+  製品の待ちの関数に締め切りを渡すときも同じ値を渡します。
   待ち合わせる口があるならそちらが先です(`settle()`・`CollectionCoverExtractor.waitUntilIdle()`・`SmartLibraryCatalog.waitForPendingSaves()` など)。
 - **それでも `Task.sleep` / `Task.yield` を書くときは、その行か直前の行に理由の印 `// 待ち: …` を付ける。** 印の種類:
   - 起きないこと ―― 何も起きないのを確かめる間(負荷が高いと誤って通ることはあっても、誤って落ちはしない)
@@ -430,18 +435,24 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
   (`AXUIElement`。相手が自分なので許可は要らない)で一度尋ね、中身は自分のプロセスの中のものを直にたどる(実測)。中身まで OS の口で
   読む形は捨てた: 画面がロックされている間はウインドウの識別子が伏せられ、席を外すと全部落ちた。
 - **必ずメインで読む**。自分のプロセスへの問い合わせは呼んだスレッドの上で答えられるので、裏で呼ぶと SwiftUI の錠とメインが待ち合って止まる(実測)。
+- **ウインドウは `close()` で畳む**。中で `window.toolbar = nil` にする ―― ツールバーにボタンがある画面は、閉じただけではツールバーの項目が
+  中身を持ち続け、ストアごと解放されない(実測 2027-01-01)。
 - スイッチ(`NSSwitch`)は読み上げからは押せず、`NSCollectionView` のアイコンは木に出ない(どちらも `views(_:)` で AppKit のビューを取って見る)。
 - 保存先・設定・知らせの箱は `AppStoresHarness` のもの。`ContentView(defaults:)` に渡した設定が、ウインドウが覚える値(ホームのモードなど)の
   保存先にもなる。表示言語は英語に決める(期待値は英語の文字で書く)。
 - テストホストが自分で開くウインドウは、これまでどおりコレクションの画面から始まり、ファイルブラウザ・スマートライブラリを動かさない
   (`ContentView.isTestHostWindow` ―― テスト中で、設定がアプリのもののときだけ)。
-- 見えないもの: 色・外観・重なり・動き、右クリックのメニュー、メニューバー。それは実機で見る([12](12-verification-and-debugging.md))。
+- 見えないもの: 色・外観・重なり・動き、右クリックのメニュー、メニューバー。それは実機で見る。
 
 ### テストと cfprefsd
 
 テスト用の suite は `TestDefaultsPool` が決まった名前(`qooViewerTests.pool.<n>`)で貸し出し、使い回します。
 `removePersistentDomain` は中身を消すだけで設定ファイルは残るので、テストごとに新しい名前を作ると
 Debug 版のコンテナにファイルがたまり続けます(約 4 万個たまっていた)。
+
+**番号が次のテストに貸されるのは、前に渡した設定(`UserDefaults`)が解放されてからです**(2027-01-01)。テストが終わっても、そのテストの
+ストアや画面がしばらく残って設定へ遅れて書くことがあり、以前は返した番号をすぐ貸していたので、全テスト 1 回で 133 件が別のテストの
+領域に書かれていました(`ShelfCoverSeparationTests` がまれに落ちる形)。書く部品は必ず設定を持っているので、持っている間は貸しません。
 
 **テストの並行数はスキームで 8 に絞ってあります**(Test アクションの環境変数
 `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH = 8`)。2026-09-21 夜と 09-23 朝に、テストの後で macOS の
@@ -456,7 +467,7 @@ cfprefsd がすべてのアプリの設定の読み書きを断る状態にな�
 
 suite 1 つにつき cfprefsd がフォルダを 1 つ開く仕組み自体は、公開資料では確かめられていません(数の一致という
 実測だけ)。この環境変数は Swift Testing の「実験的・サポート外」の設定(Swift 6.3 から TEST_HOST でも効く)なので、
-効かなくなったときの安全装置として、`TestDefaultsPool` は同時に 64 個より多く借りようとすると、新しい suite を
+効かなくなったときの安全装置として、`TestDefaultsPool` は 128 個(全テストで使うのは約 50 個)より多く使おうとすると、新しい suite を
 作らずにそのテストを失敗として記録します(共用の suite を 1 つ渡すので、cfprefsd が開く数は増えません。
 テストホストを止める形はクラッシュ記録とダイアログが出るので使いません)。CI の Xcode 26.6 で効くかは、このときに分かります。発生中かどうかは `lsof -p <cfprefsd agent の pid> | wc -l` が
 512 近いか、`defaults read -g` が「Domain not found」になるかで見分けられます。発生したら再起動するまで、
@@ -558,30 +569,8 @@ ComicInfo v2.0 の XSD(anansi-project/comicinfo、MIT)は CI の検品ツール(
 しまう)、CP949 は Shift-JIS / GB18030 に倒れます**(2026-09-05 に発見。言語の手がかり
 (`likelyLanguageKey`)は渡していないので判定はロケール寄りで、Big5 は日本語ロケールでは当たる)。→ [13](13-history-and-known-limitations.md)
 
-`MARKETING_VERSION` はこのターゲットには置いていません。アプリ側の Debug / Release の2か所だけで
-持ち、`scripts/ci/check-version.sh` がその2つの一致を見ています。
-
-#### 既知のビルド警告(直さない。2026-10-24)
-
-空の DerivedData からビルドすると(Xcode 27・テストのビルド)、次の警告が 1 件出ます。差分ビルドや Xcode からの実行では出ません。
-
-```
-warning: 'StackNestViewerKit' is missing a dependency on 'StackNestViewerKitCore' because dependency scan of Swift module 'StackNestViewerKit' discovered a dependency on 'StackNestViewerKitCore'
-```
-
-**Xcode のビルドシステム(swift-build)の誤検出**です(swiftlang/swift-build #1801、FB24266061。Apple のフォーラム thread 803541 にも
-同じ形の報告)。アプリとテストの両方が同じパッケージを使うとパッケージの「動的な版」が作られ、その版が依存の表に載らないので、
-パッケージが宣言している依存まで「無い」と言われる。swift-build の main では直っていて、6.4 系への取り込み待ち。警告をエラーにする
-CI の設定(`QOO_CI_WARNINGS_AS_ERRORS`)はアプリのコードにだけ掛かるので、CI はこれでは落ちない。
-
-試して**だめだった**直し方(どれも空のビルドで確かめた):
-
-- テストのターゲットに `StackNestViewerKit` のプロダクトを足す(リンクあり・宣言だけのどちらも) ―― 警告は消えるが、テストの中に部品の
-  2 つ目の写しができ、アプリ側の写しが投げた `StackNestViewerError` とテスト側の型が別物になって、StackNest のテストが 6 件落ちる。
-- テストのターゲットだけ `SWIFT_ENABLE_EXPLICIT_MODULES = NO` ―― 警告は消えない(警告はパッケージの側の版から出ている)。
-
-残る回避策(プロジェクト全体で明示的なモジュールのビルドを切る、非公式の `EnableDiagnosingDiamondProblemsWhenUsingPackages=0`)は
-副作用があるので採らない(利用者の判断)。Xcode の修正が入ったら消えることを確かめて、この節を消す。
+`MARKETING_VERSION` はこのターゲットには置いていません。アプリと 2 つの XPC サービスの Debug / Release(計 6 か所)に
+持ち、`scripts/ci/check-version.sh` が全部の一致を見ています。
 
 ### CI
 
@@ -594,7 +583,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | `.github/workflows/build.yml` | `xcode-27`(macOS 27。**arm64 のみ**)+ Xcode 27.2(`DEVELOPER_DIR` で固定) | Debug / Release の 2 ジョブ。依存解決後に `Package.resolved` が変わらないこと、警告ゼロでビルドできること。Debug は `qooViewerTests` を実行し、書き出した EPUB / ComicInfo.xml を検品し、ビルドした .app を 15 秒起動して生存を確認したうえで、**Debug の制御口で動かして確かめる**(`scripts/ci/smoke-control-port.py`: フィクスチャの本 5 形式が manifest どおりのページ数で開く・ページ送り・メニューの木・本を閉じたら `ViewerViewModel`/`PageLoader` が残らない・機能の ON/OFF 8 通りのホームのモード・Finder から渡す経路・シークレットの窓の開閉・シークレットフォルダに足すと表示中の本へ書かなくなること(`state` の `isRecorded`。2026-12-17)。2026-10-11)。Debug のアプリは文書の窓口をメインで包まずに呼ぶと止まる(`FileSystem.onCurrentThread`、docs/06「文書の窓口」)ので、この確かめがその決まりも見る、Release は universal(arm64 + x86_64)と署名、自動アップデートの約束(`scripts/release/check-release-app.sh`)を検品して zip を artifact(14 日)に残す |
 | `.github/workflows/build.yml`(`macos26` ジョブ) | `macos-26` + Xcode 26.6(`DEVELOPER_DIR` で固定) | Debug を組み(警告はエラーにしない)、テストを実行し、15 秒起動して生存を確認し、制御口の確かめ(同じスクリプト)を通す。Release の検品と書き出しの検品は主のジョブが見ているのでここではやらない。資源アクセス台帳は 2026-12-17 に CI から外した(手元の `scripts/ledger/local.sh`。[16-resource-ledger.md](16-resource-ledger.md)) |
 | `.github/workflows/build.yml`(`macos15` ジョブ) | `macos-15` + Xcode 26.3(`DEVELOPER_DIR` で固定) | 2026-12-16 追加。Debug を組み(警告はエラーにしない)、テストを **1 本ずつ**実行し、15 秒起動と制御口の確かめを通す。台帳は作らない |
-| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、CLAUDE.md の決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
+| `.github/workflows/check.yml` | `ubuntu-latest` | `scripts/ci/check-all.sh`。Team ID の混入、個人のパスの混入(一般形)、Info.plist の書類の型とコードの拡張子の一致、`Localizable.xcstrings` の妥当性、`MARKETING_VERSION` の整合(タグ push 時はタグと CHANGELOG の見出しも)、テストのフィクスチャと台帳の一致、フォークと Sparkle のピン、「qooViewer について」のライセンス表記(`Credits.rtf`)と依存の版の一致、改行コード、テストの待ち方(`check-test-waits.sh`、上の「テストの待ち方」)、テストのウインドウ(`check-test-windows.sh`、上の「テストのウインドウ」)、決まりのうち grep で判定できる禁止の書き方が増えていないか(`check-api-bans.py`。今ある出現は `api-bans-allow.txt` に載せて増えたものだけを止め、その行だけ許すときは `qoo-allow: <規則>` と理由を書く)、actionlint。`docs/` のリンク切れ(`check-docs-links.sh`)は手元の `check-all.sh` だけが確かめ、CI では飛ばす(環境変数 `CI`。2026-12-17、依頼者の判断 ―― CI に文書の検査を置かない) |
 
 決めごと:
 
@@ -623,7 +612,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   `macos15` は `macos-15` イメージで使える最新の Xcode 26.3 で組む(26.6・27 は入っていない。全体の `DEVELOPER_DIR` は使えないので、
   ジョブの中で 26.3 を指す)。**テストは `-parallel-testing-enabled NO` で 1 本ずつ流す**: 並行数の上限の環境変数
   `SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH` は 2025-11 に Swift Testing へ足されたもの([swift-testing #1390](https://github.com/swiftlang/swift-testing/pull/1390))で、
-  Xcode 26.3 では効かず(推測。上限なしで走り、`TestDefaultsPool` の 64 個を超えて共用の領域を踏み合い 97 件落ちたのは実測)、上限なしは
+  Xcode 26.3 では効かず(推測。上限なしで走り、`TestDefaultsPool` の当時の上限 64 個を超えて共用の領域を踏み合い 97 件落ちたのは実測)、上限なしは
   cfprefsd の上限に当たる(上の「テストの並行数」)。1 本ずつでもテストの時間は 2 分 11 秒で、8 本ずつの `macos-26`(2 分 28 秒)・
   `xcode-27`(2 分 18 秒)と変わらない(3 vCPU なので並べても速くならない)。イメージに Xcode 26.4 以降が入れば並べる形に戻せる。
   OS の版で答えの変わるテストは `#available` で分ける(ImageIO が AVIF を書けるのは macOS 26 から ―― 15.8.3 では書けない。
@@ -648,7 +637,10 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
   整形したログ(xcbeautify)は `Issue.record` のメッセージを落とすことがあり、10 月初めの使い捨てボリュームのテストの失敗は、中身を読む前に
   消えていた。**再実行で通った回**は Actions の一覧には成功としか出ないので、`scripts/dev/ci-flaky-runs.py` で拾う(試みが 2 回以上ある回の、
   失敗した試みのジョブ・段・メッセージ)。再実行で済ませた失敗も、ここで見て原因を仕分ける(上の「テストの待ち方」)。
-- 検査の本体はリポジトリ内のスクリプトで、手元でも同じものが走ります(→ [12](12-verification-and-debugging.md#基本))。
+- 検査の本体はリポジトリ内のスクリプトで、手元でも同じものが走ります。
+
+### 個人情報の検査
+
 - **個人情報の流出防止**(改善要望7、2026-09-13。`scripts/ci/check-private-terms.sh` + `check-private-terms.py`)。蔵書の
   フォルダ名・ファイル名がリポジトリに入っていないことを 2 層で見ます: ①手元の禁止語リスト
   (`~/Library/Application Support/qooViewer-dev/private-terms.txt`。`scripts/dev/build-private-terms.py <蔵書のフォルダ>…` で
@@ -680,7 +672,7 @@ Actions タブと GitHub のメール通知で見ます。README にバッジも
 | `PRODUCT_BUNDLE_IDENTIFIER` | Release: com.qooProject.qooViewer / **Debug: com.qooProject.qooViewer.debug** | 変えると SwiftData のストア・UserDefaults・キャッシュの場所が変わる。Debug を分けた理由は下 |
 | `INFOPLIST_KEY_CFBundleDisplayName` | Debug だけ「qooViewer Debug」 | Dock・Finder で普段使いのアプリと見分ける |
 | `QOO_DOCUMENT_HANDLER_RANK` | Release: Default / Debug: Alternate | `Info.plist` の本の書類型の `LSHandlerRank`。Debug ビルドが Finder のダブルクリックの既定候補を奪わない |
-| `MARKETING_VERSION` | 1.92(2026-12-24 時点) | アプリのバージョン。Debug/Release 両方にある |
+| `MARKETING_VERSION` | 1.96(2026-12-31 時点) | アプリのバージョン。アプリと 2 つの XPC サービスの Debug/Release にある |
 | `CURRENT_PROJECT_VERSION` | `$(MARKETING_VERSION)`(2026-10-10 から。以前は 1 固定) | `CFBundleVersion`。Sparkle はこれで新旧を比べるので、版と同じにした。版は小数点以下 2 桁で書き続ける(`1.9` と `1.10` は 1.9 < 1.10 と読まれる) |
 
 アプリ本体にネットワークの entitlement はありません。通信するのは自動アップデートの Sparkle の Downloader.xpc
@@ -792,7 +784,7 @@ Info.plist の中のコメントに書いてある要点:
 (公開すると、自動アップデートで利用者のアプリへそのまま届くため)。手で行うときも同じ順番です。
 
 1. **版と変更履歴**: CHANGELOG の `## [Unreleased]` を `## [X.YY] - YYYY-MM-DD` にして空の `## [Unreleased]` を上に戻し、`MARKETING_VERSION`
-   (Debug / Release の 2 か所)を `X.YY` にする。版は小数点以下 2 桁(Sparkle の版の比べ方。→ [10](10-sandbox-and-security.md#版番号))。
+   (アプリと 2 つの XPC サービスの Debug / Release、計 6 か所)を `X.YY` にする。版は小数点以下 2 桁(Sparkle の版の比べ方。→ [10](10-sandbox-and-security.md#版番号))。
    `scripts/ci/check-all.sh vX.YY` を通してコミットする。**この CHANGELOG の節がアプリの更新のウインドウのリリースノートになる**ので、ここで書き終える。
 2. **ビルド**: 作者が手でしていたこと(Xcode の Archive → Organizer の「Finder で表示」→ .xcarchive の「パッケージの内容を表示」→
    `Products/Applications/qooViewer.app` をコピー → Finder の「圧縮」)と同じことをコマンドで行う。2026-10-10 に、v1.82 の配布物と
@@ -864,7 +856,7 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
   改行しません(`Views/Settings/SettingsControls.swift` 冒頭参照)。
 - 拡張子(CBZ/ZIP など)や固有名詞は翻訳対象にせず `Text(verbatim:)` で出します。
 
-## 運用の約束(CLAUDE.md の要約)
+## 運用の約束(CLAUDE.md とスキルの要約)
 
 - **README.md / MANUAL.md / CHANGELOG.md は、その変更について明示的に指示されたときだけ更新する。
   `git commit` とリリースタグ(`vX.YY`)も同様。**
@@ -879,7 +871,7 @@ Sparkle を組み込む前の版(1.82 まで)にはアップデーターが無�
 
 ## CLAUDE.md との関係
 
-CLAUDE.md は AI アシスタント向けの作業指針で、依存関係・規約の要約を持ちます。2026-09-05 に
-UniversalCharsetDetection の記述を削除し、フォークのピン方法と本仕様書への参照を追記して
-現状に揃えました。設計上の判断を変えたときは、CLAUDE.md とこの `docs/` の両方を更新してください
+CLAUDE.md は AI アシスタント向けの入口で、どの場面でどのスキルを使うかの表と、要点だけを持ちます。作業の手順は
+`.claude/skills/`、領域ごとの細かい決まりは `.claude/rules/`、その理由と経緯は `.claude/notes/` にあります。設計上の判断を変えたときは、該当する
+`.claude/rules/` とこの `docs/` の両方を更新してください
 (どちらも README/MANUAL/CHANGELOG の「勝手に更新しない」規則の対象外です)。

@@ -6,6 +6,8 @@ import Foundation
 final class ResultWaiters<Value: Sendable> {
     private var continuations: [UUID: CheckedContinuation<Value?, Never>] = [:]
 
+    nonisolated init() {}
+
     var isEmpty: Bool { continuations.isEmpty }
 
     /// 束に加わって待つ。

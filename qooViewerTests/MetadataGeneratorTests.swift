@@ -129,7 +129,7 @@ struct MetadataGeneratorTests {
                 }
                 return ids.reduce(into: [:]) { $0[$1] = true }
             })
-        generator.start(initialDelay: .seconds(3600))
+        generator.start()
         defer { generator.stop() }
         await generator.update()
         #expect(library.metadata.registeredBookIDs == [new])

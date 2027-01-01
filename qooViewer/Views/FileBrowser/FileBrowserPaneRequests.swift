@@ -194,6 +194,7 @@ final class FileBrowserPaneRequests {
     func adoptListing(from state: FileBrowserState, scrollView: HomeWheelScrollView?) -> Bool {
         if state.currentFolder != displayedFolder { scrollView?.cancelRestore() }
         guard state.entriesRevision != revision || state.currentFolder != displayedFolder else { return false }
+        scrollView?.stopCentering()
         revision = state.entriesRevision
         entries = state.entries
         displayedFolder = state.currentFolder
@@ -275,9 +276,12 @@ final class FileBrowserPaneRequests {
             pendingRevealID = nil
             // 作り直した一覧に選択を見せる: 見えていなければ中央へ(2026-11-29 のレビュー ―― 以前は端まで最小限)。作った直後は
             // 一覧の大きさがまだ決まっていない(見える高さ 0)ので、決まるまで次の周回で試し直す(実機で、その場では何も動かなかった)。
-            // 作り直した直後の一覧で、項目が見えていなければ中央へ ―― 一覧の大きさが決まるまで寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。
-            display.paneScrollView?.centerWhenLaidOut { [weak display] in
-                guard let display, let index = display.requests.entries.firstIndex(where: { $0.id == id }) else { return nil }
+            // 作り直した直後の一覧で、項目が見えていなければ中央へ ―― 大きさが変わるたびに寄せ直す(`HomeWheelScrollView.centerWhenLaidOut`)。選択が
+            // 変わったらやめる。
+            display.paneScrollView?.centerWhenLaidOut { [weak display, weak state] in
+                guard let display else { return nil }
+                if state?.selection.contains(id) != true { display.paneScrollView?.stopCentering() }
+                guard state?.selection.contains(id) == true, let index = display.requests.entries.firstIndex(where: { $0.id == id }) else { return nil }
                 return display.paneFrame(ofEntryAt: index, layingOut: false)
             }
         }

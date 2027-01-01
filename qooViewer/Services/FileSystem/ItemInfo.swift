@@ -309,6 +309,7 @@ nonisolated extension FileAccess {
     }
 
     /// 有無だけ(`info` の欄なし。`followingLinks` が true なら `stat` ―― 今の `fileExists(atPath:)` と同じ)。
+    /// 項目そのものを問うなら false: リンクを辿ると、リンク切れのリンクを「無い」と誤る。
     func exists(_ url: URL, followingLinks: Bool) -> Bool {
         if case .success = info(url, followingLinks: followingLinks) { return true }
         return false

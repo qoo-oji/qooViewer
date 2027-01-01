@@ -108,10 +108,10 @@ struct BookExportViewModelTests {
         try Data(repeating: 1, count: 200).write(to: folder.appendingPathComponent("002.png"))
         let archive = environment.temporary.file("book.cbz")
         try Data(repeating: 1, count: 1_000).write(to: archive)
-        let materials: [(direct: URL?, material: ItemStatus.Material)] = [
-            (nil, ItemStatus.Material(recordedPath: folder.path, bookmark: nil)),
-            (archive, ItemStatus.Material(recordedPath: "/not/recorded.cbz", bookmark: nil)),
-            (nil, ItemStatus.Material(recordedPath: environment.temporary.file("gone.cbz").path, bookmark: nil)),
+        let materials: [(direct: URL?, material: StoredBookLocator.Material)] = [
+            (nil, StoredBookLocator.Material(bookID: folder.path)),
+            (archive, StoredBookLocator.Material(bookID: "/not/recorded.cbz")),
+            (nil, StoredBookLocator.Material(bookID: environment.temporary.file("gone.cbz").path)),
         ]
         let total = await FileSystem.run { _ in BookExportViewModel.totalSourceSize(of: materials) }
         #expect(total == 1_500)
@@ -341,6 +341,23 @@ struct BookExportViewModelTests {
         #expect(viewModel.writtenTo.first?.lastPathComponent == "book.cbz.part")
         #expect(try String(contentsOf: sourceURL, encoding: .utf8) == "stub")
         #expect(try FileManager.default.contentsOfDirectory(atPath: env.temporary.url.path) == ["book.cbz"], "書きかけが残った")
+    }
+
+    @Test("出力先にリンク切れのリンクがあるときも、置き換える前に尋ねる")
+    func aBrokenLinkAtTheDestinationIsAskedAbout() async throws {
+        let env = try Environment()
+        defer { env.close() }
+        let viewModel = env.makeViewModel()
+        let destination = env.temporary.file("book.cbz")
+        try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: env.temporary.file("gone.cbz"))
+        let book = env.book("book.cbz")
+        viewModel.resolveOverwrite(.skip, applyToRemaining: true)
+
+        let prepared = try await viewModel.prepare(row: env.row(for: book), book: book, displayState: nil)
+        await #expect(throws: BookExportViewModel.ExportSkippedByUser.self) {
+            try await viewModel.write(prepared, to: env.temporary.url)
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: destination.path) == env.temporary.file("gone.cbz").path)
     }
 
     @Test("書き出しに失敗したら、一時ファイルも出力先の中途半端なファイルも残さない")

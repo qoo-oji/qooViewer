@@ -23,7 +23,7 @@ import Foundation
 /// 外付けを複数使っていて挿す順番が変わる、ハブの都合で列挙順が変わる、といった普通の状況で、
 /// 無変更のファイルが「別のファイル」と判定される。この状態で本をリネームすると、4つのストア
 /// (ブックマーク・レイアウト・メタデータ・コレクション)の追従がすべて黙って失敗し、
-/// 保存データの読み込み時の照合(いまは `ItemRecords.bookmarksNow(sharing:)`)も外れる。
+/// 保存データの読み込み時の照合(いまは `ItemRecords.bookmarks(sharing:)`)も外れる。
 ///
 /// そこで**ボリュームの同定は`volumeUUID`(URLResourceKeyの`.volumeUUIDStringKey`)を主とする**。
 /// 同じ実測で、st_devが変わった条件でもUUIDは一致していた(`.volumeIdentifierKey`のほうは
@@ -38,7 +38,7 @@ import Foundation
 ///
 /// なお、照合が外れた場合も「移動を検知できず、従来通りファイルパスでの照合にフォールバックする」
 /// だけで、データ自体はbookID(パス)をキーとして保持され続ける。
-struct FileNodeIdentifier: Hashable, Codable {
+nonisolated struct FileNodeIdentifier: Hashable, Codable {
     /// stat()のst_inoに相当するiノード番号。
     var inodeNumber: Int64
     /// stat()のst_devに相当する、ファイルシステム(ボリューム)を識別する番号。

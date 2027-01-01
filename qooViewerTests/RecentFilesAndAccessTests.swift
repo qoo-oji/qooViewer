@@ -72,9 +72,9 @@ struct RecentFilesAndAccessTests {
         #expect(suite.storedDomain["recentBookEntries"] == nil)
         #expect(suite.storedDomain["recentBookBookmarks"] == nil)
         #expect(records.records.all(RecentBookRow.self).map(\.row.bookID) == [url.path])
-        #expect(records.anchorsNow(for: [url.path])[url.path]?.bookmarkData != nil)
+        #expect(records.anchors(for: url.path)?.bookmarkData != nil)
         // 記録の共通の手順(`BookRowAnchors.probeRequiringBookmark`)で、ファイル番号もいっしょに控える(2026-12-13)。
-        #expect(records.anchorsNow(for: [url.path])[url.path]?.fileNodeIdentifier != nil)
+        #expect(records.anchors(for: url.path)?.fileNodeIdentifier != nil)
         let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
         #expect(opened.standardizedFileURL.path == url.standardizedFileURL.path)
     }
@@ -105,8 +105,8 @@ struct RecentFilesAndAccessTests {
 
         #expect(store.entries.map(\.path) == [first.path, second.path])
         #expect(store.entries.map(\.isDirectory) == [false, true])
-        #expect(records.anchorsNow(for: [first.path])[first.path]?.bookmarkData == firstBookmark)
-        #expect(records.anchorsNow(for: [second.path])[second.path]?.bookmarkData == newer)
+        #expect(records.anchors(for: first.path)?.bookmarkData == firstBookmark)
+        #expect(records.anchors(for: second.path)?.bookmarkData == newer)
         #expect(suite.storedDomain["recentBookEntries"] == nil)
         #expect(suite.storedDomain["recentBookBookmarks"] == nil)
         #expect(records.recordForTesting(first.path)?.owners.contains(",history,") == true)
@@ -168,7 +168,7 @@ struct RecentFilesAndAccessTests {
         await store.recordInBackground(url: book).value
         // 記録だけが失われた状態(履歴の行は残る)。
         records.keep([], owner: .history)
-        #expect(records.anchorsNow(for: [book.path])[book.path] == nil)
+        #expect(records.anchors(for: book.path) == nil)
 
         let opened = try await store.resolveForOpening(try #require(store.entries.first)).get()
         #expect(opened.standardizedFileURL.path == book.standardizedFileURL.path)

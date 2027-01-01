@@ -594,8 +594,7 @@ final class CollectionCoverExtractor: ObservableObject {
                     // 解決を待つ間も「抽出の最中」として積み直させない(`resolvingItemIDs` のコメント)。
                     extractor.resolvingItemIDs.insert(itemID)
                     // 応答しない場所の本は、アクティブ化まで見送って次へ進む(抽出は 1 冊ずつなので、待ち続けるとアプリ全体の表紙が止まる)。
-                    let status = await StoredBookLocator.status(
-                        forBookID: bookID, records: extractor.collectionStore.records, purpose: .background, urgency: .soon)
+                    let status = await StoredBookLocator.check([bookID], records: extractor.collectionStore.records, urgency: .soon)[0].status
                     let url = status.usableURL
                     if extractor.runGeneration == generationBeforeResolving { extractor.resolvingItemIDs.remove(itemID) }
                     // 解決を待つ間に取り消された(ライブラリ機能を OFF にした・`cancelAll()`)なら、何もせずに戻る(下の読み込み後の確認と同じ)。
@@ -656,8 +655,7 @@ final class CollectionCoverExtractor: ObservableObject {
                         // いるとは言えない。`.pending`のまま置き、実体確認の結果が変われば積み直される
                         // (deferredItemIDsのコメント・型コメント「実体が見つからない本」参照)。
                         if url != nil, snapshot.chosenImage == nil {
-                            let status = await StoredBookLocator.status(
-                                forBookID: current.bookID, records: extractor.collectionStore.records, purpose: .background, urgency: .soon)
+                            let status = await StoredBookLocator.check([current.bookID], records: extractor.collectionStore.records, urgency: .soon)[0].status
                             guard !Task.isCancelled, extractor.runGeneration == generation, extractor.isLibraryFeatureEnabled else { break extract }
                             if status == .notResponding { extractor.deferredItemIDs.insert(itemID) }
                             if status.usableURL == nil { break extract }

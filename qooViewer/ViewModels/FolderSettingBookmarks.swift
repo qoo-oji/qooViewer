@@ -36,26 +36,21 @@ final class FolderSettingBookmarks {
         if let legacy = (defaults.value(forKey: Self.defaultsKey) as [String: Data]?) {
             // 記録がもうブックマークを持つ鍵(同じフォルダが本でもあり、開いたときに作ったもの)には書かない(札だけ付ける ―― ほかの移行と
             // 同じ決まり。2026-12-13 のレビューの L4)。
-            let known = records.anchorsNow(for: Array(legacy.keys))
-            var entries: [String: BookRowAnchors?] = [:]
-            for (path, data) in legacy {
-                let anchors: BookRowAnchors? = known[path]?.bookmarkData == nil ? BookRowAnchors(bookmarkData: data) : nil
-                entries[path] = .some(anchors)
-            }
-            records.register(entries, owner: .folderSetting, recording: .kept)
+            records.register(
+                legacy.mapValues { BookRowAnchors(bookmarkData: $0) }, owner: .folderSetting, recording: .kept, precedence: .recorded)
             defaults.remove(forKey: Self.defaultsKey)
         }
     }
 
     /// そのフォルダの設定のブックマーク(同期フォルダの判定 ―― CollectionStore.syncFolderStatus ―― が使う)。
     func bookmark(for path: String) -> Data? {
-        records.anchorsNow(for: [path])[path]?.bookmarkData
+        records.anchors(for: path)?.bookmarkData
     }
 
     /// 控えを今の設定に合わせる: 控えの無いパスのブックマークを作る(作れなければそのまま)。
     func sync() async {
         let wanted = paths()
-        let known = records.anchorsNow(for: Array(wanted))
+        let known = records.anchors(for: Array(wanted))
         let missing = wanted.filter { known[$0]?.bookmarkData == nil || relocated[$0] != nil }
         // ブックマークの作成・解決はボリュームに触るので FileSystem の上で(2026-10-06 の応答性の点検 R7。以前は `Task.detached`)。
         let mounts = FileSystem.volumes()
@@ -78,7 +73,7 @@ final class FolderSettingBookmarks {
 
     /// 控えのうち、アプリの外で動いたもの(古いパス → 新しいパス)。
     func movedFolders() async -> [FileSystemChange.Relocation] {
-        let snapshot = records.anchorsNow(for: Array(paths())).compactMapValues(\.bookmarkData)
+        let snapshot = records.anchors(for: Array(paths())).compactMapValues(\.bookmarkData)
         let madeAt = relocated
         let volumes = ItemStatus.Volumes.current()
         let folders = snapshot.keys.sorted().filter { Self.isReachable($0, mounts: volumes.mounts) }

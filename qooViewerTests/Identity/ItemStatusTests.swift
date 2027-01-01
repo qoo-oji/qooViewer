@@ -119,7 +119,7 @@ struct ItemStatusTests {
         let book = temporary.file("book.cbz")
         try Data("a".utf8).write(to: book)
         let data = try Self.bookmark(book)
-        // 本物のゴミ箱には触らない(CLAUDE.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
+        // 本物のゴミ箱には触らない(.claude/rules/tests-and-verification-ports.md)。`.Trash` という名前のフォルダへ移すと、綴りの判定が同じに働く。
         let trash = temporary.file(".Trash")
         try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: book, to: trash.appendingPathComponent("book.cbz"))
@@ -266,7 +266,8 @@ struct ItemStatusTests {
         let calls = Counter()
         let files = ItemStatus.FileProbe { _, _ in _ = calls.next(); return 0 }
         let onAbsentVolume = "/Volumes/qooViewer-not-mounted-\(UUID().uuidString)/book.cbz"
-        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .undetermined(somethingAtRecordedPath: nil))
+        #expect(Self.judge(onAbsentVolume, bookmark: broken, files: files) == .volumeNotConnected)
+        // 名前は在って UUID だけが違うのは、別の Mac から移した記録のこともある ―― 外してあるとは言わない。
         let onAbsentUUID = ItemStatus.judge(
             .init(recordedPath: "/tmp/book.cbz", bookmark: broken, volumeUUID: "NOT-MOUNTED-\(UUID().uuidString)"),
             volumes: .current(), files: files)

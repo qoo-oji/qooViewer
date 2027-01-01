@@ -248,7 +248,9 @@ final class AppStores: ObservableObject {
         )
         // テストの中で走る実物のアプリでは動かさない(開発機の本物のよく使う項目を読み、本物のキャッシュに書くため)。
         if dependencies.startsBackgroundServices {
-            fileBrowserVideoThumbnailWarmer.connect(favorites: favoriteLocations, preferences: preferences)
+            fileBrowserVideoThumbnailWarmer.connect(
+                favorites: favoriteLocations, preferences: preferences, after: launchCoordinator.hasShownWindow
+            )
         }
         autoRenameStore = AutoRenameStore(defaults: defaults, records: ItemRecords(records: records))
         autoRenameLog = AutoRenameActivityLog(defaults: defaults)
@@ -276,15 +278,10 @@ final class AppStores: ObservableObject {
                 KnownBooks.collectWithoutFeatures(bookmarkStore: bookmarkStore, layoutStore: layoutStore, records: records)
             },
             probe: { bookIDs in
-                // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。CLAUDE.md)。
+                // 手がかりは項目ごとの記録(窓口 C)から読む(コレクションの行は読まない ―― ライブラリ機能が OFF の間の裏の仕事。.claude/rules/feature-switches.md)。
                 let (metadata, access) = probeStores
-                // 繋がっていないボリュームの本は確かめない(ブックマークの解決が秒単位で止まる)。付けたら確かめ直す
-                // (MetadataGenerator がボリュームを付けた知らせで「無かった本」を忘れる)。
-                let mounts = FileSystem.volumes()
-                let probes = BookExistenceProbe.make(
-                    bookIDs: bookIDs.filter { !mounts.isOnDisconnectedVolume(URL(fileURLWithPath: $0, isDirectory: false)) },
-                    records: metadata.records, folderAccess: access)
-                return await Self.probeExistence(probes)
+                // 繋がっていないボリュームの本は「無かった本」になり、付けたら確かめ直す(MetadataGenerator がボリュームを付けた知らせで忘れる)。
+                return await Self.probeExistence(await BookExistenceProbe.make(bookIDs: bookIDs, records: metadata.records, folderAccess: access))
             })
         smartLibraryCatalog = SmartLibraryCatalog(
             metadataStore: metadataStore, store: smartLibraryStore, rulesStore: metadataRulesStore, records: records,
@@ -324,13 +321,15 @@ final class AppStores: ObservableObject {
 
         bookRecordRelocator = BookRecordRelocator(
             bookmarkStore: bookmarkStore, layoutStore: layoutStore,
-            metadataStore: metadataStore, collectionStore: collectionStore, records: records
+            metadataStore: metadataStore, collectionStore: collectionStore, records: records,
+            pending: dependencies.changeCenter?.relocations ?? SerialWork(counting: .save)
         )
+        recentFiles.folderAccess = folderAccess
         // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。
-        recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.forCurrentProcess] in
-            guard work?.hasRunningWork == true || !bookRecordRelocator.pending.isEmpty else { return nil }
+        recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.current] in
+            guard work?.isRunning(.operation) == true || !bookRecordRelocator.pending.isEmpty else { return nil }
             return Task {
-                await work?.waitUntilIdle()
+                await work?.waitUntilIdle(.operation)
                 await bookRecordRelocator.pending.settle()
             }
         }
@@ -426,14 +425,14 @@ final class AppStores: ObservableObject {
                 // - 対象フォルダ: 外した対象フォルダの本を記録から外す(機能の ON/OFF に関わらず。設定の変化なので)。
                 //   中の本はスマートライブラリが探したときに記録する(SmartLibraryCatalog.rebuild)。
                 if self.dependencies.isAppWide { MetadataGenerator.appWide = self.metadataGenerator }
+                let recording = CoalescedWork()
                 self.collectionStore.$revision
-                    .debounce(for: .seconds(1), scheduler: RunLoop.main)
-                    .sink { [weak self] _ in
+                    .sink { [weak self] _ in recording.schedule {
                         // `revision` は表紙を 1 枚抽出するたびにも進む。本の顔ぶれが変わっていなければ写し直さない(全冊の Set と
                         // シークレットフォルダの照合・並べ替え。2026-10-05 の効率の監査 C13)。
                         guard let self, self.collectionStore.itemMembershipRevision != self.lastRecordedCollectionRevision else { return }
                         self.recordCollectionBooks()
-                    }
+                    } }
                     .store(in: &self.metadataCorpusSubscriptions)
                 self.smartLibraryStore.$folders
                     .sink { [weak self] folders in
@@ -456,8 +455,10 @@ final class AppStores: ObservableObject {
                 let secretFolders = self.secretFolderStore.matcher
                 self.metadataCorpusStore.removeBooks(where: { secretFolders.contains(path: $0) })
                 self.recordCollectionBooks()
-                // 画面を出すのを先に(起動直後の数秒は、母体を集めて索引を読むのに使わない)。
-                self.metadataGenerator.start(initialDelay: .seconds(2))
+                // 画面を出すのを先に(母体を集めて索引を読むのは、最初のウインドウが見えてから)。
+                self.launchCoordinator.hasShownWindow.first { $0 }
+                    .sink { [weak self] _ in self?.metadataGenerator.start() }
+                    .store(in: &self.metadataCorpusSubscriptions)
             }
         }
         if dependencies.runsLaunchSweeps {
@@ -465,7 +466,7 @@ final class AppStores: ObservableObject {
             // (`ItemRecords.keep` ―― 札ごとに起動のここ 1 か所だけ。行を消した取り消しが記録を当てにできるよう、セッションの途中では
             // 片付けない)。値の写しだけでファイルに触れない。テストの中では動かさない(テストのホストは Debug の保存データを使う)。
             // 記録(窓口 C)の移行と片付け(起動の後に 1 回)。コレクションの札は、ライブラリ機能が OFF の間は渡さない(OFF の間は
-            // `CollectionItem` を引かない ―― CLAUDE.md)。渡さない札の記録は、次に ON で起動したときに片付く。
+            // `CollectionItem` を引かない ―― .claude/rules/feature-switches.md)。渡さない札の記録は、次に ON で起動したときに片付く。
             do {
                 let records = metadataStore.records
                 // 本の 4 つの表からの移行と履歴のブックマークの移し替えは、ストアを作る前に済んでいる(init の `BookListMigration` の所)。
@@ -699,8 +700,9 @@ final class AppStores: ObservableObject {
     }
 
     /// メタデータ生成の「行の無い本は記録どおりの場所にあるか」(`MetadataGenerator` の `probe`)。応答しなかった本は答えに入れない。
-    nonisolated static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
-        await BookExistenceProbe.evaluateAtRecordedPaths(probes).mapValues { $0 == .exists }
+    static func probeExistence(_ probes: [BookExistenceProbe]) async -> [String: Bool] {
+        Dictionary(await BookExistenceProbe.check(probes) { $0.evaluateAtRecordedPath($1, access: $2) == .exists }.map { ($0.bookID, $0.value) },
+                   uniquingKeysWith: { $1 })
     }
 
     /// 窓口 C の知らせ(`FoundMoves`)の受け手。見つけた所(コレクションの実在確認・起動後の掃き出し・フォルダの設定の控え・メタデータの

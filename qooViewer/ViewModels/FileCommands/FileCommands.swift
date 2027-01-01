@@ -709,9 +709,9 @@ final class CreateFolderCommand: FileCommand {
         // **メインアクターで一覧を読まない**(応答しない共有で ⌘Z がメインスレッドを止める)。
         // 読めなければ空とみなさない(2026-09-14 の 2 回目の監査。以前は読めないフォルダを空として、中身ごとゴミ箱へ送りえた)。
         // 一覧は `readdir` で(`contentsOfDirectory` は `._*` を黙って省くので、exFAT などで `._` だけが残ったフォルダを空とみなして
-        // ゴミ箱へ送った ―― CLAUDE.md「1 件ずつ消すものは readdir で名前を並べる」。2026-10-11 の規約監査)。
+        // ゴミ箱へ送った ―― .claude/rules/changing-user-files.md。2026-10-11 の規約監査)。
         let listing: Result<Bool, any Error> = await FileSystem.run { access in
-            Result { try FileItems.directoryEntryNames(target, access: access).isEmpty }
+            Result { try access.allNames(in: target).isEmpty }
         }
         let isEmpty: Bool
         switch listing {

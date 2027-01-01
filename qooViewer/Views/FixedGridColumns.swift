@@ -57,7 +57,7 @@ struct FixedGridColumns: Equatable {
 }
 
 /// 一覧の代わりに出す案内(空・読めない・検索に一致するものが無い・何も選んでいない)。領域いっぱいに広げて中央に置く。
-/// すりガラス面に直に置く文字なので輪郭を掛ける(CLAUDE.mdの表)。
+/// すりガラス面に直に置く文字なので輪郭を掛ける(.claude/rules/text-tooltips-surfaces.md の表)。
 struct PaneMessage: View {
     var systemImage: String?
     let text: Text

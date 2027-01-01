@@ -473,8 +473,7 @@ class BookExportViewModel: ObservableObject {
             // 場所を解き直す)。
             // 手がかりは記録(窓口 C)から。
             let candidates = Array(bookIDs)
-            let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
-            let statuses = await StoredBookLocator.check(materials, purpose: .background)
+            let statuses = await StoredBookLocator.check(candidates, records: records).map(\.status)
             let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
             // reload()の絞り込み結果を反映して、一覧を組み立てる。
             // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
@@ -584,18 +583,26 @@ class BookExportViewModel: ObservableObject {
     /// 手がかり(ブックマーク)はメインで値へ写し取り(`ItemStatus.Material`)、解決と列挙は `FileSystem` の上で行う。
     /// **ブロッキングする**(FileSystem の上で)。見つからない本は 0 として数える(以前と同じ)。
     nonisolated static func totalSourceSize(
-        of materials: [(direct: URL?, material: ItemStatus.Material)], access: borrowing FileAccess
+        of materials: [(direct: URL?, material: StoredBookLocator.Material)], access: borrowing FileAccess
     ) -> Int64 {
         var total: Int64 = 0
         let volumes = ItemStatus.Volumes.current()
         for (direct, material) in materials {
             if Cancellation.isRequestedInCurrentScope { break }
             // 開いている本を書き出すときの URL はそのまま(利用者が実際に開いた URL。`directSourceURLs`)。
-            guard let url = direct ?? ItemStatus.judge(material, volumes: volumes, access: access).usableURL else { continue }
-            let scope = FileSystem.beginAccess(url)
-            defer { scope.end() }
-            let source = ItemFacts.resolvingLinks(url, access: access).reached
-            total += ProgressTracker.walk([source], PlaceLoad(folder: source), access: access).bytes ?? 0
+            func size(at url: URL, access: borrowing FileAccess) -> Int64? {
+                let source = ItemFacts.resolvingLinks(url, access: access).reached
+                return ProgressTracker.walk([source], PlaceLoad(folder: source), access: access).bytes
+            }
+            if let direct {
+                let scope = FileSystem.beginAccess(direct)
+                defer { scope.end() }
+                total += size(at: direct, access: access) ?? 0
+            } else {
+                total += StoredBookLocator.answer(material, volumes: volumes, access: access) { _, status, access in
+                    status.usableURL.flatMap { size(at: $0, access: access) }
+                }.value ?? 0
+            }
         }
         return total
     }
@@ -660,7 +667,7 @@ class BookExportViewModel: ObservableObject {
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
-        return await StoredBookLocator.status(forBookID: bookID, records: layoutStore.records, purpose: .background).usableURL
+        return await StoredBookLocator.check([bookID], records: layoutStore.records)[0].status.usableURL
     }
 
     /// 上のdirect分。exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる。
@@ -775,9 +782,6 @@ class BookExportViewModel: ObservableObject {
             UserFeedback.beep()
             return false
         }
-        // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let work = RunningWorkRegistry.forCurrentProcess?.begin()
-        defer { work?.end() }
         isExporting = true
         isCancelled = false
         wasCancelled = false
@@ -787,55 +791,57 @@ class BookExportViewModel: ObservableObject {
         totalCount = targets.count
         rememberedOverwriteDecision = nil
         didFinish = false
-        // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
-        let targets = targets.map { (row: $0, follower: BookIDFollower($0.bookID)) }
-        if checksFirst, let refusal = await exportRefusal(for: targets.map(\.row.bookID), to: destinationFolder) {
-            failures = targets.map { FailureReport(displayName: $0.row.displayName, message: refusal.localizedDescription) }
-        }
-        for (target, follower) in targets where failures.isEmpty || !checksFirst {
-            guard !isCancelled else { break }
-            let row = target.at(follower.current)
-            currentBookDisplayName = row.displayName
-            // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
-            // 中で触る状態は今までどおりメインの上。
-            let work = Task {
-                // Task へ移る間に届いた付け替えも当たっている(2026-10-05 の監査 A5-2)。
-                guard let sourceURL = await resolveSourceURL(forBookID: follower.current) else {
-                    throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
-                }
-                let scope = FileSystem.beginAccess(sourceURL)
-                defer { scope.end() }
-
-                // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
-                // 応答しなくなった本は失敗にして次へ進む(待ち続けると残りの本を書き出せず、中止も効かない)。
-                let (cachesPageList, caches) = (usesPageListCache, diskCaches)
-                let book = try await FileSystem.withDeadline {
-                    try await BookLoader.load(from: sourceURL, cachesPageList: cachesPageList, caches: caches)
-                }
-                guard !book.isIncomplete else { throw BookExportError.bookIncomplete }
-                // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
-                try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
+        return await RunningWorkRegistry.start(.operation) { [self] in
+            // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
+            let targets = targets.map { (row: $0, follower: BookIDFollower($0.bookID)) }
+            if checksFirst, let refusal = await exportRefusal(for: targets.map(\.row.bookID), to: destinationFolder) {
+                failures = targets.map { FailureReport(displayName: $0.row.displayName, message: refusal.localizedDescription) }
             }
-            currentBookTask = work
-            do {
-                try await work.value
-                successCount += 1
-            } catch is ExportSkippedByUser {
-                // ユーザーがこの本のスキップを選んだ場合。失敗としては扱わない。
-            } catch where isCancelled {
-                // 取り消した本。書きかけは`write`が捨てている。失敗には数えない(結果シートは「取り消しました」と出す)。
+            for (target, follower) in targets where failures.isEmpty || !checksFirst {
+                guard !isCancelled else { break }
+                let row = target.at(follower.current)
+                currentBookDisplayName = row.displayName
+                // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
+                // 中で触る状態は今までどおりメインの上。
+                let work = Task {
+                    // Task へ移る間に届いた付け替えも当たっている(2026-10-05 の監査 A5-2)。
+                    guard let sourceURL = await resolveSourceURL(forBookID: follower.current) else {
+                        throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
+                    }
+                    let scope = FileSystem.beginAccess(sourceURL)
+                    defer { scope.end() }
+
+                    // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
+                    // 応答しなくなった本は失敗にして次へ進む(待ち続けると残りの本を書き出せず、中止も効かない)。
+                    let (cachesPageList, caches) = (usesPageListCache, diskCaches)
+                    let book = try await FileSystem.withDeadline {
+                        try await BookLoader.load(from: sourceURL, cachesPageList: cachesPageList, caches: caches)
+                    }
+                    guard !book.isIncomplete else { throw BookExportError.bookIncomplete }
+                    // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
+                    try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
+                }
+                currentBookTask = work
+                do {
+                    try await work.value
+                    successCount += 1
+                } catch is ExportSkippedByUser {
+                    // ユーザーがこの本のスキップを選んだ場合。失敗としては扱わない。
+                } catch where isCancelled {
+                    // 取り消した本。書きかけは`write`が捨てている。失敗には数えない(結果シートは「取り消しました」と出す)。
+                    currentBookTask = nil
+                    break
+                } catch {
+                    failures.append(FailureReport(displayName: row.displayName, message: error.localizedDescription))
+                }
                 currentBookTask = nil
-                break
-            } catch {
-                failures.append(FailureReport(displayName: row.displayName, message: error.localizedDescription))
+                completedCount += 1
             }
-            currentBookTask = nil
-            completedCount += 1
-        }
 
-        isExporting = false
-        currentBookDisplayName = nil
-        return true
+            isExporting = false
+            currentBookDisplayName = nil
+            return true
+        }.value
     }
 
     /// 読み込み済みの本から、1冊ぶんの材料をDB・環境設定・画面の状態から集める。
@@ -951,7 +957,8 @@ class BookExportViewModel: ObservableObject {
         try Task.checkCancellation()
         // 出力先への問い合わせ・置き換えは FileSystem の上で(2026-10-05 の監査の範囲外の指摘。以前はメインで、保存先が応答しない共有だと
         // その間アプリごと止まった)。
-        if await Self.fileExists(destinationFileURL) {
+        // 置く `place` と同じく、リンクは辿らない(リンク切れのリンクも「元からあるもの」と数える)。
+        if await FileSystem.run({ access in access.exists(destinationFileURL, followingLinks: false) }) {
             let decision: OverwriteDecision
             let displayName = row.displayName
             if let remembered = rememberedOverwriteDecision {
@@ -978,10 +985,6 @@ class BookExportViewModel: ObservableObject {
         // 削除された直後に読み出しが失敗し、元の本も出力も両方失われていた。
         // 失敗・中止なら書きかけを消し終えてから伝わる(取り消した本の後片付けへ進ませない。TW-4)。
         try await fileOperations.place(at: destinationFileURL) { try await self.export(prepared, to: $0) }
-    }
-
-    private nonisolated static func fileExists(_ url: URL) async -> Bool {
-        await FileSystem.run { access in access.exists(url, followingLinks: true) }
     }
 
     /// 出力ファイルへ書き出す言語タグ(EPUBのdc:language、CBZのComicInfo.xmlのLanguageISO)。

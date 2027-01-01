@@ -28,7 +28,7 @@ import SwiftUI
 /// (反対色の輪郭を焼く)。アイコンは色の付いた種類のアイコン(本)とフォルダのアイコン(束)なので輪郭は掛けない。
 ///
 /// ■ リーク
-/// 閉包・delegate・メニューは `dismantleNSView` で切る(CLAUDE.md「NSViewRepresentable の callbacks」)。
+/// 閉包・delegate・メニューは `dismantleNSView` で切る(.claude/rules/windows-and-leaks.md)。
 struct SmartLibraryListView: NSViewRepresentable {
     let items: [SmartGridItem]
     let selection: SmartGridSelection

@@ -248,6 +248,14 @@ struct HomeInspectorMetadataSection: View {
             updateKeptBook(isFocused: false)
         }
         .commitsBeforeClosing { commit() }
+        // 焦点が入ったことが SwiftUI に伝わる前に離れると、上の焦点の変化は届かない(`onTextEditingEnd`)。伝わっていれば上に任せ
+        // (移った先の入力欄を指し直すのは、書く前の並びが要る)、ほかの欄へ移っただけなら、その欄を離れるときに書く。
+        .onTextEditingEnd { window in
+            guard focusedField == nil else { return }
+            DispatchQueue.main.async {
+                if focusedField == nil, window.editedField == nil { commit() }
+            }
+        }
         // 本の保存データが付け替えられたら、書く相手を新しい bookID へ移す(movedBookID のコメント)。アプリの中の変更の知らせ
         // (`FileSystemChangeCenter`)では移さない ―― ストアの付け替えより先に届くので、その間の書き込みが新しいパスへ行き、
         // 古い行を取り残した(2026-10-04 のレビューの R4-1)。
@@ -626,7 +634,7 @@ struct HomeInspectorMetadataSection: View {
         // 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
         let url = targetSourceURL
         if metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) {
-            Task { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
+            RunningWorkRegistry.start(.save) { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
         }
         if narrowsEditsAfterUnlock {
             MetadataWorkspace.narrowEditsAfterUnlock(bookID: bookID, values: values, written: state, store: metadataStore)

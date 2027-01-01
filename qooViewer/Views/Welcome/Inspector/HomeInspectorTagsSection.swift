@@ -26,8 +26,8 @@ nonisolated struct HomeInspectorTagTarget: Hashable, Sendable {
     }
 }
 
-/// インスペクタが選んだ 1 件を読む口(タグと情報)。ネットワーク越しの項目は、矢印キーで選び続ける間は読まず、**アプリ全体で 1 度に 1 本**
-/// (眠っている NAS で選び直すたびに `FileSystem` のスレッドを 1 本ずつ塞がない)。ローカルの項目は待たされない。
+/// インスペクタが選んだ 1 件を読む口(タグと情報)。ネットワーク越しの項目は**アプリ全体で 1 度に 1 本**で、
+/// 矢印キーで選び続けても、次に読むのは最後に選んだものだけ(眠っている NAS で選び直すたびに `FileSystem` のスレッドを 1 本ずつ塞がない)。ローカルの項目は待たされない。
 @MainActor
 final class HomeInspectorReads {
     static let shared = HomeInspectorReads()
@@ -41,7 +41,6 @@ final class HomeInspectorReads {
         guard await FileSystem.run({ access in FinderTagStore.leadsToNetworkVolume(url, access: access) }) else {
             return await FileSystem.read(at: url, body)
         }
-        try? await Task.sleep(for: .milliseconds(200))
         // ほかのウインドウの頼みに順番を譲ったら(nil)、並び直す。
         while !Task.isCancelled, isStillWanted() {
             if let answer: T? = await turns.read(true, whenBusy: .latestWins, { await FileSystem.read(at: url, urgency: .soon, body) }) { return answer }
@@ -202,17 +201,20 @@ final class HomeInspectorTagsModel: ObservableObject {
             UserFeedback.beep()
             return nil
         }
-        // 弱く持たない: 窓を閉じるときの確定(`onDisappear`)は、節が消えた後でも最後まで書く。
-        let queue = edits[target.url] ?? SerialWork()
+        let queue = edits[target.url] ?? SerialWork(counting: .save)
         edits[target.url] = queue
+        // **ブロッキングする。**
+        let write: @Sendable (borrowing FileAccess) throws -> [FinderTag] = { access in
+            try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) }
+        }
+        // 弱く持たない: 窓を閉じるときの確定(`commitsBeforeClosing`)は、節が消えた後でも最後まで書く。
         return queue.add {
             guard refusal(location) == nil else {
                 UserFeedback.beep()
                 return
             }
             do {
-                // **ブロッキングする。**
-                let tags = try await FileSystem.run { access in try Self.withAccess(target, access: access) { url in try FinderTagStore.apply(edit, at: url, access: access) } }
+                let tags = try await FileSystem.run(write)
                 NotificationCenter.default.post(name: .finderTagsDidChange, object: PlaceKey(target.url))
                 guard self.target?.isSameItem(as: target) == true else { return }
                 self.readGeneration &+= 1
@@ -290,7 +292,6 @@ struct HomeInspectorTagsSection: View {
     @Environment(\.locale) private var locale
     @StateObject private var model = HomeInspectorTagsModel()
     @State private var newTagName = ""
-    @FocusState private var isFieldFocused: Bool
 
     private var refusal: HomeInspectorTagsModel.EditRefusal? {
         HomeInspectorTagsModel.refusal(
@@ -339,9 +340,9 @@ struct HomeInspectorTagsSection: View {
                         TextField("", text: $newTagName, prompt: Text("Add Tag"))
                             .textFieldStyle(.roundedBorder)
                             .font(.callout)
-                            .focused($isFieldFocused)
                             .onSubmit { commitNewTag() }
-                        // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(CLAUDE.md)。名前はタグの実体なので Finder の言語で出す。
+                            .onTextEditingEnd { _ in commitNewTag() }
+                        // 標準の 7 色のタグを足すメニュー。**`Menu` の label に `Text` を入れない**(.claude/rules/text-tooltips-surfaces.md)。名前はタグの実体なので Finder の言語で出す。
                         let localization = model.finderLocalization
                         Menu {
                             ForEach(FinderTagColor.menuOrder, id: \.self) { color in
@@ -392,16 +393,13 @@ struct HomeInspectorTagsSection: View {
             guard let target, notification.object as? PlaceKey == PlaceKey(target.url) else { return }
             Task { await model.reload() }
         }
-        .onChange(of: isFieldFocused) { _, focused in
-            if !focused { commitNewTag() }
-        }
         // 打ちかけの名前を、選び直し・ウインドウを閉じるときに黙って捨てない(メタデータの欄と同じ)。次の項目へは持ち越さず、**打っていた項目へ**確定する
         // (SwiftUI の一覧では、別の本を選んでも欄から焦点が外れるとは限らない)。同じ項目のブックマークが更新されただけなら打ち続けられる。
         .onChange(of: target) { old, new in
             // nil → 相手(手がかりを読み終えた)は同じ項目の続き。相手 → nil は節が作り直されるときだけ(本の画面は項目ごとに作り直す)。
             if let old, let new, !old.isSameItem(as: new) { commitNewTag(to: old) }
         }
-        .onDisappear { commitNewTag() }
+        .commitsBeforeClosing { commitNewTag() }
     }
 
     // MARK: - 足す

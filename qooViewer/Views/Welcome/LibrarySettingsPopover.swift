@@ -31,7 +31,7 @@ import SwiftUI
 /// 表示のたびに行うので、選び直した瞬間に一覧が変わる
 /// (CoverImageResolver.cropped(_:to:anchor:)のコメント参照)。
 ///
-/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
+/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md)。
 struct LibrarySettingsPopover: View {
     let library: LibraryRow
 

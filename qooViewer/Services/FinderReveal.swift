@@ -50,16 +50,20 @@ nonisolated enum FinderReveal {
 
     /// フォルダかどうか(「Finder で表示」「ファイルブラウザで表示」が共有する)。無い・応答しないなら、その理由。
     static func isDirectory(at url: URL) async -> Result<Bool, BookOpenFailure> {
-        let found = await FileSystem.read(at: url) { access -> Bool? in
+        let found = await FileSystem.read(at: url) { access -> Result<Bool, BookOpenFailure> in
             // スコープ付きで解決されたURLなら、ここで開いてから確認する必要がある。
             // スコープの付いていないURLではfalseが返るだけで無害(開閉は回数さえ
             // 釣り合っていればよい。ItemStatus.judge と同じ考え方)。
             let scope = FileSystem.beginAccess(url)
             defer { scope.end() }
-            return access.kind(of: url, followingLinks: true).map { $0 == .folder }
+            switch access.info(url, followingLinks: true, [.kind]) {
+            case .success(let info): return .success(info.kind == .folder)
+            // 許可の外は種別を読めないだけで、示すこと自体に許可は要らない(上のコメント)。種別は名前から決める。
+            case .failure(.notPermitted): return .success(BookFileName.looksLikeFolderBook(url.path))
+            case .failure: return .failure(.missing)
+            }
         }
-        guard let found else { return .failure(.timedOut) }
-        return found.map { .success($0) } ?? .failure(.missing)
+        return found ?? .failure(.timedOut)
     }
 
     /// 本をいくつかまとめて見せる(スマートライブラリ・メタデータの編集の複数選択。2026-12-18 にまとめた ―― メタデータの編集はフォルダの本
@@ -111,8 +115,7 @@ nonisolated enum FinderReveal {
     static func showInfo(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("com.qooProject.qooViewer.showInfo"))
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects(urls.map { $0 as NSURL }),
+        guard pasteboard.replaceContents(with: urls.map { $0 as NSURL }),
               NSPerformService("Finder/Show Info", pasteboard) else {
             // Finder が応じなかったとき(実測では起きていない)。黙っていると押しても何も起きないように見えるので鳴らす。
             UserFeedback.beep()

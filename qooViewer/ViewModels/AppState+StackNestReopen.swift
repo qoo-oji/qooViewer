@@ -20,7 +20,7 @@ extension AppState {
     ///
     /// 参照ファイルは FileSystem で読む(数百バイトだが、応答しないボリュームの上でもメインを止めない)ので、読み込み直すのは
     /// 前へ出した後になる。読む間は待ちの札(`BookOpening.waitToOpen`)を出す。読めないファイルは今までどおり前へ出すだけ。
-    /// 意図を取るのが読んだ後なのは、CLAUDE.md の「待ち始めるときに取る」の意図的な例外(下の「先に頼まれていた本を捨てない」)。
+    /// 意図を取るのが読んだ後なのは、.claude/rules/dialogs-and-failures.md の意図的な例外(下の「先に頼まれていた本を捨てない」)。
     ///
     /// ■ 読んでいる間に頼まれた本が勝つ・先に頼まれていた本を捨てない(2026-10-18 のレビュー)
     /// 読む前は今の意図を控えるだけにする(`openIntentWithoutClaiming()`)。以前は読む前に意図を取っていた(`beginOpenIntent()`)
@@ -47,7 +47,7 @@ extension AppState {
         let hadWindow = hostWindow != nil
         return Task { [weak self] in
             // 待つ間は窓の待ちの札を出す(数百バイトなのでふつうは札の出る前に終わる。応答しないボリュームの上でも何か出す ――
-            // CLAUDE.md「A wait the user can feel shows something」)。
+            // .claude/rules/dialogs-and-failures.md)。
             guard let self else { return }
             let reference = await BookOpening.waitToOpen(in: self.opening, intent: noted) {
                 await FileSystem.read(at: url) { _ in try? StackNestBookReference.loadThroughFileSystem(url) } ?? nil

@@ -2,7 +2,7 @@
 # アプリのバージョン表記の整合を確かめる。
 #
 # - MARKETING_VERSION は project.pbxproj の Debug / Release 両方にあり、同じ値でなければ
-#   ならない(CLAUDE.md)。Xcode の General タブで直すと両方変わるが、手で片方だけ直す事故がある。
+#   ならない(docs/02「リリース」)。Xcode の General タブで直すと両方変わるが、手で片方だけ直す事故がある。
 # - CHANGELOG.md には常に `## [Unreleased]` がある(Keep a Changelog)。
 # - 引数にタグ名(vX.YY)を渡したときは、MARKETING_VERSION = X.YY で、CHANGELOG に `## [X.YY]`
 #   の見出しがあることも確かめる。CI はタグの push でこれを渡す(check.yml)。

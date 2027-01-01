@@ -130,6 +130,7 @@
 
 コードのコメントで「制限」「未対応」と明記されているもの。
 
+- **1 つの書庫に NFC と NFD で同名のエントリが両方あると、後のものだけの 1 ページになる**(`ZipArchiveReader` の索引の鍵が正規化同値で等しい)。
 - **rar**: Unicode 名を持たない古い RAR4 のファイル名は文字化けする(ライブラリの外で対処不能)。
   分割ボリュームは非対応(メモリからは特に)。
 - **zip**: 1つの書庫にレガシーな文字コードが2種類以上混在すると一方に倒れる。単一の文字コードでも、
@@ -221,7 +222,7 @@
     は閉じるときに SwiftUI のデリゲートへの強参照も手放す。修正後: 5回開閉で 261 → 289MB(+28MB、
     2回目以降はほぼ増えない)、`ViewerViewModel`・`PageLoader`・`NSWindow` は消える。
   - **測り方の注意**: 閉じた直後に数えると残って見える。解放は次のイベントまで遅れることがあるので、
-    マウスを動かして数秒待ってから数える(→ [12](12-verification-and-debugging.md#閉じたウインドウが解放されるかの測り方))。
+    マウスを動かして数秒待ってから数える。
   - 効かなかった試み: デリゲートの持ち主をウインドウへ移すだけ(`7a8cc71`)、閉じるときに NSEvent の
     ローカルモニタを外すだけ、閉じる直前にデリゲートを戻すだけ ―― どれも上の閉包が残る限り無効。
   - 同系統の公開報告: 独自 NSWindowDelegate([This Window Is Leaking](https://byla.lt/posts/this-window-is-leaking/))、
@@ -360,8 +361,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
   見て、非可逆(jpg / heic)だけ幅を持たせる形に直した ―― あの試験で見たいのは
   「そのページの画像が返ること」であって encoder の色再現ではない。
 - 書き出した EPUB 14 本は EPUBCheck 5.3.0 で指摘ゼロ、ComicInfo.xml 8 本は v2.0 の XSD に適合
-  (2026-09-06、手元で実測。java は Kindle Previewer 3 同梱の JRE を使った →
-  [12](12-verification-and-debugging.md))。
+  (2026-09-06、手元で実測。java は Kindle Previewer 3 同梱の JRE を使った)。
 - EPUB の本の `sortKey` は spine 上の位置(6 桁連番)で、エントリのパスは `id` に入る
   (フォルダ = 絶対パス、書庫 = エントリパス、とは違う)。書き出した EPUB を開き直して
   突き合わせるときはここを間違えやすい。
@@ -396,7 +396,7 @@ suite の一覧は [02](02-project-and-build.md#テストターゲットqooviewe
   回帰テストは `LibraryImportTests.overwriteAlsoDeletesRootLevelFavorites`。
   **`delete(model:)` を新しく書くときは、その型が mandatory な逆リレーションを持たないか確かめること。**
 - **ストアには同じ 1 つの行の窓口(`Records(container:)`)を渡す**(窓口になる前は「`ModelContext` を作るなら
-  `container.mainContext`」)。アプリと同じく 1 つのコンテキストをストアで共有する形にしないと、片方の変更がもう片方から見えない(CLAUDE.md /
+  `container.mainContext`」)。アプリと同じく 1 つのコンテキストをストアで共有する形にしないと、片方の変更がもう片方から見えない(→
   [06](06-persistence.md))。テスト用のコンテナは別物なので、これでアプリの保存先には触れない。
 - **メインアクターのストアをテストの中で作ると、走っているアプリ側にも少しだけ触れる。**
   `BookmarkStore` は固定のキーで `MenuBarMenuGate.shared` へ登録するので、
@@ -534,9 +534,9 @@ suite の中身は [02](02-project-and-build.md#テストターゲットqooviewe
   (`loadGeneration`)が進んだかどうかで見る。`Task` は構造体なので `===` で同一性を比べられない。
 - **`settle()` が知らない Task があると、並行するほかのテストの通知で穴が開く**(2026-09-18、CI の macos-26 で
   `theStepFollowsTheDisplayMode` が時々落ちた)。レイアウト変更の通知は送り元の本を問わず購読しているので、別の suite の
-  `LayoutStore` が bookID 無しの通知を出すと、開いた直後のビューアでもデバウンス → `reloadLayoutData` → 描き直しが走る。
+  `LayoutStore` が bookID 無しの通知を出すと、開いた直後のビューアでも `reloadLayoutData` → 描き直しが走る。
   描き直しの Task を誰も持っていなかったため、最初の表示が結果を捨てたあと `settle()` が描き直しの途中で戻っていた。
-  いまは描き直し(`startRedraw` の `redrawTasks`)とデバウンスの Task も待つ。**表示を動かす Task を足したら `settle()` にも足す。**
+  いまは描き直し(`startRedraw` の `redrawTasks`)とレイアウトの読み直し(`layoutReloadTask`)の Task も待つ。**表示を動かす Task を足したら `settle()` にも足す。**
 - `hasSavedReadingState` は private のままにした。「初めて開く本として扱われたか」は
   保存された行(`lastPageIndex` が作りたての 0)と `needsResumeConfirmation` から見えるので、
   テストのために可視性を上げる必要は無かった ―― **口は必要なものだけ開ける**。
@@ -843,8 +843,7 @@ SwiftData + 5 つのストア)、`PreferencesSuite`(その場限りの `UserDefa
 
 1. **「実機に残すもの」**(ウインドウの生成・タブ化・状態復元、メニューの状態、`ViewerView` の
    イベントモニタ・クロームの自動非表示・ルーペ、すりガラスの面の文字の縁取り、
-   `LaunchCoordinator.frontmostContentAppState`)。意図的に CI へ載せない ―― 確かめ方は
-   [12](12-verification-and-debugging.md)。
+   `LaunchCoordinator.frontmostContentAppState`)。意図的に CI へ載せない。
 2. **固定できないと分かっているもの**: `ImageDecoder.hasAcceptablePixelCount`(200KB の
    フィクスチャ上限内で「ヘッダーだけ巨大」な画像が作れない。段階 2 参照)、
    `StorageUsageScanner` の中断パス、`ProcessResourceSampler` 本体(Timer + RunLoop)。
@@ -856,7 +855,6 @@ SwiftData + 5 つのストア)、`PreferencesSuite`(その場限りの `UserDefa
 
 ## 古くなった記述・ファイル(2026-09-05 に整理済み)
 
-- `CLAUDE.md` の UniversalCharsetDetection と「SevenZip.swift は main を追跡」の記述は修正した。
 - 中身が空だった `Models/BookmarkSortOption.swift` は削除した(`ItemSortOption` を流用している。
   プロジェクトはファイルシステム同期グループなので pbxproj の変更は不要)。
 - `FavoritesNSMenuBridge` のコメントが「参考として残してある」としていた

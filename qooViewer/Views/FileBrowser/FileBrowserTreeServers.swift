@@ -61,7 +61,7 @@ final class FileBrowserTreeServers {
     }
 
     /// サーバに繋ぐ(macOS が認証と共有の選択のダイアログを出す)。マウントされたら右ペインをそのボリュームへ移す。
-    /// 取り消したら何もしない。繋げなかったら理由を出す(CLAUDE.md「断る・失敗した入口は言う」)。
+    /// 取り消したら何もしない。繋げなかったら理由を出す(.claude/rules/dialogs-and-failures.md)。
     func connect(to server: String) {
         guard let directory = directory else { return UserFeedback.beep() }
         Task { [weak self] in

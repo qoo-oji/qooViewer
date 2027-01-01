@@ -6492,3 +6492,6 @@ s:SC10SOL_SOCKETs5Int32Vvg	NET	query	__C_Synthesized|SOL_SOCKET|SOL_SOCKET	な�
 s:SC8SO_ERRORs5Int32Vvg	NET	query	__C_Synthesized|SO_ERROR|SO_ERROR	なし
 s:SC11IPPROTO_TCPs5Int32Vvg	NET	query	__C_Synthesized|IPPROTO_TCP|IPPROTO_TCP	なし
 s:SC21TCP_CONNECTIONTIMEOUTs5Int32Vvg	NET	query	__C_Synthesized|TCP_CONNECTIONTIMEOUT|TCP_CONNECTIONTIMEOUT	なし
+s:So20AVMetadataIdentifiera06commonB7ArtworkABvgZ	NONE	decode	?|AVMetadataIdentifier|commonIdentifierArtwork	なし
+c:@CM@AVFoundation@@objc(cs)AVURLAsset(im)resourceLoader	NONE	decode	?|AVURLAsset|resourceLoader	なし
+c:@F@MTRegisterProfessionalVideoWorkflowFormatReaders	NONE	decode	MediaToolbox|(top)|MTRegisterProfessionalVideoWorkflowFormatReaders()	なし

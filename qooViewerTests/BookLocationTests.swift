@@ -10,15 +10,11 @@ import Testing
 /// 「消してよい」(.missing)を返す条件と、迷ったら消せない側に倒れることの両方を押さえる。
 struct BookLocationTests {
     /// 実体のあるURLからブックマークを作る(コレクションへの登録と同じ `.withSecurityScope`)。
-    private func probe(for url: URL, recordedPath: String? = nil) throws -> BookLocationResolver.Probe {
+    private func probe(for url: URL, recordedPath: String? = nil) throws -> StoredBookLocator.Material {
         let bookmark = try url.bookmarkData(
             options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil
         )
-        let identifier = FileNodeIdentifier.current(for: url)
-        return BookLocationResolver.Probe(
-            itemID: UUID(), bookmark: bookmark, recordedPath: recordedPath ?? url.path,
-            volumeUUID: identifier?.volumeUUID
-        )
+        return .init(bookID: recordedPath ?? url.path, bookmarks: [bookmark], identifier: FileNodeIdentifier.current(for: url))
     }
 
     private var mounted: Set<String> { ItemStatus.Volumes.current().mountedVolumeUUIDs }
@@ -97,10 +93,7 @@ struct BookLocationTests {
         // 実測(2026-09-10): 壊れたブックマークデータは NSFileReadCorruptFileError で失敗し、
         // 実体が消えたブックマークは NSFileNoSuchFileError で失敗する。前者では場所が
         // 分からないので、実体の有無を判断してはいけない。
-        let probe = BookLocationResolver.Probe(
-            itemID: UUID(), bookmark: Data(repeating: 0xAB, count: 256),
-            recordedPath: "/Users/nobody/ghost.cbz", volumeUUID: nil
-        )
+        let probe = StoredBookLocator.Material(bookID: "/Users/nobody/ghost.cbz", bookmarks: [Data(repeating: 0xAB, count: 256)])
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .unreachable)
     }
 
@@ -110,10 +103,7 @@ struct BookLocationTests {
         let url = workspace.file("a.cbz")
         try Data("a".utf8).write(to: url)
 
-        let probe = BookLocationResolver.Probe(
-            itemID: UUID(), bookmark: Data(repeating: 0xAB, count: 256),
-            recordedPath: url.path, volumeUUID: nil
-        )
+        let probe = StoredBookLocator.Material(bookID: url.path, bookmarks: [Data(repeating: 0xAB, count: 256)])
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
 
         let trashed = try workspace.directory(".Trash").appendingPathComponent("a.cbz")
@@ -134,7 +124,7 @@ struct BookLocationTests {
 
         #expect(ItemStatus.judge(.init(recordedPath: url.path), volumes: .current()).usableURL?.path == url.path)
         #expect(ItemStatus.judge(.init(recordedPath: workspace.file("gone.cbz").path), volumes: .current()).usableURL == nil)
-        let probe = BookLocationResolver.Probe(itemID: UUID(), bookmark: nil, recordedPath: url.path, volumeUUID: nil)
+        let probe = StoredBookLocator.Material(bookID: url.path, bookmarks: [])
         #expect(BookLocationResolver.resolve(probe, mountedVolumeUUIDs: mounted) == .found(URL(fileURLWithPath: url.path)))
     }
 
@@ -149,16 +139,11 @@ struct BookLocationTests {
         try FileManager.default.removeItem(at: url)
 
         // 起動ボリューム上の本(= /Volumes の下ではない)。ボリュームは必ず付いている。
-        let onBootVolume = BookLocationResolver.Probe(
-            itemID: UUID(), bookmark: bookmark, recordedPath: url.path, volumeUUID: nil
-        )
+        let onBootVolume = StoredBookLocator.Material(bookID: url.path, bookmarks: [bookmark])
         #expect(BookLocationResolver.resolve(onBootVolume, mountedVolumeUUIDs: []) == .missing)
 
         // 付いていない外付けを指すパス。UUIDが無くても消さない側に倒れる。
-        let onAbsentVolume = BookLocationResolver.Probe(
-            itemID: UUID(), bookmark: bookmark,
-            recordedPath: "/Volumes/NoSuchVolume-\(UUID().uuidString)/book.cbz", volumeUUID: nil
-        )
+        let onAbsentVolume = StoredBookLocator.Material(bookID: "/Volumes/NoSuchVolume-\(UUID().uuidString)/book.cbz", bookmarks: [bookmark])
         #expect(
             BookLocationResolver.resolve(onAbsentVolume, mountedVolumeUUIDs: []) == .volumeUnavailable
         )
@@ -193,11 +178,50 @@ extension BookLocationTests {
 
         // ブックマークしか持たない本(BE-12: 以前の右ペインはレイアウトの行しか見ず、記録したパスだけで「見つかりません」)。
         // 手がかりが無くても、記録したパスに在れば見つかる。どちらも無ければ見つからない。
-        let found = try #require(await StoredBookLocator.check([
-            .init(recordedPath: original.path, bookmark: bookmark),
-            .init(recordedPath: moved.path, bookmark: nil),
-            .init(recordedPath: workspace.file("gone.cbz").path, bookmark: nil),
-        ], purpose: .background)).map { $0.usableURL?.lastPathComponent }
+        let answers = await StoredBookLocator.check([
+            .init(bookID: original.path, bookmarks: [bookmark]), .init(bookID: moved.path), .init(bookID: workspace.file("gone.cbz").path),
+        ])
+        let found = answers.map { $0.status.usableURL?.lastPathComponent }
         #expect(found == ["after.cbz", "after.cbz", nil])
+    }
+
+    @Test("候補のブックマークは順に試す: 先のものが使えなくても、記録したパスにある別の本ではなく、次の候補が指す本を答える。読めない本なら次へ進む")
+    func candidatesAreTriedInOrder() throws {
+        let workspace = try TemporaryDirectory("stored-candidates")
+        func bookmark(_ url: URL) throws -> Data {
+            try Data("a".utf8).write(to: url)
+            return try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+        let recorded = workspace.file("recorded.cbz")
+        let (first, second) = (workspace.file("first.cbz"), workspace.file("second.cbz"))
+        _ = try bookmark(recorded)
+        let (firstBookmark, secondBookmark) = (try bookmark(first), try bookmark(second))
+
+        let afterBroken = StoredBookLocator.status(of: .init(bookID: recorded.path, bookmarks: [Data([0xFF, 0x00]), secondBookmark]))
+        #expect(afterBroken.usableURL?.lastPathComponent == "second.cbz")
+        let both = StoredBookLocator.Material(bookID: recorded.path, bookmarks: [firstBookmark, secondBookmark])
+        #expect(StoredBookLocator.status(of: both).usableURL?.lastPathComponent == "first.cbz")
+        let readable = StoredBookLocator.status(of: both) { $0.usableURL?.lastPathComponent == "first.cbz" ? nil : () }
+        #expect(readable.usableURL?.lastPathComponent == "second.cbz")
+    }
+
+    @Test("保存データの書き出しは、ゴミ箱の中の本も在るものとして識別子を求め、記録へ補う")
+    @MainActor
+    func exportsIdentifyBooksInTheTrash() async throws {
+        let workspace = try TemporaryDirectory("stored-identify")
+        let records = try TestItemRecords.make()
+        let book = workspace.file("book.cbz")
+        try Data("a".utf8).write(to: book)
+        let bookmark = try book.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        records.register(book.path, anchors: BookRowAnchors(bookmarkData: bookmark), owner: .layout)
+        // 本物のゴミ箱には触らない。
+        let trashed = try workspace.directory(".Trash").appendingPathComponent("book.cbz")
+        try FileManager.default.moveItem(at: book, to: trashed)
+
+        let found = await LibraryImportExportService.identify([book.path, workspace.file("gone.cbz").path], records: records)
+        let expected = FileNodeIdentifier.current(for: trashed)
+        #expect(found.map { $0?.isFound } == [true, false])
+        #expect(found[0]?.identifier == expected)
+        #expect(records.anchors(for: book.path)?.fileNodeIdentifier == expected)
     }
 }

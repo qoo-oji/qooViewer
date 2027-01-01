@@ -45,7 +45,7 @@ final class ShelfCoverExportViewModel: ObservableObject {
     ///
     /// 2026-10-04 の監査 TW-10 までは、このコメントに反して init でしか呼ばれていなかった。ViewModel は閉じても残る(`Window` シーン)
     /// ので、一覧は最初に開いたときのまま ―― 後から設定した表紙は一覧にも zip にも入らず、それでいて「N 枚書き出しました」と成功に
-    /// 見えた(コレクション表紙の zip は保存データの JSON と組でバックアップになる。CLAUDE.md)。
+    /// 見えた(コレクション表紙の zip は保存データの JSON と組でバックアップになる。.claude/rules/persistence-and-saved-data.md)。
     ///
     /// ファイル名の連番はbookID順で決まる(LayoutStore.shelfCoverArchiveEntries参照)。
     /// **一部だけを選んで書き出しても名前は変えない** ―― 一覧に出ている名前と、実際にzipへ
@@ -120,32 +120,28 @@ final class ShelfCoverExportViewModel: ObservableObject {
         isExporting = true
         resultMessage = nil
         skippedBookIDs = []
-        // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let work = RunningWorkRegistry.forCurrentProcess?.begin()
-        defer {
-            isExporting = false
-            work?.end()
-        }
-
-        let locale = preferences.effectiveLocale
-        // ブロッキングする書き込みは FileSystem の上で(`ShelfCoverArchive.write` の中。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
-        // 保存先が応答しない共有だと協調スレッドを塞いだ)。置くのは FileItems を通して(変更の知らせが届く)。
-        let outcome: Result<ShelfCoverArchive.ExportResult, Error>
-        do {
-            outcome = .success(try await ShelfCoverArchive.write(entries: entries, to: url, placingWith: .shared))
-        } catch {
-            outcome = .failure(error)
-        }
-        switch outcome {
-        case .success(let result):
-            didSucceed = result.skipped.isEmpty
-            resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
-            skippedBookIDs = result.skipped
-        case .failure(let error):
-            didSucceed = false
-            resultMessage = locale.text("Export failed: %@", error.localizedDescription)
-        }
-        // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
-        reload(keepingSelection: true)
+        await RunningWorkRegistry.start(.operation) { [self] in
+            defer { isExporting = false }
+            let locale = preferences.effectiveLocale
+            // ブロッキングする書き込みは FileSystem の上で(`ShelfCoverArchive.write` の中。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
+            // 保存先が応答しない共有だと協調スレッドを塞いだ)。置くのは FileItems を通して(変更の知らせが届く)。
+            let outcome: Result<ShelfCoverArchive.ExportResult, Error>
+            do {
+                outcome = .success(try await ShelfCoverArchive.write(entries: entries, to: url, placingWith: .shared))
+            } catch {
+                outcome = .failure(error)
+            }
+            switch outcome {
+            case .success(let result):
+                didSucceed = result.skipped.isEmpty
+                resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
+                skippedBookIDs = result.skipped
+            case .failure(let error):
+                didSucceed = false
+                resultMessage = locale.text("Export failed: %@", error.localizedDescription)
+            }
+            // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
+            reload(keepingSelection: true)
+        }.value
     }
 }

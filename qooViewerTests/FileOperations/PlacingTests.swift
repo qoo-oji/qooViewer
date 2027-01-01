@@ -381,14 +381,14 @@ struct PlacingTests {
             }
             #expect(Self.text(target) == "old")
             #expect(Self.names(in: destination) == ["Book", "a.txt"])
-            #expect(sources.allSatisfy { FileItems.itemExists(at: $0) })
+            #expect(sources.allSatisfy { FileSystem.exists($0) })
 
             let outcome = try await FileItems(environment: noTrash).transfer(sources, to: destination, mode, options: options(.replace))
             #expect(outcome.isCompleteSuccess)
             #expect(outcome.receipts.allSatisfy { $0.didReplace && $0.replacedItemInTrash == nil })
             #expect(Self.names(in: destination) == ["Book", "a.txt"])
             #expect(Self.text(target) == "new")
-            #expect(!FileItems.itemExists(at: inside), "前のフォルダの中身が混ざった")
+            #expect(!FileSystem.exists(inside), "前のフォルダの中身が混ざった")
             #expect(Self.created(target) == date)
             #expect(Self.created(destination.appendingPathComponent("Book")) == date)
         }
@@ -496,7 +496,7 @@ struct PlacingTests {
         openBooks.paths = [place.path]
         let refused = await service.restoreFromTrash(trashed.receipts)
         #expect(refused.failures.map(\.reason) == [FileOperationError.itemIsOpenBook(place).localizedDescription])
-        #expect(FileItems.itemExists(at: place) && !FileItems.itemExists(at: book))
+        #expect(FileSystem.exists(place) && !FileSystem.exists(book))
         openBooks.paths = []
         #expect(await service.restoreFromTrash(trashed.receipts).restored == [book])
     }
@@ -568,7 +568,7 @@ struct PlacingTests {
         } throws: { error in
             if case .insufficientFreeSpace = error as? FileOperationError { true } else { false }
         }
-        #expect(!FileItems.itemExists(at: destination))
+        #expect(!FileSystem.exists(destination))
     }
 
     // MARK: - 動かしてよいか(表 2 の 13・14)
@@ -682,7 +682,7 @@ struct PlacingTests {
             for name in ["in/a.txt", "in"] { try Self.tag(url.appendingPathComponent(name), acl: "deny:delete") }
             item.discard(using: access)
         }
-        #expect(!FileItems.itemExists(at: url))
+        #expect(!FileSystem.exists(url))
     }
 
     @Test("中止・失敗のあとに書きかけが残らない(APFS・exFAT・FAT32): フォルダとファイルのコピー、置き換える保存", arguments: [
@@ -738,11 +738,15 @@ struct PlacingTests {
     func originalsAreErasedOnlyAfterTheCopiesAreOnDisk() async throws {
         guard let volume = DisposableVolume.make(.apfs, "placing-settle") else { return }
         let sources = try ["a", "b", "c"].map { try write($0, to: "src/\($0).txt") }
-        let changes = Mutex<[FileSystemChange]>([])
+        let source = temporary.file("src")
+        let changes = Mutex<[FileSystemChange]>([]), remaining = Mutex<[[String]]>([])
         func items(_ settle: @escaping @Sendable () throws -> Void) -> FileItems {
             var environment = environment
             environment.settle = { _, _ in try settle() }
-            return FileItems(environment: environment, changeObserver: { change in changes.withLock { $0.append(change) } })
+            return FileItems(environment: environment, changeObserver: { change in
+                changes.withLock { $0.append(change) }
+                remaining.withLock { $0.append(Self.names(in: source)) }
+            })
         }
 
         let failed = try volume.directory("failed")
@@ -750,17 +754,22 @@ struct PlacingTests {
         #expect(kept.receipts.count == 3)
         #expect(kept.receipts.map(\.sourceRemains) == [true, true, true])
         #expect(kept.failures.map(\.url) == sources)
-        #expect(sources.allSatisfy { FileItems.itemExists(at: $0) })
+        #expect(sources.allSatisfy { FileSystem.exists($0) })
         #expect(changes.withLock { $0.flatMap(\.relocations).isEmpty && $0.flatMap(\.created).count == 3 })
 
-        // 待ちの間は元が全部あり、写した後に書き換わった元(b)だけが残る。
+        // 待ちの間は元が全部あり、写した後に書き換わった元(b)だけが残る。知らせは 1 件ずつで、その元を消し終えてから、次の元を消す前に出る。
+        changes.withLock { $0 = [] }
+        remaining.withLock { $0 = [] }
         let moved = try volume.directory("moved")
         let outcome = try await items {
-            #expect(sources.allSatisfy { FileItems.itemExists(at: $0) }, "待つ前に元を消した")
+            #expect(sources.allSatisfy { FileSystem.exists($0) }, "待つ前に元を消した")
             try Data("changed".utf8).write(to: sources[1])
         }.transfer(sources, to: moved, .move)
         #expect(outcome.receipts.map(\.sourceRemains) == [false, true, false])
-        #expect(Self.names(in: temporary.file("src")) == ["b.txt"])
+        #expect(changes.withLock { $0.map { $0.relocations.map(\.from.lastPathComponent) } } == [["a.txt"], [], ["c.txt"]])
+        #expect(changes.withLock { $0.map { $0.created.map(\.lastPathComponent) } } == [[], ["b.txt"], []])
+        #expect(remaining.withLock { $0 } == [["b.txt", "c.txt"], ["b.txt", "c.txt"], ["b.txt"]])
+        #expect(Self.names(in: source) == ["b.txt"])
         #expect(Self.text(sources[1]) == "changed")
         #expect(Self.names(in: moved) == ["a.txt", "b.txt", "c.txt"])
     }
@@ -789,13 +798,13 @@ struct PlacingTests {
         #expect(whole.receipts.map(\.sourceIsIncomplete) == [false])
         #expect(whole.undone == .complete)
         #expect(Self.names(in: source) == names)
-        #expect(!FileItems.itemExists(at: copy))
+        #expect(!FileSystem.exists(copy))
 
         let removed = try await move(whileSettling: { throw ItemProblem.ioError }, beforeUndo: { try FileManager.default.removeItem(at: source) })
         #expect(removed.receipts.map(\.sourceRemains) == [true])
         #expect(removed.undone == .complete)
         #expect(Self.names(in: source) == names)
-        #expect(!FileItems.itemExists(at: copy))
+        #expect(!FileSystem.exists(copy))
 
         let locked = source.appendingPathComponent("b.jpg").path
         defer { lchflags(locked, 0) }

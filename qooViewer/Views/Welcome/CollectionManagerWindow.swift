@@ -14,9 +14,8 @@ struct CollectionManagerWindow: View {
 
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var autoFolderScanner: CollectionAutoFolderScanner
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @Environment(\.collectionAdding) private var collectionAdding
     @EnvironmentObject private var folderAccess: FolderAccessStore
-    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.locale) private var locale
 
     @State private var selectedGroupID: UUID?
@@ -102,13 +101,11 @@ struct CollectionManagerWindow: View {
                     kind: .newCollection, initialName: "", isDuplicate: { collectionStore.hasCollectionNamed($0, in: group) },
                     autoFolder: .init(),
                     onCommit: { name, chosen in
-                        creating = Task {
+                        creating = RunningWorkRegistry.start(.save) {
                             let target = await CollectionBookAdding.create(
                                 .init(defaultName: "", books: [], fromShelf: false, fromDrop: false), name: name, autoFolder: chosen,
-                                in: group, preferences: preferences, folderAccess: folderAccess,
-                                collectionStore: collectionStore, coverExtractor: coverExtractor, autoFolderScanner: autoFolderScanner,
-                                // 待つ間に機能を OFF にされたら作らない。
-                                isCancelled: { Task.isCancelled || !preferences.libraryFeatureEnabled },
+                                in: group, context: collectionAdding, folderAccess: folderAccess, autoFolderScanner: autoFolderScanner,
+                                isCancelled: { Task.isCancelled },
                                 notify: { toast.show($0) })
                             guard !Task.isCancelled else { return }
                             creating = nil
@@ -181,11 +178,10 @@ struct CollectionManagerWindow: View {
                     }
                     Spacer(minLength: 0)
                     ListRowButton(title: "Change…") {
-                        CollectionAutoFolderRow.choose(
-                            from: collection.autoFolderURL, locale: locale, folderAccess: folderAccess, in: collectionStore.folderChanges
-                        ) { folder, _ in
-                            await CollectionSettingsPopover.write(
-                                folder: folder, syncs: nil, to: collection.id, in: collectionStore, scanner: autoFolderScanner)
+                        CollectionAutoFolderRow.choose(from: collection.autoFolderURL, locale: locale) { folder, _ in
+                            collectionStore.changeAutoFolder(of: collection.id, to: folder, scanner: autoFolderScanner) {
+                                await folderAccess.add(url: folder)
+                            }
                         }
                     }
                         .fixedSize()
@@ -240,7 +236,6 @@ private struct CollectionNameField: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     @Environment(\.locale) private var locale
     @State private var text: String
-    @FocusState private var isFocused: Bool
 
     init(collection: CollectionRow, notify: @escaping (String) -> Void) {
         self.collection = collection
@@ -249,23 +244,11 @@ private struct CollectionNameField: View {
     }
 
     var body: some View {
-        TextField("", text: $text)
-            .textFieldStyle(.plain)
-            .lineLimit(1)
+        SelectAllTextField(text: $text, onEndEditing: { isCancelled in
+            if isCancelled { text = collection.name } else { commit() }
+        })
             .toolTip(text)
             .accessibilityLabel(Text("Collection"))
-            .focused($isFocused)
-            .onSubmit {
-                commit()
-                isFocused = false
-            }
-            .onExitCommand {
-                text = collection.name
-                isFocused = false
-            }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
-            }
             .onChange(of: collection.name) { _, name in text = name }
             .commitsBeforeClosing { commit() }
     }

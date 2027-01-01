@@ -35,7 +35,7 @@ nonisolated enum BookThumbnailer {
         case epub
         /// 直下に画像を持つかもしれないフォルダ(持っていなければ絵は無い)。
         case folder
-        /// 動画(段階 7b)。QuickLook で作るので**ここでは作らない**(`thumbnail(of:kind:)` は nil)。
+        /// 動画(段階 7b)。非同期の枠組みで作るので**ここでは作らない**(`thumbnail(of:kind:)` は nil)。
         /// 作るのは `FileBrowserThumbnailProvider` が `VideoThumbnailLoading` で。
         case video
         /// アプリケーション(.app。2026-09-14)。中の絵ではなく**アプリのアイコン**を `FileBrowserSystemIcon` で描く

@@ -779,7 +779,7 @@ final class FileBrowserState: ObservableObject {
     ///
     /// - Parameter folder: 「新規タブで開く」などで渡されたフォルダ。あれば起動時のフォルダより優先。
     func activate(showing folder: URL? = nil) {
-        // 環境設定がまだ届いていない(タブバーの「＋」のタブは、正当なタブと分かるまでつながない ―― ContentView.applyWindowLifecycle)。
+        // 環境設定がまだ届いていない(ウインドウとつなぐ ContentView.connectWindowState より先に、ペインが画面に出ることがある)。
         // この時点で始めると、起動時のフォルダの設定を読めずにホームから始まり、それを「最後に表示したフォルダ」として書いていた
         // (2026-09-23 の監査)。画面に出ていない扱いのまま待つ(その間の「ファイルブラウザで表示」は予約に回る)。
         guard preferences != nil else {

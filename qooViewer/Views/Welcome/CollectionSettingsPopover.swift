@@ -20,11 +20,11 @@ import SwiftUI
 /// アクセス権が無いときの1行だけで、あれは飾りではなく「設定は入っているのに何も起きない」
 /// 状態を画面から読めるようにするためのもの(CollectionAutoFolderRow参照)。
 ///
-/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(CLAUDE.md)。
+/// ポップオーバーの中身はmacOSが不透明に描くので、すりガラス面の輪郭は要らない(.claude/rules/text-tooltips-surfaces.md)。
 struct CollectionSettingsPopover: View {
     /// **モデルの参照ではなくidで持ち、使うたびに引き直す**(監査で指摘 2026-09-13)。
     /// 開いている間に別のウインドウがこのコレクションを消すと、一覧側が組み変わってこの面が
-    /// 閉じ、`onDisappear`の書き込み(commitDraft)が走る。参照を持ったままだと、そこで
+    /// 閉じ、閉じたときの書き込み(commitDraft)が走る。参照を持ったままだと、そこで
     /// 削除済みのSwiftDataモデルに触れて落ちうる(他の画面が削除・リネームの対象をidで
     /// 持っているのと同じ理由。CollectionGridView.renamingCollectionID参照)。
     let collectionID: UUID
@@ -74,7 +74,7 @@ struct CollectionSettingsPopover: View {
         // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
-        .onDisappear { commitDraft() }
+        .commitsBeforeClosing { commitDraft() }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)
@@ -84,52 +84,17 @@ struct CollectionSettingsPopover: View {
         .focusEffectDisabled()
     }
 
-    /// 下書きをDBへ書く。変わっていなければ何もしない。
-    ///
-    /// 書いた直後に走査を予約するのは、指定した瞬間にそのフォルダの本が入ってほしいため
-    /// (次にアプリがアクティブになるまで何も起きないと、設定が効いているのか分からない)。
+    /// 下書きをDBへ書く(書く手順と順番は `CollectionStore.changeAutoFolder`)。この面で変えたものだけを渡し、変えていなければ何もしない。
     ///
     /// LibrarySettingsPopoverのラジオは`@State`に写さず毎回DBを読んでいるが、こちらは
     /// 打っている途中という中間状態があるので下書きを持つ(draftFolderのコメント参照)。
     private func commitDraft() {
-        let chosenSyncs = draftSyncs == loadedSyncs ? nil : draftSyncs
-        loadedSyncs = draftSyncs
         let choseFolder = draftFolder.map(PlaceKey.init) != loadedFolder.map(PlaceKey.init)
+        let choseSyncs = draftSyncs != loadedSyncs
+        guard choseFolder || choseSyncs else { return }
         loadedFolder = draftFolder
-        let id = collectionID
-        let folder = draftFolder
-        let store = collectionStore
-        let scanner = autoFolderScanner
-        // 書く順を確定した順に揃える(Return と閉じたときの 2 回が続きうる。2026-12-06 のコードレビュー ―― 以前はそれぞれが別々に実体の
-        // パスを確かめ、遅れて終わった古い下書きが新しい方を上書きしえた)。変わったかどうかも、前の書き込みが済んでから比べる。
-        store.folderChanges.add {
-            let folder = choseFolder ? folder : store.collection(withID: id)?.autoFolderURL
-            await Self.write(folder: folder, syncs: chosenSyncs, to: id, in: store, scanner: scanner)
-        }
-    }
-
-    /// フォルダと同期を書き、走査を予約する。変わっていなければ何もしない(「コレクションの管理」の一覧の「変更…」も使う)。
-    ///
-    /// フォルダは実体のパスにしてから書く(CollectionStore.AutoFolder。リンクを解くのでメインの外で)。同期の印は同じ回に書く ――
-    /// 実体のパスになる前のフォルダで同期を始めない。待つ間にコレクションが消えたら何もしない。
-    /// - Parameter syncs: nil なら今のまま。
-    static func write(
-        folder: URL?, syncs: Bool?, to id: UUID, in store: CollectionStore, scanner: CollectionAutoFolderScanner
-    ) async {
-        guard let current = store.collection(withID: id) else { return }
-        // フォルダを外したら、同期も外す(フォルダの無い同期は無い)。
-        func newSyncs(_ collection: CollectionRow) -> Bool { (syncs ?? collection.autoFolderSyncs) && folder != nil }
-        let changesFolder = folder.map(PlaceKey.init) != current.autoFolderPath.map(PlaceKey.init(path:))
-        guard changesFolder || newSyncs(current) != current.autoFolderSyncs else { return }
-        // 同期だけを変えたときはフォルダを書かない(実体のパスを待つ間に変わったフォルダを、古い方へ戻さないように)。
-        if changesFolder {
-            var canonical: CollectionStore.AutoFolder?
-            if let folder { canonical = await CollectionStore.AutoFolder.canonical(folder) }
-            store.setAutoFolder(canonical, for: current)
-        }
-        guard let collection = store.collection(withID: id) else { return }
-        // 待つ間に一覧のチェックボックスで変えた同期を戻さないよう、引き直した値から決める。
-        store.setAutoFolderSyncs(newSyncs(collection), for: collection)
-        scanner.scheduleScan()
+        loadedSyncs = draftSyncs
+        collectionStore.changeAutoFolder(
+            of: collectionID, to: choseFolder ? .some(draftFolder) : nil, syncs: choseSyncs ? draftSyncs : nil, scanner: autoFolderScanner)
     }
 }

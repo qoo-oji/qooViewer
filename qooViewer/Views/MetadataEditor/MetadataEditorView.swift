@@ -163,13 +163,14 @@ final class MetadataEditorModel {
     let metadataStore: BookMetadataStore
     let rulesStore: MetadataRulesStore
     private let stores: Stores
+    @ObservationIgnored private let preferences: AppPreferences
     /// コレクションの表紙の指定(改善要望5 §5.4。一覧の「コレクションの表紙」の列)。
     let coverController: CoverOverrideController
     @ObservationIgnored private var observers: [AnyCancellable] = []
     /// 走っている実在の確かめ(一部の確かめは、前の確かめの後に並ぶ)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
     /// 以前は最後の 1 つだけを持ち、一部の確かめが全冊の確かめを待つ間にそれと入れ替わったので、後の全冊の確かめ・閉じたときの
     /// 取り消しが前の全冊の確かめに届かず、閉じた後も付け替えまで進み、新しい確かめより後に終わると古い灰色で上書きした)。
-    @ObservationIgnored let existenceChecks = SerialWork()
+    @ObservationIgnored let existenceChecks = SerialWork(counting: nil)
     /// アプリの中の変更の知らせの出どころ(テストは自分の箱を渡す ―― FileSystemChangeCenter の型コメント)。
     @ObservationIgnored private let fileSystemChanges: FileSystemChangeCenter
     /// 規則の窓へ一覧の名前を渡す置き場(`publishNamesForRules`。既定はアプリで 1 つの `shared`。テストは自分のものを渡す ――
@@ -179,14 +180,14 @@ final class MetadataEditorModel {
     @ObservationIgnored private let foundMoves: FoundMoves?
     /// 付け替えを一度試した本(古いパス)。新しいパスに行があって付け替わらなかった本を、何度も試さない。
 
-    /// 本の今の場所(右クリックの「Finder で表示」「ファイルブラウザで表示」「コレクションに登録」)。
-    ///
-    /// **メインの外で解く**(`StoredBookLocator`。2026-10-11 の規約監査 ―― 以前は同期の閉包で、メインで各ストアのブックマークを順に解いて
-    /// 存在を確かめていた)。「開く」と同じく、繋がっていない共有へも繋ぎに行く(2026-12-27)。ゴミ箱の中は「見つからない」
-    /// (ItemStatus.usableURL。2026-10-04 の監査 O-11)。
-    func locateBooks(_ bookIDs: [String]) async -> [ItemStatus] {
-        let materials = await StoredBookLocator.materials(forBookIDs: bookIDs, records: metadataStore.records)
-        return await StoredBookLocator.check(materials, purpose: .userOpen)
+    /// 右クリックの「開く」「ファイルブラウザで表示」「コレクションに登録」「Finder で表示」が、本の今の場所を探す(`BookOpening.locate`)。
+    /// - Parameter notify: 見つからない本があれば、最初の 1 冊の理由の文と、1 冊も見つからなかったか。
+    func locate(
+        _ bookIDs: [String], purpose: BookOpening.Wait.Purpose, notify: (_ message: String, _ noneFound: Bool) -> Void
+    ) async -> [URL] {
+        await BookOpening.locate(
+            bookIDs.map { ($0, BookFileName.fileName(forBookID: $0)) }, records: metadataStore.records, grants: stores.folderAccess, in: nil,
+            purpose: purpose, notify: { notify($2.toast(name: $1, locale: preferences.effectiveLocale), $3) })
     }
 
     init(metadataStore: BookMetadataStore, rulesStore: MetadataRulesStore, stores: Stores,
@@ -198,12 +199,12 @@ final class MetadataEditorModel {
         self.metadataStore = metadataStore
         self.rulesStore = rulesStore
         self.stores = stores
+        self.preferences = preferences
         // ストアはアプリで 1 つずつなので、閉包が持っても窓を残さない。
         coverController = CoverOverrideController(target: .collectionCover, layoutStore: stores.layoutStore,
                                                   preferences: preferences,
                                                   resolveURL: { [records = metadataStore.records] in
-                                                      await StoredBookLocator.status(
-                                                          forBookID: $0, records: records, purpose: .background).usableURL
+                                                      await StoredBookLocator.check([$0], records: records)[0].status.usableURL
                                                   })
     }
 
@@ -275,9 +276,10 @@ final class MetadataEditorModel {
                 // 付け替えなら、続いて届く付け替えの知らせで行が移る(作り直さない。MD-2)。届かなければ作り直す。
                 if gone.isSubset(of: workspace.relocatingBookIDs) { return }
                 self.goneAwaitingRelocation.formUnion(gone)
-                // 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせで取りやめることがある(取り消されたら作り直さない)。
+                // 一覧の作り直しを頼む(続けて頼まれても 1 回)。付け替えの知らせはストアの知らせと同じメインアクターの番の中で届く
+                // (`BookRelocationNotice` の型コメント)ので、作り直すのは次の番。届いていれば取りやめている。
                 guard self.reopenTask == nil else { return }
-                self.reopenTask = Task.after(.milliseconds(300)) { [weak self] in
+                self.reopenTask = Task.after(.zero) { [weak self] in
                     self?.goneAwaitingRelocation = []
                     await self?.reopen()
                     self?.reopenTask = nil
@@ -348,14 +350,10 @@ final class MetadataEditorModel {
             // 監査の 17、2026-09-27)。以前は open の中でメインのまま全冊ぶん作ってから返っていたので、組み上がった一覧を
             // 描くのがその分遅れた。確かめ自体はもともと画面の外で、結果が届くのは後なので、材料を作る時が少し後になるだけ。
             await Task.yield()
-            guard !Task.isCancelled, let probes = self.map({
-                BookExistenceProbe.make(bookIDs: bookIDs, records: $0.metadataStore.records, folderAccess: $0.stores.folderAccess)
-            }) else { return }
-            let volumes = ItemStatus.Volumes.current()
+            guard !Task.isCancelled, let (records, folderAccess) = self.map({ ($0.metadataStore.records, $0.stores.folderAccess) }) else { return }
+            let probes = await BookExistenceProbe.make(bookIDs: bookIDs, records: records, folderAccess: folderAccess)
             // 応答しなかった本は外れる(前の色のまま)。
-            let located = await FileSystem.each(probes, at: \.bookID, urgency: .soon) { probe, access in
-                (probe.bookID, probe.locateAtRecordedPath(volumes: volumes, access: access))
-            }.compactMap(\.self)
+            let located = await BookExistenceProbe.check(probes) { $0.locateAtRecordedPath($1, access: $2) }
             guard !Task.isCancelled, let self else { return }
             if let change {
                 // アプリの中の変更が契機の確かめは、**保存データを付け替えない**(2026-10-04 のレビューの R4-3)。旧 → 新は分かっていて、
@@ -395,7 +393,7 @@ final class MetadataEditorModel {
                 relocated = []
             }
             guard !Task.isCancelled else { return }
-            let missing = Set(located.filter { $0.1.result == .missing && !relocated.contains($0.0) }.map(\.0))
+            let missing = Set(located.filter { $0.value.result == .missing && !relocated.contains($0.bookID) }.map(\.0))
             workspace?.setMissing(missing, among: Set(located.map(\.0)))
         }
     }
@@ -629,7 +627,7 @@ struct MetadataValueFilterMenu: View {
                 }
             }
         } label: {
-            // Menu の label は Text 1 つだけにする(macOS 26 SDK の古い経路では先頭の Text だけが題になる。CLAUDE.md)。
+            // Menu の label は Text 1 つだけにする(macOS 26 SDK の古い経路では先頭の Text だけが題になる。.claude/rules/text-tooltips-surfaces.md)。
             Text(verbatim: "\(title.ui): \(selection?.label ?? "All".ui)")
         }
         .menuStyle(.button)
@@ -819,23 +817,14 @@ struct MetadataBookTableView: View {
             let single = books.count == 1 ? found.first : nil
             items.append(.item(title: "Open".ui, isEnabled: single != nil) { if let single {
                 // 「開く」。本のウインドウの外なので、新しいノーマルウインドウで開く(ほかの道具のウインドウから開くのと同じ)。
-                // 場所はメインの外で期限つきに解決し、見つからなければ開かずに知らせる(2026-10-04 の監査 O-12。ブックマーク・レイアウトの
-                // 編集ウインドウと同じ StoredBookLocator。以前は解決できないと素のパスで新しい窓を開き、窓の中でエラーにした)。
-                let records = model.metadataStore.records
-                let name = BookFileName.fileName(forBookID: single.id)
-                let locale = self.preferences.effectiveLocale
+                // 場所を探し、見つからなければ開かずに理由を知らせる(2026-10-04 の監査 O-12。以前は解決できないと素のパスで新しい窓を開き、
+                // 窓の中でエラーにした)。
                 pendingOpen.startInNewWindow { @MainActor in
-                    // 利用者が頼んだ「開く」なので `.userOpen`(繋がっていないボリュームへも繋ぎに行く)。
-                    let status = await StoredBookLocator.status(forBookID: single.id, records: records, purpose: .userOpen)
-                    guard !Task.isCancelled else { return }
-                    if let url = status.usableURL {
+                    if let url = await model.locate([single.id], purpose: .opening, notify: { message, _ in toast.show(message) }).first {
                         BookWindowOpener.open(
                             BookOpenRequest(url), to: .newNormalWindow, from: nil,
                             launchCoordinator: launchCoordinator, openWindow: self.openWindow
                         )
-                    } else if let failure = BookOpenFailure(status) {
-                        // 理由を書き分ける(2026-12-20。以前は「応答しません」のほかはどれも「見つかりません」だった)。
-                        self.toast.show(failure.toast(name: name, locale: locale))
                     }
                 }
             } })
@@ -845,8 +834,8 @@ struct MetadataBookTableView: View {
                     let preferences = preferences
                     let openWindow = openWindow
                     pendingOpen.startInNewWindow { @MainActor in
-                        let url = await model.locateBooks([single.id])[0].usableURL ?? URL(filePath: single.id)
-                        guard !Task.isCancelled, preferences.fileBrowserFeatureEnabled else { return }
+                        let urls = await model.locate([single.id], purpose: .revealing) { message, _ in toast.show(message) }
+                        guard let url = urls.first, preferences.fileBrowserFeatureEnabled else { return }
                         switch await FinderReveal.isDirectory(at: url) {
                         case .failure(let failure):
                             toast.show(failure.toast(name: url.lastPathComponent, locale: preferences.effectiveLocale))
@@ -865,40 +854,37 @@ struct MetadataBookTableView: View {
             if preferences.libraryFeatureEnabled {
                 let libraries = CollectionMenuLibrary.libraries(from: directory.directory, locale: preferences.effectiveLocale)
                 items.append(.submenu(title: "Add to Collection".ui, isEnabled: !found.isEmpty, children: CollectionMenuLibrary.addMenuNodes(for: libraries, locale: preferences.effectiveLocale) { collectionID in
-                    // 結果は一覧の下に知らせる。本の場所はまとめてメインの外で解く(`locateBooks`)。
+                    // 結果は一覧の下に知らせる。
                     let ids = found.map(\.id)
                     let adding = collectionAdding
                     pendingOpen.startInNewWindow { @MainActor in
-                        let located = await model.locateBooks(ids)
-                        let urls = zip(ids, located).map { id, status in status.usableURL ?? URL(filePath: id) }
-                        guard !Task.isCancelled else { return }
-                        await adding.add(urls, to: collectionID, in: nil) { [toast] in toast.show($0) }?.value
+                        // 見つからなかった本の知らせを、登録の結果で消さない。
+                        var skipped: String?
+                        let urls = await model.locate(ids, purpose: .locating) { message, _ in
+                            skipped = message
+                            toast.show(message)
+                        }
+                        guard !urls.isEmpty else { return }
+                        await adding.add(urls, to: collectionID, in: nil) { [toast] in
+                            toast.show([$0, skipped].compactMap(\.self).joined(separator: "\n"))
+                        }?.value
                     }
                 }))
             }
             items.append(.separator)
             // どこにある本かを辿れるように(2026-09-22、利用者の要望)。
-            // 「Finder で表示」。今の場所を探して Finder で見せ(FinderReveal。Finder へ頼むのはこのアプリの読む権限を要らないので、場所を
-            // 読めない本は記録したパスで)、見つからない本があれば最初の 1 冊の理由を知らせる。どれも見つからなければ(名前を変えた・消した・
+            // 「Finder で表示」。今の場所を探して Finder で見せ、見つからない本があれば最初の 1 冊の理由を知らせる。どれも見つからなければ(名前を変えた・消した・
             // 未接続のボリューム)、残っているいちばん近いフォルダを開く。
             items.append(.item(title: "Show in Finder".ui) {
                 let paths = books.map(\.id)
                 let locale = preferences.effectiveLocale
                 pendingOpen.startInNewWindow { @MainActor in
-                    let located = await model.locateBooks(paths)
+                    let urls = await model.locate(paths, purpose: .revealing) { message, noneFound in
+                        if !noneFound { toast.show(message) }
+                    }
+                    // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。
+                    if !urls.isEmpty { return FinderReveal.reveal(urls) }
                     guard !Task.isCancelled else { return }
-                    let urls = zip(paths, located).compactMap { path, status in
-                        status.usableURL ?? (BookOpenFailure(status) == .unreadable ? URL(filePath: path) : nil)
-                    }
-                    if !urls.isEmpty {
-                        if let (path, failure) = zip(paths, located).lazy.compactMap({ path, status in BookOpenFailure(status).map { (path, $0) } })
-                            .first(where: { $0.1 != .unreadable }) {
-                            toast.show(failure.toast(name: BookFileName.fileName(forBookID: path), locale: locale))
-                        }
-                        // 見せ方はほかの画面と同じ(FinderReveal: 1 冊のフォルダの本は開く)。種別は名前から(BookFileName.looksLikeFolderBook ――
-                        // スコープの無い URL では確かめられない。FinderReveal.reveal のコメント)。
-                        return FinderReveal.reveal(urls, isDirectory: urls.count == 1 ? BookFileName.looksLikeFolderBook(urls[0].path) : nil)
-                    }
                     // 残っているフォルダを辿るのはメインの外で(親ごとに在るかを確かめる ―― 応答しない共有の上の本では 1 回ごとに待つ。
                     // 2026-10-11 の規約監査)。
                     let found = await FileSystem.each(paths, at: \.self) { path, access -> URL? in
@@ -919,15 +905,17 @@ struct MetadataBookTableView: View {
             })
             items.append(.item(title: "Copy File Name".ui) {
                 let names = ids.sorted().map(BookFileName.fileName)
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(names.joined(separator: "\n"), forType: .string)
+                FileCutClipboard.shared.write([names.joined(separator: "\n") as NSString], to: .general)
             })
             return items
         }
+        // 計算し直しの行が届いたら、この画面を描き直して表へ知らせる(表が持つ閉包の中の読みでは描き直されない)。
+        let _ = workspace.awaitsCalculation
         MetadataBookTable(books: workspace.books, positions: workspace.visiblePositions, selection: $workspace.selection,
                           sortOrder: $workspace.sortOrder, revealRequest: workspace.revealRequest,
                           lineSelection: $workspace.lineSelection, isEditingCell: $workspace.isEditingCell,
                           canEdit: canEdit, isEdited: isEdited, help: help, commit: commit, insert: insert,
+                          awaitsCalculation: { [workspace] in workspace.awaitsCalculation },
                           contextMenu: contextMenu,
                           toggleLock: { [workspace] id in workspace.setLocked([id], !workspace.isLocked(id)) },
                           coverView: { [preferences] id in
@@ -989,7 +977,7 @@ struct MetadataBookTableView: View {
     /// 確かめを通らないので書き換わった)。以前は SwiftUI の `.alert(item:)` で出していたが、実物では出なかった(同じ組み立ての
     /// 小さな再現では出たので、何が止めているかは分かっていない)。表の書き換え(AppKit)から続く確かめなので、AppKit で出す。
     private func applySeriesName(_ name: String, to ids: Set<String>) {
-        Task { @MainActor in
+        RunningWorkRegistry.start(.save) {
             let preview = await workspace.previewSetSeries(name, for: ids)
             guard preview.others > 0 else { return workspace.setSeries(name, for: ids) }
             let alert = NSAlert(

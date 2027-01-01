@@ -98,7 +98,7 @@ struct FileBrowserSettingsView: View {
                 SettingsToggle(
                     "Make Thumbnails for Videos",
                     isOn: $preferences.fileBrowserVideoThumbnailsEnabled,
-                    help: "Shows a frame from each video in icon view, made by Quick Look. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need a Quick Look extension from another app."
+                    help: "Shows a frame from each video in icon view. While qooViewer is open, thumbnails for the videos in your favorite locations and their subfolders are also made in the background, so they appear right away. Some formats, such as MKV, need an extension from another app that reads them, such as a media extension or a Quick Look extension."
                 )
             }
 

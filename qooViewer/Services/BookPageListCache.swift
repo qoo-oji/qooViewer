@@ -231,11 +231,10 @@ actor BookPageListCache: DiskCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面やViewModel(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しと復元は FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
+    /// 読み方(決まった実行先・使った印)は `DiskCache.load`。
     @concurrent nonisolated func pageList(forBookID bookID: String) async -> Entry? {
-        guard let folder else { return nil }
         let name = Self.entryName(forBookID: bookID)
-        return await FileSystem.run(touching: .appContainerOnly) { access in Self.read(name, in: folder, access: access) }
+        return await load(name) { folder, access in Self.read(name, in: folder, access: access) }
     }
 
     private nonisolated static func read(_ name: String, in folder: DocumentFolder, access: borrowing FileAccess) -> Entry? {

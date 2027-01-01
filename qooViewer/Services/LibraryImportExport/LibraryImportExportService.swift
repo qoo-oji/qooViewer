@@ -142,7 +142,7 @@ enum LibraryImportExportService {
                         .map { (pageKey: $0.pageKey, pageIndex: $0.pageIndex, name: $0.name) }
                     guard !bookmarks.isEmpty else { continue }
                     // この本の識別子と名前は項目ごとの記録(窓口 C)から(記録が無い・識別子を持たない場合はnilのまま)。
-                    let anchors = stores.bookmarks.itemRecords.anchorsNow(for: [group.bookID])[group.bookID]
+                    let anchors = stores.bookmarks.itemRecords.anchors(for: group.bookID)
                     var fileNodeIdentifier = anchors?.fileNodeIdentifier
                     guard let book = await loadBook(
                         bookID: group.bookID, fileNodeIdentifier: fileNodeIdentifier,
@@ -220,7 +220,7 @@ enum LibraryImportExportService {
                 // 行の値は待つ前に写し取る(待っている間にほかの窓が行を消しうる)。
                 var entries: [ExportedBookLayoutEntry] = []
                 // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-                let anchors = stores.layouts.records.anchorsNow(for: Array(stores.layouts.layoutBookIDs))
+                let anchors = stores.layouts.records.anchors(for: Array(stores.layouts.layoutBookIDs))
                 for bookID in stores.layouts.layoutBookIDs {
                     let settings = stores.layouts.bookLayoutSettings(forBookID: bookID)
                     let overrides = stores.layouts.pageOverrides(forBookID: bookID)
@@ -249,7 +249,7 @@ enum LibraryImportExportService {
                 // 集めておく(レイアウト設定自体は従来通り、実ファイルの有無に関わらずエクスポートする)。
                 var skipped: [String] = []
                 // 応答しない場所の本は「見つからなかった」に並べない。
-                for case (let index, let result?) in await StoredBookLocator.identify(entries.map(\.bookID), records: stores.layouts.records).enumerated() {
+                for case (let index, let result?) in await identify(entries.map(\.bookID), records: stores.layouts.records).enumerated() {
                     if let identifier = result.identifier { entries[index].fileNodeIdentifier = identifier }
                     // 「見つからなかったファイル」に並べるのは鍵がファイルを指す本だけ(StackNest から渡された本は置き場所を持たない)。
                     if !result.isFound, PlaceKey.pointsToFile(entries[index].bookID) { skipped.append(entries[index].bookID) }
@@ -268,7 +268,7 @@ enum LibraryImportExportService {
             // 開く必要が無く、ファイルが今そこにあるかどうかは書き出せるかどうかに影響しないため。
             let rows = stores.metadata.allMetadata()
             // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで(読書位置・ブックマーク・レイアウトと同じ)。
-            let anchors = stores.metadata.records.anchorsNow(for: rows.map(\.bookID))
+            let anchors = stores.metadata.records.anchors(for: rows.map(\.bookID))
             file.metadata = rows
                 .map { ExportedBookMetadataEntry($0, identifier: anchors[$0.bookID]?.fileNodeIdentifier) }
                 // 出力の並びを安定させる(allMetadata()は辞書の値のため順不同)。同じ内容の
@@ -296,7 +296,7 @@ enum LibraryImportExportService {
             var missing: [(path: [Int], bookID: String)] = []
             var libraries: [ExportedLibrary] = []
             // 手がかりは項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-            let anchors = stores.collections.records.anchorsNow(for: Array(stores.collections.knownBookIDs))
+            let anchors = stores.collections.records.anchors(for: Array(stores.collections.knownBookIDs))
             for library in stores.collections.libraries {
                 var collections: [ExportedCollection] = []
                 // 並びそのものには指定を効かせない(applyingPins: false)。ここは差分を取りやすく
@@ -332,7 +332,7 @@ enum LibraryImportExportService {
                     collections: collections
                 ))
             }
-            for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.collections.records)) {
+            for (pending, found) in zip(missing, await identify(missing.map(\.bookID), records: stores.collections.records)) {
                 guard let identifier = found?.identifier else { continue }
                 let (l, c, b) = (pending.path[0], pending.path[1], pending.path[2])
                 libraries[l].collections[c].books[b].fileNodeIdentifier = identifier
@@ -350,7 +350,7 @@ enum LibraryImportExportService {
             var entries: [ExportedBookReadingState] = []
             var missing: [(index: Int, bookID: String)] = []
             // 識別子は項目ごとの記録(窓口 C)から 1 回の問い合わせで。
-            let anchors = stores.layouts.records.anchorsNow(for: states.map(\.bookID))
+            let anchors = stores.layouts.records.anchors(for: states.map(\.bookID))
             for state in states {
                 let identifier = anchors[state.bookID]?.fileNodeIdentifier
                 if identifier == nil { missing.append((entries.count, state.bookID)) }
@@ -368,7 +368,7 @@ enum LibraryImportExportService {
                     isAtLastPage: state.isAtLastPage ? true : nil
                 ).identified(by: identifier))
             }
-            for (pending, found) in zip(missing, await StoredBookLocator.identify(missing.map(\.bookID), records: stores.layouts.records)) {
+            for (pending, found) in zip(missing, await identify(missing.map(\.bookID), records: stores.layouts.records)) {
                 if let identifier = found?.identifier { entries[pending.index].fileNodeIdentifier = identifier }
             }
             file.readingStates = entries.sorted { $0.bookID < $1.bookID }
@@ -491,7 +491,7 @@ enum LibraryImportExportService {
         // 以前は本1冊ごとに、メインアクター上で各ストアのブックマークを解決して存在を確かめ、
         // さらにブックマークを作り直していた。数千冊のJSONで、到達できないボリュームを指す
         // ブックマークが混ざると、1冊あたり秒単位でメインが止まり、取り込み中の表示すら出ない。
-        // いまは(1)メインで各ストアから**ブックマークのバイト列だけ**を集め(bookLocatorHints)、
+        // いまは(1)メインで各ストアから**ブックマークのバイト列だけ**を集め(StoredBookLocator.materials)、
         // (2)解決・存在確認・ブックマークの生成を外で済ませ(makePendingItems)、(3)メインへ
         // 戻って行を作る。
         //
@@ -507,20 +507,17 @@ enum LibraryImportExportService {
             // (1) 手がかりを集める(メイン。DBを読むだけ)。本はJSONの並びどおりに平らに並べ、
             //     どのコレクションの何冊目からかを控えておく ―― 下のループはライブラリを作れずに
             //     飛ばすことがあるので、順に読み出す形にするとそこから先が1冊ずつずれる。
-            var hints: [BookLocatorHints] = []
+            var books: [(bookID: String, identifier: FileNodeIdentifier?)] = []
             var startIndexByCollection: [CollectionPosition: Int] = [:]
-            // 手がかりは項目ごとの記録(窓口 C。コレクションの本の手がかりも同じ記録)。
-            let records = stores.collections.records
             for (libraryIndex, exportedLibrary) in libraries.enumerated() {
                 for (collectionIndex, exportedCollection) in exportedLibrary.collections.enumerated() {
-                    startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = hints.count
-                    for book in exportedCollection.books {
-                        hints.append(bookLocatorHints(
-                            bookID: book.bookID, fileNodeIdentifier: book.fileNodeIdentifier, records: records
-                        ))
-                    }
+                    startIndexByCollection[CollectionPosition(library: libraryIndex, collection: collectionIndex)] = books.count
+                    books += exportedCollection.books.map { ($0.bookID, $0.fileNodeIdentifier) }
                 }
             }
+            // 手がかりは項目ごとの記録(窓口 C。コレクションの本の手がかりも同じ記録)。
+            let materials = await StoredBookLocator.materials(
+                forBookIDs: books.map(\.bookID), sharing: books.map(\.identifier), records: stores.collections.records)
             // (2) 解決と登録の材料づくり(外)。本は最後に(作り終えてから (3) まで待たない)。
             // 自動登録フォルダを実体のパスにする(外。CollectionStore.AutoFolder ―― ほかの入り口と同じく、実体のパスで書く)。
             // 入れないフォルダ(繋がっていないボリューム・ネットワークの共有。BackupFolderPaths.shouldImport)は確かめない。
@@ -534,11 +531,11 @@ enum LibraryImportExportService {
             }
             var autoFolders: [String: CollectionStore.AutoFolder] = [:]
             for case (let path, let folder??) in zip(candidates, folders) { autoFolders[path] = folder }
-            let resolved = await makePendingItems(for: hints)
+            let resolved = await makePendingItems(for: materials)
 
             // 応答しない場所の本は「見つからない」と区別する。**上書きでは、1 冊でもあれば何もしない** ―― 消してから入れ直すので、入れられない本の
             // 分だけコレクションが減る(応答が戻ってから読み込み直せばよい)。
-            summary.collectionsNotRespondingPaths = zip(hints, resolved).filter { $1 == nil }.map(\.0.bookID)
+            summary.collectionsNotRespondingPaths = zip(materials, resolved).filter { $1 == nil }.map(\.0.bookID)
                 + zip(candidates, folders).filter { $1 == nil }.map(\.0)
             if collectionsPolicy == .overwrite, !summary.collectionsNotRespondingPaths.isEmpty {
                 summary.didKeepCollections = true
@@ -612,7 +609,7 @@ enum LibraryImportExportService {
                         //
                         // ユーザー要望: JSONのファイルパスは参考情報。まずファイルノード識別子を
                         // 手がかりに、ローカルに保存済みのセキュリティスコープ付きブックマークから
-                        // 現在のURLを解決する(bookLocatorHints参照)。
+                        // 現在のURLを解決する(StoredBookLocator.materials参照)。
                         guard let answer = resolved[startIndex + offset] else { continue }
                         guard let item = answer else {
                             summary.collectionsSkippedBookIDs.append(book.bookID)
