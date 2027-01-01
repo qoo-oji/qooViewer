@@ -1145,6 +1145,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         } else {
+            // 起動で作られたホームを閉じてよいのは、その「開く」の続きだけ。後から開く本では、利用者が使っているウインドウ(ExternalOpenGroup.launchWindow)。
+            if let group = externalOpenGroup, now.timeIntervalSince(group.startedAt) >= Self.externalOpenMergeWindow {
+                externalOpenGroup?.launchWindow = nil
+            }
             stackNestHandoffBurst = (runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil), now)
         }
     }
@@ -1352,7 +1356,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// `application(_:open:)` の続き(下調べを終えてから)。
     /// - Parameter intent: 頼まれた時点の開く意図。nil なら、番人を通って走る時点で取る(シークレットの本を先に回した残り。
-    ///   `application(_:open:)` の openRest のコメント)。
+    ///   `application(_:open:)` の takesFreshIntent のコメント)。
     /// - Returns: 開いたウインドウ。
     @discardableResult
     private func runExternalOpen(_ request: BookOpenRequest, notice: String?, intent: BookOpening.Intent?) -> OpenedWindow {
@@ -1527,7 +1531,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if work.isRunning(.operation), !confirmsQuitting(
             locale.text("Quit while work is in progress?"), locale.text("Copying or exporting stops partway."), locale: locale
         ) { return .terminateCancel }
-        work.sendNow()
+        work.sendsNow.send()
         if work.isRunning(.save), !confirmsQuitting(
             locale.text("Quit without waiting for changes to be saved?"),
             locale.text("Changes are still being saved. qooViewer quits by itself when they’re saved."), locale: locale, orWhenSaved: work

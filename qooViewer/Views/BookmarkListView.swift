@@ -131,13 +131,13 @@ private final class WindowCloseWatch {
 /// 編集ウインドウ(左ペインの本・右ペインのページ)から本を開くときの、2 つのペインに共通の手順(2026-12-18。
 /// .claude/plans/duplicate-implementations-audit-2026-12-18.md の E7。両ペインが同じ解決・同じ失敗の知らせ・同じアラートをそれぞれ
 /// 書いていたものをまとめた)。
-private struct EditorBookOpenFailure: Equatable {
+struct EditorBookOpenFailure: Equatable {
     let reason: BookOpenFailure
     let name: String
 }
 
 @MainActor
-private enum EditorBookOpening {
+enum EditorBookOpening {
     /// 場所を探す(`BookOpening.locate`)。見つからなければ(期限切れを含む)`failure` へ書いて nil。待つ間に取り消されたら(編集ウインドウを
     /// 閉じた・置き換える「開く」をまた押した。PendingBookOpens。R7-3)何も知らせずに nil ―― 利用者はもう別のことをしている。
     static func locate(
@@ -162,11 +162,14 @@ private enum EditorBookOpening {
         func show(in shown: AppState) {
             // 読み込み中の窓に出ているのは、まだ前の本。
             if let page, shown.opening.loadingProgress == nil { shown.viewer?.jumpToPageIndex(page.index) }
-            shown.hostWindow?.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            if let window = shown.hostWindow {
+                window.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             closeEditor()
         }
-        if let shown = launchCoordinator.openAppState(forBookID: bookID) { return show(in: shown) }
+        // 読み込み中なら、場所を探してから、ページを載せた要求でその窓に開き直す(下)。
+        if let shown = launchCoordinator.openAppState(forBookID: bookID), shown.opening.loadingProgress == nil { return show(in: shown) }
         // 開く先の窓は待った後で決まるので、どの窓の意図も進めずに取り、決まった窓で照合する(待つ間にその窓で別の本を頼んで
         // いたら開かない ―― 後から頼んだ方が勝つ。BookOpening.Intent、2026-10-04 のレビューの R7-3)。
         let intent = BookOpening.beginOpenIntentForAnyWindow()
@@ -185,7 +188,12 @@ private enum EditorBookOpening {
             if let shown = launchCoordinator.openAppState(
                 forBookAt: url,
                 isPrivate: opensPrivately || BookWindowOpener.shouldOpenSecretBookPrivately(request, opensPrivately: opensPrivately)
-            ) { return show(in: shown) }
+            ) {
+                if page != nil, shown.opening.loadingProgress != nil {
+                    shown.opening.open(request: request, intent: intent)
+                }
+                return show(in: shown)
+            }
             if let target {
                 target.opening.open(request: request, intent: intent)
                 closeEditor()

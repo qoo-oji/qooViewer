@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import StackNestViewerKit
 import StackNestViewerKitTesting
@@ -109,7 +110,7 @@ struct StackNestUIRulesTests {
             viewer.releaseResources()
             #expect(await FileSystem.run { _ in held.waitForArrival() })
             // 閉じた直後の役の、飛んでいる送信も、終了の前に待つ保存に入る。
-            saves.sendNow()
+            saves.sendsNow.send()
             #expect(saves.isRunning(.save))
             held.open()
             await saves.waitUntilIdle(.save)

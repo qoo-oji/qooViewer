@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import StackNestViewerKit
 import StackNestViewerKitTesting
@@ -123,7 +124,7 @@ struct StackNestReadingSyncTests {
     }
 }
 
-/// 終了の前に、送っていない読書位置を送り終える(`RunningWorkRegistry.sendUnsentPages`)。
+/// 終了の前に、送っていない読書位置を送り終える(`RunningWorkRegistry.sendsNow`)。
 @MainActor
 struct StackNestQuitFlushTests {
     @Test("終了を頼まれたら、まとめ待ちの途中の位置を送り終えるまで数え、終了をやめた後も続きを送る")
@@ -142,14 +143,38 @@ struct StackNestQuitFlushTests {
                 await viewer.settle()
                 #expect(viewer.stackNestProgress?.hasUnsentWork == true)
                 #expect(fixture.progressPages.last != page)
-                saves.sendNow()
+                saves.sendsNow.send()
                 #expect(saves.isRunning(.save))
                 await saves.waitUntilIdle(.save)
                 #expect(fixture.progressPages.last == page)
             }
             // 送るものが無ければ数えない。
-            saves.sendNow()
+            saves.sendsNow.send()
             #expect(!saves.isRunning(.save))
+        }
+    }
+
+    @Test("送れずに残った位置は、終了を頼まれたときにもう 1 度送る。また送れなくても、待ちは終わる")
+    func sendsThePageThatFailedEarlierBeforeQuitting() async throws {
+        let fixture = try StackNestTestBook(pageCount: 6, startPage: 0)
+        defer { fixture.close() }
+        let harness = try ViewerHarness()
+        defer { harness.close() }
+        harness.stackNestProgressTiming = ViewerHarness.neverBatches
+        let saves = RunningWorkRegistry()
+        try await RunningWorkRegistry.$current.withValue(saves) {
+            let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
+            fixture.server.respond(.progress, with: .status(500))
+            viewer.jump(toPageIndex: 3)
+            await viewer.settle()
+            for tries in 1...3 {
+                if tries == 3 { fixture.server.respond(.progress, with: .status(200)) }
+                saves.sendsNow.send()
+                #expect(saves.isRunning(.save))
+                await saves.waitUntilIdle(.save)
+                #expect(fixture.server.requestCount(.progress) == tries)
+                #expect(viewer.stackNestProgress?.hasUnsentWork == (tries < 3))
+            }
         }
     }
 }

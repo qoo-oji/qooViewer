@@ -376,6 +376,41 @@ struct StalledPlacesTests {
         await catalog.waitForPendingSaves()
     }
 
+    @Test("スマートライブラリ: 探している間に対象フォルダの項目が続けて増えても、その探索は最後まで進んで一覧に出て、探し直すのは 1 回")
+    func smartLibraryFinishesTheScanWhileItemsKeepArriving() async throws {
+        let library = try InMemoryLibrary(label: "smart-arriving")
+        defer { library.close() }
+        let suite = TestDefaultsPool.checkout()
+        defer { suite.release() }
+        let places = try Places("smart-arriving")
+        let folder = places.stalled.deletingLastPathComponent()
+        let store = SmartLibraryStore(defaults: suite.defaults)
+        store.addFolder(folder)
+        let catalog = SmartLibraryCatalog(
+            metadataStore: library.metadata, store: store, rulesStore: library.metadataRules, records: library.records,
+            volumeChanges: Empty().eraseToAnyPublisher())
+        var loading: [Bool] = []
+        let watching = catalog.$isLoading.removeDuplicates().sink { loading.append($0) }
+        defer { watching.cancel() }
+        let added = folder.appendingPathComponent("c.cbz")
+        await FileSystem.$stalling.withValue(places.stall) {
+            catalog.activate()
+            #expect(await eventuallyHere { places.stall.waitingCount == 1 })
+            try? FileManager.default.copyItem(at: places.plain, to: added)
+            for _ in 0..<3 {
+                catalog.handleFileSystemChange(FileSystemChange(created: [added]))
+                await Task.after(.zero) {}.value
+            }
+            places.stall.release()
+            #expect(await eventuallyHere { !catalog.isLoading && catalog.books.count == 2 && loading.count >= 5 })
+        }
+        #expect(loading == [false, true, false, true, false])
+        // 1 回の探索で、フォルダと 2 冊のタグの 3 つを読む。
+        #expect(places.stall.askedCount == 2 * 3)
+        catalog.deactivate()
+        await catalog.waitForPendingSaves()
+    }
+
     @Test("「タグを更新」: 応答しない本のタグは前のまま、ほかの本は読み直す")
     func updatingTagsFinishesPastAStalledBook() async throws {
         let places = try Places("stalled-tags")

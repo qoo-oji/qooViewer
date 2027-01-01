@@ -8,8 +8,8 @@ books under its own target folders** (`SmartLibraryStore.folders`, path only; pe
 never library or Favorite Locations books, since those features can be switched off independently. `SmartLibraryCatalog`
 (one app-wide) gathers only while a pane is on screen (`activate`/`deactivate`): scan on `FileSystem` (`SmartLibraryScanner`) →
 record the found books in `MetadataCorpusStore` → assemble from DB values (it never writes metadata; rowless books borrow
-`MetadataGenerator`'s proposal until the row exists); rebuilds run one at a time (the next cancels and awaits the previous), but the folder scan is a separate task they share
-(`SmartLibraryCatalog.scanning`): cancelling a rebuild never reaches the scan, and only a finished scan is remembered — a scan cancelled
+`MetadataGenerator`'s proposal until the row exists); rebuilds run one at a time (the next waits for the previous; requests made meanwhile are merged into one), but the folder scan is a separate task they share
+(`SmartLibraryCatalog.scanTurns`): cancelling a rebuild never reaches the scan, and only a finished scan is remembered — a scan cancelled
 through `FileSystem.run` returns a partial list, which was once remembered as complete (2026-10-25). The last list is saved to Application
 Support/SmartLibrary/catalog.json and shown first (the restore checks `restoreEpoch` + the current roots, **never the rebuild's
 `generation`** — the rebuild scheduled at the same time bumps it first, which silently dropped every restore from 2026-09-22 until

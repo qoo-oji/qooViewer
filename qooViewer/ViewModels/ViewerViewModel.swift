@@ -162,10 +162,11 @@ final class ViewerViewModel: ObservableObject {
     @Published private(set) var stackNestNotice: ViewerNotice?
     /// StackNest の参照ファイルの本で、読み進めたページを書き戻す役(StackNestViewerKit)。参照ファイルの本でないとき・
     /// 書き戻さないとき(init の `writesBackToStackNest`。シークレットウインドウ)では nil。アプリの終了の前に、
-    /// 送り残しを送り終える(`persistState` が `RunningWorkRegistry.start` で数える)。
+    /// 送り残しを送り終える(`countStackNestSending`。送れずに残ったものも、終了の前にもう 1 度送る)。
     private(set) var stackNestProgress: StackNestProgressReporter?
     /// 位置を送り終えるのを待っているか(`RunningWorkRegistry` に数えている)。
     private var isSendingStackNestProgress = false
+    private var sendNowSubscription: AnyCancellable?
     /// 最後に知らせた StackNest の失敗の種類(同じ恒久的な失敗の知らせを、ページを送るたびに・書き戻しの道からもう一度、
     /// 重ねないため。showStackNestFailure)。
     private var lastStackNestNoticeKind: StackNestViewerError.NoticeKind?
@@ -896,6 +897,10 @@ final class ViewerViewModel: ObservableObject {
                     // 最初の 1 つだけを覚える)。
                     self?.stackNestBook?.record(failure)
                     self?.showStackNestFailure(failure)
+                }
+                sendNowSubscription = RunningWorkRegistry.current?.sendsNow.sink { [weak self] in
+                    self?.stackNestProgress?.flush()
+                    self?.countStackNestSending()
                 }
             }
         }
@@ -2686,13 +2691,7 @@ final class ViewerViewModel: ObservableObject {
         // その判定より前に置く。
         if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap({ stackNestBook?.pageNumber(ofEntry: $0) }) {
             stackNestProgress.note(page: page)
-            if stackNestProgress.hasUnsentWork, !isSendingStackNestProgress {
-                isSendingStackNestProgress = true
-                RunningWorkRegistry.start(.save, sendNow: { stackNestProgress.flush() }) { [weak self] in
-                    await stackNestProgress.waitUntilIdle()
-                    self?.isSendingStackNestProgress = false
-                }
-            }
+            countStackNestSending()
         }
         // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
         // (以前は scheduleSave が断り、次のどこかの保存で書かれていた)。
@@ -2725,12 +2724,23 @@ final class ViewerViewModel: ObservableObject {
         persistedDisplaySettings = (displayMode, readingDirection, scalingMode)
     }
 
+    /// まとめ待ちと送信が終わるまで、終了の前に待つ保存として数える。失敗しても終わる(次のページ・本を閉じるとき・終了の前に送り直す)。
+    private func countStackNestSending() {
+        guard let stackNestProgress, stackNestProgress.hasUnsentWork, !isSendingStackNestProgress else { return }
+        isSendingStackNestProgress = true
+        RunningWorkRegistry.start(.save) { [weak self] in
+            await stackNestProgress.waitUntilIdle()
+            self?.isSendingStackNestProgress = false
+        }
+    }
+
     /// 本を閉じるときに、StackNest への読書位置の書き戻しを閉じる(ViewerView の onDisappear・ホームへ戻る・releaseResources)。
     /// 二度呼んでも害は無い。
     func closeReadingSync() {
         // 閉じる扱いで送る: 飛んでいた送信が失敗したら止まっていた新しいページを 1 度だけ試し、以後のページの合図は受け付けない
         // (部品の close())。以前は読書位置のデバウンス待ちの保存もここで確定させていた(段 8 で外した)。
         stackNestProgress?.close()
+        countStackNestSending()
     }
 
     /// - Parameter ignorePreviousDisplayedRange: trueの場合、lastDisplayedPageRangeによる

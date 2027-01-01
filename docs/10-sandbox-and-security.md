@@ -563,7 +563,7 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   開くときに部品が返す `.cannotConnect` は「つながらない」(拒否、数 ms)と「応答しない」(部品の待ちの上限、実機で約 22 秒)を区別しないので、
   15 秒以上待ってからの失敗は「StackNest が応答しません」と言い換えます(`BookLoader.stackNestNotRespondingAfter`・`StackNestOpenError.notResponding`。
   2026-10-24 の実機確認で、応答しない作り物に「起動していないか、同期の設定がオフです」と出た。部品が時間切れを別のコードで返すようになれば要らない)。終了のときは、送っていない位置を
-  今すぐ送らせ、送り終わりを待ちます(`RunningWorkRegistry.start` の `sendNow`。ほかの保存の待ちと同じ口 ―― [09](09-ui-and-windows.md)「ウインドウと終了」。
+  今すぐ送らせ、送り終わりを待ちます。前に送れずに残った位置も 1 度送り直し、それも失敗したらそのまま終了します(`RunningWorkRegistry.sendsNow`。ほかの保存の待ちと同じ口 ―― [09](09-ui-and-windows.md)「ウインドウと終了」。
   2027-01-01 までは部品の `flushAllBlocking` で最長 2 秒待っていた)。役は閉じないので、終了をやめた後も続きを送ります。応答しない StackNest への
   要求は、部品の通信の時間切れで終わります。
 - **書き戻し**: StackNest へ位置を返すのは保存データではないので、記録を残さない本でも続けます。シークレット

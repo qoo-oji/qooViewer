@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 
@@ -86,10 +87,12 @@ struct RunningWorkRegistryTests {
         let registry = RunningWorkRegistry()
         let batching = Gate()
         RunningWorkRegistry.$current.withValue(registry) {
-            _ = RunningWorkRegistry.start(.save, sendNow: { batching.open() }) { await batching.wait() }
+            _ = RunningWorkRegistry.start(.save) { await batching.wait() }
         }
+        let listening = registry.sendsNow.sink { batching.open() }
+        defer { listening.cancel() }
         #expect(registry.isRunning(.save))
-        registry.sendNow()
+        registry.sendsNow.send()
         await registry.waitUntilIdle()
         #expect(!registry.isRunning())
         #expect(await RunningWorkRegistry.start(.save) { 2 }.value == 2)
