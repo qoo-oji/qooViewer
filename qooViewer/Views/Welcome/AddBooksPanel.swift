@@ -204,7 +204,7 @@ struct AddBooksPanel: View {
         let order = preferences.siblingBookOrder
         let locale = locale
         let dropTarget = given ?? target
-        addingTask = Task {
+        addingTask = RunningWorkRegistry.start(.save) {
             var into = dropTarget
             defer {
                 // 1 回ぶんを足し終えたら、その間に積まれた分を続けて足す(H-7)。待つ間にライブラリ機能が切られていたら足さずに捨てる

@@ -188,9 +188,9 @@ final class MetadataWorkspace {
     private var isBatching = false
     private var pendingSearch: Task<Void, Never>?
     /// ロック・鍵を外したあとの絞り込みなど、順に流す仕事。
-    @ObservationIgnored let calculations = SerialWork()
+    @ObservationIgnored let calculations = SerialWork(counting: .save)
     /// 行の手がかり(ブックマークと識別子)を外で作って入れる仕事(`commit`)。頼んだ順に 1 つずつ。`settle` が待つ。
-    @ObservationIgnored let locatorWork = SerialWork()
+    @ObservationIgnored let locatorWork = SerialWork(counting: .save)
     @ObservationIgnored let generator: MetadataGenerator
     @ObservationIgnored private let store: BookMetadataStore
     @ObservationIgnored private var subscription: AnyCancellable?
@@ -1314,7 +1314,7 @@ extension MetadataWorkspace {
         bookID: String, values: BookMetadataValues, written: BookMetadataRowState, store: BookMetadataStore
     ) {
         guard let generator = MetadataGenerator.appWide else { return }
-        Task { @MainActor in
+        RunningWorkRegistry.start(.save) {
             await generator.settle()
             guard store.metadata(forBookID: bookID)?.rowState == written.normalized,
                   var input = generator.input(for: bookID) else { return }

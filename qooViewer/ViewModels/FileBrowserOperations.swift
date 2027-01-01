@@ -55,11 +55,9 @@ final class FileBrowserOperations: ObservableObject {
     var canPutBack: @Sendable (URL, borrowing FileAccess) -> Bool = { FileBrowserOperations.canPutBack($0, access: $1) }
     /// ビューアで開いている本のパス(画面の淡色の判定。断るのは `refuses` とエンジン ―― 同じ一覧を見る)。
     var openBookPaths: [String] { fileOps.environment.openBookPaths() }
-    /// 走っている・並んでいる操作を数える先(⌘Q の確認。`RunningWorkRegistry`)。テストでは既定が nil。
-    var runningWork: RunningWorkRegistry? = .forCurrentProcess
 
     /// 走っている・並んでいる操作。
-    let queue = SerialWork()
+    let queue = SerialWork(counting: .operation)
     private var activityCancellation: Cancellation?
 
     /// 操作が走っているか(並んでいるものを含む)。`FileBrowserState`(init で張る変更の知らせ)が、自分の操作の途中の知らせで一覧を
@@ -765,8 +763,6 @@ final class FileBrowserOperations: ObservableObject {
         let state = state
         // 前の操作を待つか。待たないなら受け付けた時点で始まっている(Task へ移るのは実装の都合)。
         let waitsForPrevious = isBusy
-        // 並んでいる間も数える(⌘Q で、並んでいた操作も黙って捨てられないように)。
-        let counted = runningWork?.begin()
         let task = queue.add { [self] in
             updateQueuedOperationCount()
             // 並んでいる間に読み取り専用を ON にした(ファイルブラウザ機能を OFF にした)なら始めない。
@@ -777,7 +773,6 @@ final class FileBrowserOperations: ObservableObject {
                 endActivity(preparing)
                 if preparingActivityID == preparing { preparingActivityID = nil }
             }
-            counted?.end()
             _ = (self, state)
         }
         updateQueuedOperationCount()

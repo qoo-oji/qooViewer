@@ -77,7 +77,7 @@ final class SmartLibraryCatalog: ObservableObject {
     private var persistingCount = 0
     private var subscriptions: Set<AnyCancellable> = []
     private var pending: Task<Void, Never>?
-    private let rebuilds = SerialWork()
+    private let rebuilds = SerialWork(counting: nil)
     /// 最後にフォルダを探した結果(探す場所ごと)。探す場所が同じなら使い回す。
     ///
     /// 捨てる(探し直しを頼む)ときは `invalidateScan()` を通す。**探し終えた結果は、その集め直しが後の集め直しに取り消されても

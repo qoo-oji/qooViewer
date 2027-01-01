@@ -89,7 +89,7 @@ struct StackNestUIRulesTests {
         #expect(!LastPageBehavior.returnToWelcome.opensAdjacentBook)
     }
 
-    @Test("終了時の送り切り: 本を閉じた直後で、閉じたときの送信がまだ届いていなければ、終了でもその送信を待つ")
+    @Test("終了の前に待つ保存: 本を閉じた直後で、閉じたときの送信がまだ届いていなければ、終了でもその送信を待つ")
     func quitFlushCoversJustClosedBooks() async throws {
         let fixture = try StackNestTestBook(pageCount: 6, startPage: 0)
         defer { fixture.close() }
@@ -97,28 +97,23 @@ struct StackNestUIRulesTests {
         defer { harness.close() }
         // まとめ待ちは試験の間に来ない時間にする(閉じるまでの間にまとめ待ちが先に送らない ―― 要求 Q48)。
         harness.stackNestProgressTiming = ViewerHarness.neverBatches
-        let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
-        viewer.jump(toPageIndex: 4)
-        await viewer.settle()
-        // 役は試験の側で持たない(閉じた後に役を生かしているのが役自身であることも見るため)。
-        #expect(viewer.stackNestProgress?.hasUnsentWork == true)
-        // 書き戻しの応答を止めたまま本を閉じる(閉じたときの送信が飛んだまま。役は送り終えるまで自分を保ち、登録簿に残る)。
-        let held = fixture.server.gate(.progress)
-        viewer.releaseResources()
-        #expect(await FileSystem.run { _ in held.waitForArrival() })
-        // 応答はメインの外から流す(送り切りはメインで待つ)。流すのは送り切りを呼ぶ直前の合図の後(時間では決めない ―― 要求 Q48。
-        // 以前は 0.3 秒後に流し、待った時間が 250 ミリ秒以上 3 秒未満かで見ていた。負荷で送り切りより先に流れると、送信が終わって
-        // 役が空になり 0 が返って誤って落ちえた)。合図から送り切りが役の仕事を受け取るまではメインアクターの上の続きの処理で、送信の
-        // 終わりを役へ反映する処理(メインアクター)は間に入れない。だから流すのが早くても、送り切りは必ず「飛んでいる送信」を受け取る。
-        // 1 は、閉じた直後の役が登録簿に残り、送り切りがその送信を受け取って待ったこと(待ち方そのもの ―― 終わりまで待つ ―― は部品の
-        // 試験が押さえる)。
-        let flushing = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            flushing.wait()
+        let saves = RunningWorkRegistry()
+        try await RunningWorkRegistry.$current.withValue(saves) {
+            let viewer = await harness.openInWindow(try await FixtureBook.load(fixture.referenceURL))
+            viewer.jump(toPageIndex: 4)
+            await viewer.settle()
+            // 役は試験の側で持たない(閉じた後に役を生かしているのが役自身であることも見るため)。
+            #expect(viewer.stackNestProgress?.hasUnsentWork == true)
+            // 書き戻しの応答を止めたまま本を閉じる(閉じたときの送信が飛んだまま。役は送り終えるまで自分を保ち、終了の前に待つ相手に残る)。
+            let held = fixture.server.gate(.progress)
+            viewer.releaseResources()
+            #expect(await FileSystem.run { _ in held.waitForArrival() })
+            // 閉じた直後の役の、飛んでいる送信も、終了の前に待つ保存に入る。
+            saves.sendNow()
+            #expect(saves.isRunning(.save))
             held.open()
+            await saves.waitUntilIdle(.save)
+            #expect(fixture.progressPages == [4])
         }
-        flushing.signal()
-        #expect(harness.stackNestProgressRegistry.flushAllBlocking(timeout: TestPatience.condition) == 1)
-        #expect(fixture.progressPages == [4])
     }
 }

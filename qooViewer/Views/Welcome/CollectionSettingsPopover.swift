@@ -38,7 +38,7 @@ struct CollectionSettingsPopover: View {
     /// save() と `.collectionsDidChange` の通知と `reload()` が走り、後ろの一覧が描き直される。
     /// 打ち終わりを待って1回だけ書く。
     @State private var draftFolder: URL?
-    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return・アプリの終了で書く)。
+    /// 同期するか(下書き。フォルダと一緒に、閉じたとき・Return で書く)。
     @State private var draftSyncs = false
     /// 下書きの元の値。この面で変えていなければ書かない ―― 「コレクションの管理」の一覧では、面を出したまま行のチェックボックスで
     /// 同期を変えられ、フォルダは名前を変える・移すと記録が付いていくので、閉じるときの古い下書きがそれを戻していた。
@@ -69,19 +69,12 @@ struct CollectionSettingsPopover: View {
             draftSyncs = collection?.autoFolderSyncs ?? false
             loadedSyncs = draftSyncs
         }
-        // 打ち終わりの合図は3つ ―― Returnと、この面が閉じたときと、出したままアプリを終えるとき。`.onSubmit`は下にある
+        // 打ち終わりの合図は2つ ―― Returnと、この面が閉じたとき。`.onSubmit`は下にある
         // TextFieldの確定を拾う(SwiftUIの確定は親へ伝わる)。パネルやドロップで選んだ場合も
-        // 同じく閉じたとき(か終えるとき)に書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
+        // 同じく閉じたときに書かれる ―― どのみち結果が見えるのは一覧へ戻ってからなので、
         // 入り口によって書く時機を変えない。
         .onSubmit { commitDraft() }
-        .auxiliaryWindowPresence { isPresented in
-            if !isPresented { commitDraft() }
-        }
-        .onFinishingWrites {
-            commitDraft()
-            // ストアも同じ知らせで書くが、この面より先に受けることがある。
-            collectionStore.finishFolderChangesAtTermination()
-        }
+        .commitsBeforeClosing { commitDraft() }
         .padding(12)
         // 幅は固定する。下限だけだと、パスの欄に引かれて面がパスの長さまで広がった(2026-12-30。名前のシートと同じ決め)。
         .frame(width: 340, alignment: .leading)

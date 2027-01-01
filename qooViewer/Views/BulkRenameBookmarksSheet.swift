@@ -309,7 +309,7 @@ struct BulkRenameBookmarksSheet: View {
                 // 応答しない場所の本は識別子なしで作る(以前もそうだったように、識別子は無くてよい)。待っている間に本が移ったら、
                 // 移った先の bookID へ書く(`BookmarkStore.addBookmark(toUnopenedBook:…)`。2026-10-11 のレビュー)。
                 let records = layoutStore.records
-                Task {
+                RunningWorkRegistry.start(.save) {
                     // pageKey: 鍵なしで作ると「1.36以前の番号だけの行」と区別が付かず、次に本を
                     // 開いたときに番号0が従来順として解釈される(並びが入れ替わる命名の本では、
                     // 実効順の1ページ目=表紙とは別のページに化ける。coverPageKeyのコメント参照)。

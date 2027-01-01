@@ -775,9 +775,6 @@ class BookExportViewModel: ObservableObject {
             UserFeedback.beep()
             return false
         }
-        // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let work = RunningWorkRegistry.forCurrentProcess?.begin()
-        defer { work?.end() }
         isExporting = true
         isCancelled = false
         wasCancelled = false
@@ -787,55 +784,57 @@ class BookExportViewModel: ObservableObject {
         totalCount = targets.count
         rememberedOverwriteDecision = nil
         didFinish = false
-        // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
-        let targets = targets.map { (row: $0, follower: BookIDFollower($0.bookID)) }
-        if checksFirst, let refusal = await exportRefusal(for: targets.map(\.row.bookID), to: destinationFolder) {
-            failures = targets.map { FailureReport(displayName: $0.row.displayName, message: refusal.localizedDescription) }
-        }
-        for (target, follower) in targets where failures.isEmpty || !checksFirst {
-            guard !isCancelled else { break }
-            let row = target.at(follower.current)
-            currentBookDisplayName = row.displayName
-            // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
-            // 中で触る状態は今までどおりメインの上。
-            let work = Task {
-                // Task へ移る間に届いた付け替えも当たっている(2026-10-05 の監査 A5-2)。
-                guard let sourceURL = await resolveSourceURL(forBookID: follower.current) else {
-                    throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
-                }
-                let scope = FileSystem.beginAccess(sourceURL)
-                defer { scope.end() }
-
-                // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
-                // 応答しなくなった本は失敗にして次へ進む(待ち続けると残りの本を書き出せず、中止も効かない)。
-                let (cachesPageList, caches) = (usesPageListCache, diskCaches)
-                let book = try await FileSystem.withDeadline {
-                    try await BookLoader.load(from: sourceURL, cachesPageList: cachesPageList, caches: caches)
-                }
-                guard !book.isIncomplete else { throw BookExportError.bookIncomplete }
-                // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
-                try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
+        return await RunningWorkRegistry.start(.operation) { [self] in
+            // 書き出しを始めた後に付け替えられた本は、今の bookID で引く(2026-10-04 の監査 TW-5)。
+            let targets = targets.map { (row: $0, follower: BookIDFollower($0.bookID)) }
+            if checksFirst, let refusal = await exportRefusal(for: targets.map(\.row.bookID), to: destinationFolder) {
+                failures = targets.map { FailureReport(displayName: $0.row.displayName, message: refusal.localizedDescription) }
             }
-            currentBookTask = work
-            do {
-                try await work.value
-                successCount += 1
-            } catch is ExportSkippedByUser {
-                // ユーザーがこの本のスキップを選んだ場合。失敗としては扱わない。
-            } catch where isCancelled {
-                // 取り消した本。書きかけは`write`が捨てている。失敗には数えない(結果シートは「取り消しました」と出す)。
+            for (target, follower) in targets where failures.isEmpty || !checksFirst {
+                guard !isCancelled else { break }
+                let row = target.at(follower.current)
+                currentBookDisplayName = row.displayName
+                // 1 冊ぶんを取り消せる Task で書く(`cancel()`がこれを取り消す。TW-4)。Task はこのアクタを受け継ぐので、
+                // 中で触る状態は今までどおりメインの上。
+                let work = Task {
+                    // Task へ移る間に届いた付け替えも当たっている(2026-10-05 の監査 A5-2)。
+                    guard let sourceURL = await resolveSourceURL(forBookID: follower.current) else {
+                        throw SimpleError(message: preferences.effectiveLocale.text("The original file/folder couldn't be found."))
+                    }
+                    let scope = FileSystem.beginAccess(sourceURL)
+                    defer { scope.end() }
+
+                    // シークレットフォルダの本はページ一覧のキャッシュを読み書きしない(SecretFolderStore。判定は BookLoader.load ―― 要求 Q38)。
+                    // 応答しなくなった本は失敗にして次へ進む(待ち続けると残りの本を書き出せず、中止も効かない)。
+                    let (cachesPageList, caches) = (usesPageListCache, diskCaches)
+                    let book = try await FileSystem.withDeadline {
+                        try await BookLoader.load(from: sourceURL, cachesPageList: cachesPageList, caches: caches)
+                    }
+                    guard !book.isIncomplete else { throw BookExportError.bookIncomplete }
+                    // 読んでいる間に付け替えられたら、保存データ(レイアウト・ブックマーク・題の編集)は新しい bookID で引く(TW-5)。
+                    try await write(prepare(row: target.at(follower.current), book: book, displayState: openBookDisplayState), to: destinationFolder)
+                }
+                currentBookTask = work
+                do {
+                    try await work.value
+                    successCount += 1
+                } catch is ExportSkippedByUser {
+                    // ユーザーがこの本のスキップを選んだ場合。失敗としては扱わない。
+                } catch where isCancelled {
+                    // 取り消した本。書きかけは`write`が捨てている。失敗には数えない(結果シートは「取り消しました」と出す)。
+                    currentBookTask = nil
+                    break
+                } catch {
+                    failures.append(FailureReport(displayName: row.displayName, message: error.localizedDescription))
+                }
                 currentBookTask = nil
-                break
-            } catch {
-                failures.append(FailureReport(displayName: row.displayName, message: error.localizedDescription))
+                completedCount += 1
             }
-            currentBookTask = nil
-            completedCount += 1
-        }
 
-        isExporting = false
-        currentBookDisplayName = nil
-        return true
+            isExporting = false
+            currentBookDisplayName = nil
+            return true
+        }.value
     }
 
     /// 読み込み済みの本から、1冊ぶんの材料をDB・環境設定・画面の状態から集める。

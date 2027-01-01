@@ -3069,7 +3069,7 @@ struct ViewerView: View {
             }
             hostWindow.close()
         case .quitApplication:
-            NSApp.terminate(nil)
+            NSApp.terminateAfterCurrentWork()
         case .none:
             break
         }
@@ -3328,22 +3328,40 @@ final class ViewerActionRelay {
     }
 }
 
+/// 載っているウインドウを知らせる(次のメインの順番で。何度も呼ばれる)。
+///
+/// 順番が来たときにまだ載っていなければ nil を知らせ、**載ったときにもう一度知らせる**(2027-01-01)。以前は nil のままになることがあり、
+/// ウインドウが閉じたことを取りこぼして、閉じるときに書く欄の打ちかけが失われた(テストで 10 回中 2 回)。
 struct WindowAccessor: NSViewRepresentable {
     let onResolve: (NSWindow?) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
+    func makeNSView(context: Context) -> WindowAccessorNSView {
+        let view = WindowAccessorNSView()
         view.translatesAutoresizingMaskIntoConstraints = true
-        DispatchQueue.main.async {
-            onResolve(view.window)
-        }
+        view.report(to: onResolve)
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            onResolve(nsView.window)
+    func updateNSView(_ nsView: WindowAccessorNSView, context: Context) { nsView.report(to: onResolve) }
+
+    /// 閉包を切る(ClickZoneArea.dismantleNSView のコメント参照)。
+    static func dismantleNSView(_ nsView: WindowAccessorNSView, coordinator: ()) { nsView.waiting = nil }
+}
+
+final class WindowAccessorNSView: NSView {
+    /// 載るのを待っている知らせ先。閉包は画面の写しを掴むので、待つ間だけ持つ。
+    fileprivate var waiting: ((NSWindow?) -> Void)?
+
+    fileprivate func report(to onResolve: @escaping (NSWindow?) -> Void) {
+        DispatchQueue.main.async { [self] in
+            waiting = window == nil ? onResolve : nil
+            onResolve(window)
         }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, let waiting { report(to: waiting) }
     }
 }
 

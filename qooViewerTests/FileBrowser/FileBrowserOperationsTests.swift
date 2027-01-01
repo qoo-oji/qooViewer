@@ -1243,16 +1243,15 @@ struct FileBrowserOperationsTests {
     func operationsAreCountedForTheQuitConfirmation() async throws {
         let fixture = try Fixture("fbops-running-work")
         await fixture.showRoot()
-        // 共有の RunningWorkRegistry には触れない(テストでは既定が nil)。自分の数え先を渡す。
-        #expect(fixture.state.operations.runningWork == nil)
         let registry = RunningWorkRegistry()
-        fixture.state.operations.runningWork = registry
-
-        fixture.state.operations.newFolder(in: fixture.root)
-        fixture.state.operations.newFolder(in: fixture.root)
-        #expect(registry.hasRunningWork)
-        await fixture.finish()
-        #expect(!registry.hasRunningWork)
+        await RunningWorkRegistry.$current.withValue(registry) {
+            fixture.state.operations.newFolder(in: fixture.root)
+            fixture.state.operations.newFolder(in: fixture.root)
+            #expect(registry.isRunning(.operation))
+            await fixture.finish()
+            await registry.waitUntilIdle()
+            #expect(!registry.isRunning())
+        }
     }
 
     @Test("名前を変えると選んだまま、取り消すと元の名前。使えない名前は報告して何もしない")

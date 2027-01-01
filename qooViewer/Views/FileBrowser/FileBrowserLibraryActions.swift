@@ -64,7 +64,7 @@ extension FileBrowserActions {
         guard isLibraryFeatureEnabled, allowsSaving, canAddToCollections(entries) else { return nil }
         let urls = entries.map { effective($0).url }
         let order = preferences?.siblingBookOrder ?? .byName
-        return Task { [weak self] in
+        return RunningWorkRegistry.start(.save) { [weak self] in
             // 分類を待っているあいだにライブラリ機能を OFF にされていたら渡さない(2026-09-21 の監査の §4。OFF の間はコレクションの
             // 行に触らない ―― AppStores.init)。
             guard let classified = await BookOpening.waitToOpen(
@@ -228,7 +228,7 @@ extension FileBrowserActions {
     ) -> Task<Void, Never>? {
         guard canAlwaysOpenWith(entries) else { return nil }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
-        return Task { [weak self] in
+        return RunningWorkRegistry.start(.save) { [weak self] in
             var updated: [FileBrowserEntry] = []
             var firstFailure: (name: String, reason: String)?
             for entry in entries {

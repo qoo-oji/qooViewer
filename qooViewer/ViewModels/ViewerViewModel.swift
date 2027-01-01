@@ -161,9 +161,11 @@ final class ViewerViewModel: ObservableObject {
     /// この本に恒久的な失敗が記録されているとき。showStackNestFailure)。ViewerView がトーストに出す。
     @Published private(set) var stackNestNotice: ViewerNotice?
     /// StackNest の参照ファイルの本で、読み進めたページを書き戻す役(StackNestViewerKit)。参照ファイルの本でないとき・
-    /// 書き戻さないとき(init の `writesBackToStackNest`。シークレットウインドウ)では nil。作ると部品の登録簿(init の
-    /// `stackNestProgressRegistry`。アプリでは StackNestProgressRegistry.shared)に載り、⌘Q で送り切られる(AppDelegate)。
+    /// 書き戻さないとき(init の `writesBackToStackNest`。シークレットウインドウ)では nil。アプリの終了の前に、
+    /// 送り残しを送り終える(`persistState` が `RunningWorkRegistry.start` で数える)。
     private(set) var stackNestProgress: StackNestProgressReporter?
+    /// 位置を送り終えるのを待っているか(`RunningWorkRegistry` に数えている)。
+    private var isSendingStackNestProgress = false
     /// 最後に知らせた StackNest の失敗の種類(同じ恒久的な失敗の知らせを、ページを送るたびに・書き戻しの道からもう一度、
     /// 重ねないため。showStackNestFailure)。
     private var lastStackNestNoticeKind: StackNestViewerError.NoticeKind?
@@ -434,15 +436,12 @@ final class ViewerViewModel: ObservableObject {
     ///   本は qooViewer に記録を残さない(`skipsPersistence` が真になる。MangaBook.leavesNoRecord)が、StackNest へ
     ///   位置を返すのは普通の窓では続けるため(2026-10-18、利用者の決定)。既定は書き戻さない(試験・ほかの呼び出し側が
     ///   黙って StackNest へ書かないように)。
-    /// - Parameter stackNestProgressRegistry: 書き戻しの役を載せる部品の登録簿。終了のときに送り切るのは
-    ///   `StackNestProgressRegistry.shared`(AppDelegate)なので、アプリは既定(nil = `shared`)のまま。試験は自分の登録簿を渡す(ViewerHarness。
-    ///   プロセスで 1 つの登録簿に試験の役を残さない ―― 部品 0.2.0 で渡せるようになった)。
     /// - Parameter stackNestProgressTiming: 書き戻しのまとめ待ちの時間。アプリは部品の既定(3 秒・最長 10 秒)のまま。試験は「試験の間には
     ///   来ない」時間を渡し、閉じた・送り切ったことで送ったかを時間ではなく届いたかで確かめる(要求 Q48)。
     init(
         book incomingBook: MangaBook, records: Records, preferences: AppPreferences,
         layoutStore: LayoutStore, metadataStore: BookMetadataStore, bookmarkStore: BookmarkStore,
-        skipsPersistence: Bool = false, writesBackToStackNest: Bool = false, stackNestProgressRegistry: StackNestProgressRegistry? = nil,
+        skipsPersistence: Bool = false, writesBackToStackNest: Bool = false,
         stackNestProgressTiming: StackNestProgressReporter.Timing = .init(),
         usesDiskCaches: Bool? = nil, diskCaches: BookDiskCaches = .shared,
         initialPageKey: String? = nil, initialEdge: InitialPageEdge? = nil
@@ -890,8 +889,7 @@ final class ViewerViewModel: ObservableObject {
             stackNestBook = try? StackNestSessions.shared.book(opening: incomingBook, reference: reference)
             if let session = stackNestBook?.session, writesBackToStackNest {
                 stackNestProgress = StackNestProgressReporter(
-                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming,
-                    registry: stackNestProgressRegistry ?? .shared
+                    session: session, startPage: reference.startPage, timing: stackNestProgressTiming
                 ) { [weak self] failure in
                     // 書き戻しだけが見た恒久的な失敗(キャッシュにあるページを読んでいる間に施錠が変わった など)も本に記録する。
                     // 記録しないと、ページの要求がもう 1 度失敗して記録するまで問い合わせが続く(Book.record は恒久的な失敗の
@@ -2711,6 +2709,13 @@ final class ViewerViewModel: ObservableObject {
         // その判定より前に置く。
         if let stackNestProgress, let page = pageKey(at: currentIndex).flatMap({ stackNestBook?.pageNumber(ofEntry: $0) }) {
             stackNestProgress.note(page: page)
+            if stackNestProgress.hasUnsentWork, !isSendingStackNestProgress {
+                isSendingStackNestProgress = true
+                RunningWorkRegistry.start(.save, sendNow: { stackNestProgress.flush() }) { [weak self] in
+                    await stackNestProgress.waitUntilIdle()
+                    self?.isSendingStackNestProgress = false
+                }
+            }
         }
         // DB へ書かない本・消した行へは何も書かない(readingStateIDのコメント参照)。手放した後の書き込みも窓口が保存する
         // (以前は scheduleSave が断り、次のどこかの保存で書かれていた)。
@@ -3584,12 +3589,15 @@ final class ViewerViewModel: ObservableObject {
         // 含まれていない(prepareBook時点で除去済み)ため、自然に計算対象から外れている。
         var orderedKeys = scope == .thisPageOnly ? [] : book.pages.map(\.sortKey)
         if state == .excluded { orderedKeys.removeAll { $0 == targetPageKey } }
-        let wideness = await wideImageAspectRatios(for: orderedKeys)
-        writeLayout(LayoutAutoCalculator.states(
-            setting: targetPageKey, to: state, in: orderedKeys, scope: scope,
-            isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
-        ), focusPageKey: targetPageKey)
-        layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
+        let readKeys = orderedKeys
+        await RunningWorkRegistry.start(.save) { [self] in
+            let wideness = await wideImageAspectRatios(for: readKeys)
+            writeLayout(LayoutAutoCalculator.states(
+                setting: targetPageKey, to: state, in: readKeys, scope: scope,
+                isWideImage: { wideness[$0] ?? false }, isRightToLeft: readingDirection == .rightToLeft
+            ), focusPageKey: targetPageKey)
+            layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
+        }.value
     }
 
     /// ページ単位のレイアウトをまとめて1回のトランザクションとして書き込み(LayoutStore.setPageLayoutStatesのコメント参照)、
@@ -3648,25 +3656,27 @@ final class ViewerViewModel: ObservableObject {
     /// ビープを鳴らす(押せる見た目の項目が黙って何もしない、をなくす ―― .claude/rules/dialogs-and-failures.md)。
     func rotatePage(atIndex index: Int, _ command: PageRotationCommand) async {
         guard canRotatePages, let pageKey = pageKey(at: index) else { return UserFeedback.beep() }
-        let newRotation: Int?
-        if let delta = command.delta {
-            // 今の向きはファイルの向きを知らないと決まらない(記録の無いページ)。待つ間にページが入れ替わったら何もしない。
-            let current = await pageLoader.effectiveRotation(at: index)
-            guard canRotatePages, self.pageKey(at: index) == pageKey
-            else { return UserFeedback.beep() }
-            newRotation = PageRotation.normalized(current + delta)
-        } else {
-            guard pageRotations[pageKey] != nil else { return UserFeedback.beep() }
-            newRotation = nil
-        }
-        if skipsPersistence {
-            inMemoryRotations[pageKey] = .some(newRotation)
-        } else {
-            layoutStore.setPageRotation(for: book, pageKey: pageKey, rotation: newRotation, recording: recording)
-        }
-        // メモリの上だけの向きは保存データへ書かないので知らせも来ない。どちらも自分で読み直す。
-        reloadLayoutData(focusPageKey: pageKey)
-        if !skipsPersistence { layoutStore.noteEditedPage(pageKey, ofBookID: book.id) }
+        await RunningWorkRegistry.start(.save) { [self] in
+            let newRotation: Int?
+            if let delta = command.delta {
+                // 今の向きはファイルの向きを知らないと決まらない(記録の無いページ)。待つ間にページが入れ替わったら何もしない。
+                let current = await pageLoader.effectiveRotation(at: index)
+                guard canRotatePages, self.pageKey(at: index) == pageKey
+                else { return UserFeedback.beep() }
+                newRotation = PageRotation.normalized(current + delta)
+            } else {
+                guard pageRotations[pageKey] != nil else { return UserFeedback.beep() }
+                newRotation = nil
+            }
+            if skipsPersistence {
+                inMemoryRotations[pageKey] = .some(newRotation)
+            } else {
+                layoutStore.setPageRotation(for: book, pageKey: pageKey, rotation: newRotation, recording: recording)
+            }
+            // メモリの上だけの向きは保存データへ書かないので知らせも来ない。どちらも自分で読み直す。
+            reloadLayoutData(focusPageKey: pageKey)
+            if !skipsPersistence { layoutStore.noteEditedPage(pageKey, ofBookID: book.id) }
+        }.value
     }
 
     /// 3.1節: 「現在の表示を基準に自動でレイアウトする」。今表示している組み合わせを起点として、
@@ -3681,7 +3691,7 @@ final class ViewerViewModel: ObservableObject {
         // 場合は1件、見開きで2ページとも表示されている場合は2件(読み順)。
         let anchorKeys = (currentIndex..<(currentIndex + max(currentImages.count, 1))).compactMap { pageKey(at: $0) }
         guard !anchorKeys.isEmpty else { return }
-        writeLayout(await wholeBookLayout(from: anchorKeys))
+        await RunningWorkRegistry.start(.save) { [self] in writeLayout(await wholeBookLayout(from: anchorKeys)) }.value
     }
 
     /// `anchorKeys` を起点に、本全体のレイアウトを計算する。

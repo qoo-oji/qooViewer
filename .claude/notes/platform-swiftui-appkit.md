@@ -217,8 +217,10 @@ NSTableView の `hitTest` が `validateProposedFirstResponder` を尋ねずに�
 sample でメインが `_shouldTerminate` → `nextEventMatchingMask` にいて、その下に呼び出し側の閉包が見える。
 
 ## How to apply
-**How to apply:** 終了の前の仕事は、メインを使わない Task で行い、メインはセマフォで上限付きで待って `.terminateNow` を返す
-(qooViewer の `StackNestQuitFlush`)。⌘Q のメニュー(イベント由来)では起きないので、メインキューの仕事の中からの終了で確かめる。
+**How to apply:** 終了の前に待つものは、`applicationShouldTerminate` の中のアラート(`runModal`)で待ち、終わったら
+`NSApp.stopModal(withCode:)` で閉じる(2027-01-01 に小さなプログラムで実測: メニュー・タイマー・`RunLoop.main.perform` から頼めばメインの Task が進んで
+自分で閉じる。メインの Task・`DispatchQueue.main.async` の中から頼むと自分では閉じないが、ボタンは効く)。アプリの中からは
+`NSApp.terminateAfterCurrentWork()` で頼む。
 
 ## nonisolated-async-runs-on-caller-actor
 

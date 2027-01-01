@@ -80,7 +80,7 @@ final class MetadataGenerator {
     private var absent: Set<String> = []
     /// 本が移った・消えた回数。待っている間に変わったら、控えた一覧は古いパスを持つので、書かずに次の回で読み直す(2026-12-28)。
     private var relocations: UInt64 = 0
-    private let rounds = SerialWork()
+    private let rounds = SerialWork(counting: nil)
     /// まだ始まっていない回が並んでいる(続けて頼まれても 1 回)。
     private var isQueued = false
     var scheduled: Task<Void, Never>?

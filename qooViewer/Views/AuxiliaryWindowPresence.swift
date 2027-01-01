@@ -28,19 +28,12 @@ extension View {
         modifier(AuxiliaryWindowPresence(action: action))
     }
 
-    /// 打ちかけの値を、ウインドウが閉じるときと、アプリの終了で窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に
-    /// 書く。どちらか片方だけでは、打ちかけが黙って捨てられる。
+    /// 打ちかけの値・下書きを、ウインドウが閉じるときに書く。**アプリの終了では書かず、元の値を残す**(2027-01-01、利用者の決定。どの欄も同じ)。
+    ///
+    /// AppKit は `applicationWillTerminate` の後で、開いているウインドウを閉じる(`willCloseNotification` が届く。実測)。そこで書くと、
+    /// 保存を待ち終えた後なので、残るかどうかが時機しだいになる。
     func commitsBeforeClosing(_ commit: @escaping () -> Void) -> some View {
-        auxiliaryWindowPresence { isPresented in
-            if !isPresented { commit() }
-        }
-        .onFinishingWrites(commit)
-    }
-
-    /// アプリの終了で、窓口が保存を待つ前(`Records.willFinishWritesNotification` のコメント)に呼ぶ。受けるのは**この画面の保存データの知らせ
-    /// だけ** ―― テストは 1 つのプロセスに保存データをいくつも持ち、よそのテストの終了で書いていた(2027-01-01)。
-    func onFinishingWrites(_ write: @escaping () -> Void) -> some View {
-        modifier(FinishingWrites(write: write))
+        modifier(CommitsBeforeClosing(commit: commit))
     }
 
     /// 機能のスイッチが OFF の間は出しておかない補助ウインドウ(自動リネームの設定・コレクションの管理。2026-12-30 に自動リネームから
@@ -54,12 +47,14 @@ extension View {
     }
 }
 
-private struct FinishingWrites: ViewModifier {
-    let write: () -> Void
+private struct CommitsBeforeClosing: ViewModifier {
+    let commit: () -> Void
     @Environment(\.records) private var records
 
     func body(content: Content) -> some View {
-        content.onReceive(NotificationCenter.default.publisher(for: Records.willFinishWritesNotification, object: records)) { _ in write() }
+        content.auxiliaryWindowPresence { isPresented in
+            if !isPresented, records?.isTerminating != true { commit() }
+        }
     }
 }
 

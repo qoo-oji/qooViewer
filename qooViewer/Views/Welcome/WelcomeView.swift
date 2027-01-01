@@ -203,7 +203,7 @@ struct WelcomeView: View {
                     // 自動登録フォルダの走査・ブックマークの作成を待つ間は札を出す(2026-10-06 の応答性の点検 R2-10)。
                     let appState = appState
                     let wait = appState.opening.beginOpenWait(.adding)
-                    Task { [weak appState] in
+                    RunningWorkRegistry.start(.save) { [weak appState] in
                         defer { appState?.opening.endOpenWait(wait) }
                         let target = await CollectionBookAdding.create(
                             creation, name: name, autoFolder: chosen, in: library, preferences: preferences, folderAccess: folderAccess,
@@ -282,7 +282,7 @@ enum WelcomeDropHandling {
         let order = preferences.siblingBookOrder
         let locale = preferences.effectiveLocale
         let epoch = state.creationEpoch
-        Task { [weak waitHost] in
+        RunningWorkRegistry.start(.save) { [weak waitHost] in
             defer { onFinished?() }
             guard let classified = await BookOpening.waitToOpen(in: waitHost?.opening, .adding, {
                 await CollectionDropClassifier.classify(urls, order: order)
@@ -325,7 +325,7 @@ enum WelcomeDropHandling {
             return
         }
         // 待つ間は札を出す(`handle` の waitHost と同じ。R2-10)。
-        Task { [weak waitHost] in
+        RunningWorkRegistry.start(.save) { [weak waitHost] in
             defer { onFinished?() }
             guard let classified = await BookOpening.waitToOpen(in: waitHost?.opening, .adding, {
                 await CollectionDropClassifier.classify(urls, order: order)

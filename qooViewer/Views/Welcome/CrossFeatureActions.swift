@@ -65,7 +65,7 @@ struct CollectionAddingContext {
         guard isLibraryFeatureEnabled, !books.isEmpty else { return nil }
         let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
         let context = self
-        return Task { @MainActor [weak opening] in
+        return RunningWorkRegistry.start(.save) { [weak opening] in
             guard let result = await CollectionBookAdding.add(
                 books, to: collectionID, in: opening, collectionStore: context.collectionStore,
                 coverExtractor: context.coverExtractor, decidedNotSecret: decidedNotSecret, locale: locale,
@@ -194,47 +194,49 @@ enum SmartLibraryTargetAdding {
     /// - Parameter isChosenInPanel: 「フォルダを追加…」で選んだ。画像フォルダの本が並ぶ本棚は章ごとに分けた 1 冊と見分けが付かないので、
     ///   利用者がパネルで選んだフォルダは、足しても 1 冊も並ばないときだけ断る(数えるのは一覧と同じ `SmartLibraryScanner`)。
     static func add(
-        _ folders: [URL], in opening: @autoclosure () -> BookOpening?, store: SmartLibraryStore, folderAccess: FolderAccessStore?,
+        _ folders: [URL], in opening: @escaping @autoclosure () -> BookOpening?, store: SmartLibraryStore, folderAccess: FolderAccessStore?,
         isChosenInPanel: Bool = false, isFeatureEnabled: @escaping @MainActor () -> Bool
     ) async -> Result? {
-        let refusedSecret = folders.filter(isRefusedAsSecret)
-        let candidates = folders.filter { !isRefusedAsSecret($0) }
-        guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
-            var answers = await FileSystem.each(candidates, at: \.path) { url, access in
-                access.info(url, followingLinks: true, [.kind]).map { info -> Bool? in
-                    info.kind == .folder ? ShelfFolderResolver.isSingleBookFolder(url, access: access) : nil
+        return await RunningWorkRegistry.start(.save) {
+            let refusedSecret = folders.filter(isRefusedAsSecret)
+            let candidates = folders.filter { !isRefusedAsSecret($0) }
+            guard let isBook = await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: isFeatureEnabled, {
+                var answers = await FileSystem.each(candidates, at: \.path) { url, access in
+                    access.info(url, followingLinks: true, [.kind]).map { info -> Bool? in
+                        info.kind == .folder ? ShelfFolderResolver.isSingleBookFolder(url, access: access) : nil
+                    }
+                }
+                if isChosenInPanel {
+                    for (index, url) in candidates.enumerated() {
+                        guard case .success(true?) = answers[index], !store.containsFolder(url) else { continue }
+                        let found = await SmartLibraryScanner.scan(roots: [url.path(percentEncoded: false)])
+                        answers[index] = found.unansweredRoots.isEmpty ? .success(found.books.isEmpty) : nil
+                    }
+                }
+                return answers
+            }) else { return nil }
+            var added: [URL] = []
+            var listed: [URL] = []
+            var refused: [URL] = []
+            var notResponding: [URL] = []
+            var unusable: [(URL, BookOpenFailure)] = []
+            for (url, book) in zip(candidates, isBook) {
+                switch book {
+                case nil: notResponding.append(url)
+                case .failure(let problem): unusable.append((url, problem == .notFound ? .missing : .unreadable))
+                case .success(nil): break
+                case .success(true?) where !store.containsFolder(url): refused.append(url)
+                case .success(.some):
+                    await folderAccess?.add(url: url)
+                    if store.containsFolder(url) { listed.append(url) } else { added.append(url) }
                 }
             }
-            if isChosenInPanel {
-                for (index, url) in candidates.enumerated() {
-                    guard case .success(true?) = answers[index], !store.containsFolder(url) else { continue }
-                    let found = await SmartLibraryScanner.scan(roots: [url.path(percentEncoded: false)])
-                    answers[index] = found.unansweredRoots.isEmpty ? .success(found.books.isEmpty) : nil
-                }
-            }
-            return answers
-        }) else { return nil }
-        var added: [URL] = []
-        var listed: [URL] = []
-        var refused: [URL] = []
-        var notResponding: [URL] = []
-        var unusable: [(URL, BookOpenFailure)] = []
-        for (url, book) in zip(candidates, isBook) {
-            switch book {
-            case nil: notResponding.append(url)
-            case .failure(let problem): unusable.append((url, problem == .notFound ? .missing : .unreadable))
-            case .success(nil): break
-            case .success(true?) where !store.containsFolder(url): refused.append(url)
-            case .success(.some):
-                await folderAccess?.add(url: url)
-                if store.containsFolder(url) { listed.append(url) } else { added.append(url) }
-            }
-        }
-        // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
-        guard isFeatureEnabled() else { return nil }
-        added.forEach { store.addFolder($0) }
-        return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding, unusable: unusable,
-                      alreadyListed: listed)
+            // 許可の追加を待つ間に機能が切られていたら足さない(許可は機能のものではないので残す)。
+            guard isFeatureEnabled() else { return nil }
+            added.forEach { store.addFolder($0) }
+            return Result(added: added, refusedBooks: refused, refusedSecret: refusedSecret, notResponding: notResponding, unusable: unusable,
+                          alreadyListed: listed)
+        }.value
     }
 }
 

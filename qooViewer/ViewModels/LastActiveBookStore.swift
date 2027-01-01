@@ -51,7 +51,7 @@ enum LastActiveBookStore {
         let recorded = (defaults.value(forKey: pathDefaultsKey) as String?) != nil ? lastRecorded[key] : nil
         recordGenerations[key, default: 0] &+= 1
         let generation = recordGenerations[key]
-        return Task { @MainActor in
+        return RunningWorkRegistry.start(.save) {
             if let recorded, recorded.path == url.path {
                 let node = await FileSystem.read(at: url, urgency: .soon) { access in FileNodeIdentifier.current(for: url, access: access) } ?? nil
                 if node != nil, node == recorded.node { return }

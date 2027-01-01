@@ -368,8 +368,6 @@ revision を固定し、`scripts/ci/check-package-pins.sh` が exactVersion と�
 0.4.0 も足すだけの版(参照ファイルの `reopenTicket`、StackNest に本を渡し直してもらう `StackNestReopener`)と、差し込んだ設定の
 `proxyConfigurations` も外す修正で、2026-12-30 から qooViewer は履歴から開き直すのに使う(docs/10「StackNest の本と通信」)。
 0.2.0 で qooViewer の側が変えたこと:
-- 終了のときの送り切りを、部品の `StackNestProgressRegistry.flushAllBlocking` に替えた(アプリ側の `StackNestQuitFlush` を消した。→ [10](10-sandbox-and-security.md))。
-- 書き戻しの役を作るときに登録簿を渡す(試験の役をプロセスで 1 つの `shared` に載せない)。
 - リソースモニタの量を、部品の `cachedPageBytes` と `bufferedResponseBytes` にした(受け取ったページからの見積もりを消した。枚数は出さない)。
 - そのまま残したもの: 要求の門(`StackNestRequestGate`。部品も 0.2.0 から同時の要求を 6 本に絞り、表示を先読みより先に出すが、門は
   取り寄せたバイト列がデコードを待つ数も絞り、先読みに合流した表示を前へ出す ―― 部品の列の前で決める)と、本ごとの恒久的な失敗の記録

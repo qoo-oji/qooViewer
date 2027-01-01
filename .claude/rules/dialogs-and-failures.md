@@ -20,7 +20,7 @@ paths:
 - Find a recorded book with `BookOpening.locate`, a history entry with `RecentFilesStore.resolveForOpening`; check with `StoredBookLocator.check`; report with `BookOpenFailure`. Never act on a recorded path directly.
 - Indicator delays: `WaitIndicator` on `Task.after`, never `Task.sleep`. Loading lists: `DelayedProgressIndicator`.
 - An entry point that refuses or fails says so (beep, `postViewerNotice` or alert). Dim an item with the action's own predicate; never let an enabled item do nothing.
-- Long user-started work holds a `RunningWorkRegistry` `Work` until `end()`.
+- Long user-started work runs inside `RunningWorkRegistry.start(.operation)`, the only way to be counted at quit.
 
 **Saved data the user made**
 - Deleting it is undoable through `DataUndoStack`; list what could not be restored. Files that cannot be rebuilt (covers) are removed only when the step leaves the stack.

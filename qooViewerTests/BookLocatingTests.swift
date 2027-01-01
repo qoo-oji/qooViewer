@@ -295,10 +295,12 @@ struct BookLocatingTests {
         var askedCount = 0
         history.pendingMoves = {
             askedCount += 1
-            return work.hasRunningWork ? Task { await work.waitUntilIdle() } : nil
+            return work.isRunning(.operation) ? Task { await work.waitUntilIdle(.operation) } : nil
         }
-        let token = work.begin()
-        let other = work.begin()
+        let (first, second) = (Gate(), Gate())
+        RunningWorkRegistry.$current.withValue(work) {
+            for gate in [first, second] { RunningWorkRegistry.start(.operation) { await gate.wait() } }
+        }
         try FileManager.default.removeItem(at: book)
 
         history.scheduleRefresh()
@@ -307,9 +309,9 @@ struct BookLocatingTests {
         #expect(await history.resolveForOpening(entry) == .failure(.missing))
         #expect(history.entries == [entry])
 
-        token.end()
-        #expect(work.hasRunningWork)
-        other.end()
+        first.open()
+        #expect(work.isRunning(.operation))
+        second.open()
         #expect(await eventuallyHere { history.entries.isEmpty })
     }
 

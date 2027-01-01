@@ -120,32 +120,28 @@ final class ShelfCoverExportViewModel: ObservableObject {
         isExporting = true
         resultMessage = nil
         skippedBookIDs = []
-        // ⌘Q の確認のために数える(RunningWorkRegistry)。
-        let work = RunningWorkRegistry.forCurrentProcess?.begin()
-        defer {
-            isExporting = false
-            work?.end()
-        }
-
-        let locale = preferences.effectiveLocale
-        // ブロッキングする書き込みは FileSystem の上で(`ShelfCoverArchive.write` の中。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
-        // 保存先が応答しない共有だと協調スレッドを塞いだ)。置くのは FileItems を通して(変更の知らせが届く)。
-        let outcome: Result<ShelfCoverArchive.ExportResult, Error>
-        do {
-            outcome = .success(try await ShelfCoverArchive.write(entries: entries, to: url, placingWith: .shared))
-        } catch {
-            outcome = .failure(error)
-        }
-        switch outcome {
-        case .success(let result):
-            didSucceed = result.skipped.isEmpty
-            resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
-            skippedBookIDs = result.skipped
-        case .failure(let error):
-            didSucceed = false
-            resultMessage = locale.text("Export failed: %@", error.localizedDescription)
-        }
-        // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
-        reload(keepingSelection: true)
+        await RunningWorkRegistry.start(.operation) { [self] in
+            defer { isExporting = false }
+            let locale = preferences.effectiveLocale
+            // ブロッキングする書き込みは FileSystem の上で(`ShelfCoverArchive.write` の中。2026-10-05 の監査の範囲外の指摘 ―― 以前は Task.detached で、
+            // 保存先が応答しない共有だと協調スレッドを塞いだ)。置くのは FileItems を通して(変更の知らせが届く)。
+            let outcome: Result<ShelfCoverArchive.ExportResult, Error>
+            do {
+                outcome = .success(try await ShelfCoverArchive.write(entries: entries, to: url, placingWith: .shared))
+            } catch {
+                outcome = .failure(error)
+            }
+            switch outcome {
+            case .success(let result):
+                didSucceed = result.skipped.isEmpty
+                resultMessage = locale.text("Exported %lld collection covers.", Int64(result.written))
+                skippedBookIDs = result.skipped
+            case .failure(let error):
+                didSucceed = false
+                resultMessage = locale.text("Export failed: %@", error.localizedDescription)
+            }
+            // 書き出している間に変わった表紙(消した・設定した)を一覧へ映す(`reload` のコメント)。結果の文言とチェックは残す。
+            reload(keepingSelection: true)
+        }.value
     }
 }

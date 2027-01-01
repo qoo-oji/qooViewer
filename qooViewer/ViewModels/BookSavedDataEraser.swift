@@ -257,6 +257,6 @@ struct BookSavedDataEraser {
         // ページ一覧のキャッシュ(本のパスとページ名を持つ)も消す(2026-09-22 の監査)。テストの中では共有のキャッシュに触らない
         // (`pageListCache` の既定)。
         guard let pageListCache else { return nil }
-        return Task { await pageListCache.remove(forBookIDs: bookIDs) }
+        return RunningWorkRegistry.start(.save) { await pageListCache.remove(forBookIDs: bookIDs) }
     }
 }

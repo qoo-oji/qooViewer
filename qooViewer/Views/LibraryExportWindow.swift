@@ -37,10 +37,8 @@ struct LibraryExportWindow: View {
                     isExporting = true
                     resultMessage = nil
                     skippedFilePaths = []
-                    // ⌘Q の確認のために数える(RunningWorkRegistry)。
-                    let work = RunningWorkRegistry.forCurrentProcess?.begin()
-                    Task {
-                        defer { work?.end() }
+                    // ⌘Q の確認のために数える(RunningWorkRegistry.start)。
+                    RunningWorkRegistry.start(.operation) {
                         let (file, result) = await LibraryImportExportService.buildExportFile(
                             selection: selection, stores: stores
                         )

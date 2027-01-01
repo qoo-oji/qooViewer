@@ -48,8 +48,8 @@ directly in new loading code; `AppStores(dependencies:)` builds the composition 
 tests) — new wiring goes through `Dependencies`, not `isRunningTests`. Two accepted exceptions (2026-10-18, PR #1 review): a table that
 must be one per process because windows share it (`StackNestSessions`, `NetworkVolumeReading`) may stay static if tests isolate themselves by
 registering only their own temporary folder (`useConfigurationForTesting(under:)`, `treatAsRemoteForTesting`) — never by swapping the whole
-object; and a process-wide registry that tests must not join may expose `forCurrentProcess` (nil under tests: `MemoryUsageRegistry`,
-the kit's `StackNestProgressRegistry` is passed instead — `ViewerViewModel(stackNestProgressRegistry:)`, `ViewerHarness` gives its own). Anything else new still goes through `Dependencies` or an injected parameter; **beep only through `UserFeedback.beep()`** (tests count it with
+object; and a process-wide registry that tests must not join may expose `forCurrentProcess` (nil under tests: `MemoryUsageRegistry`; `RunningWorkRegistry.current` is also nil, and a test
+puts in its own with `$current.withValue`). Anything else new still goes through `Dependencies` or an injected parameter; **beep only through `UserFeedback.beep()`** (tests count it with
 `UserFeedback.$recorder`); sheets/panels go through `WindowSheet` and **chosen URLs are read from `beginChoosing`/`chooseURLs`**, never
 `panel.url(s)` (tests answer with `SheetScripting.$responder`); viewer input decisions live in `ViewerInputRouter`/`ViewerWheelInput`/
 `ViewerScrollPlanner` (the view only executes). Debug builds carry `DebugControlPort` (`scripts/dev/qoo-debug-control.py`: state, menu tree,

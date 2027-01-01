@@ -238,7 +238,7 @@ final class DebugControlPort {
                 "windows": windows,
                 "contentWindowCount": appStates.count,
                 "openBookIDs": ViewerViewModel.openBookIDs.sorted(),
-                "hasRunningWork": RunningWorkRegistry.forCurrentProcess?.hasRunningWork ?? false,
+                "hasRunningWork": RunningWorkRegistry.current?.isRunning() ?? false,
                 "liveInstances": DebugLiveInstances.snapshot,
                 "features": [
                     "library": preferences.libraryFeatureEnabled,
@@ -812,7 +812,7 @@ final class DebugControlPort {
             return [:] as [String: Any]
         case "quit":
             // 返事を書いてから終える(待っている側が時間切れにならない)。
-            Task.after(.milliseconds(300)) { NSApp.terminate(nil) }
+            Task.after(.milliseconds(300)) { NSApp.terminateAfterCurrentWork() }
             return [:] as [String: Any]
         default:
             throw Failure("unknown command: \(command)")

@@ -244,15 +244,16 @@ struct ResetDataSettingsView: View {
     private static func quitAfterReset() {
         guard !hasRequestedQuit else { return }
         hasRequestedQuit = true
-        NSApp.terminate(nil)
-        hasRequestedQuit = false
-        guard !isWaitingToRetryQuit else { return }
-        isWaitingToRetryQuit = true
-        Task.after(quitDelayAfterReset) {
-            await RunningWorkRegistry.shared.waitUntilIdle()
-            isWaitingToRetryQuit = false
-            quitAfterReset()
-        }
+        NSApp.terminateAfterCurrentWork(ifRefused: {
+            hasRequestedQuit = false
+            guard !isWaitingToRetryQuit else { return }
+            isWaitingToRetryQuit = true
+            Task.after(quitDelayAfterReset) {
+                await RunningWorkRegistry.current?.waitUntilIdle()
+                isWaitingToRetryQuit = false
+                quitAfterReset()
+            }
+        })
     }
 
     /// 断られた終了を頼み直すのを待っているか(`quitAfterReset`)。

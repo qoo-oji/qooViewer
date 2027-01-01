@@ -743,59 +743,53 @@ struct ToolSurfaceTests {
         #expect(store.collection(withID: collection.id)?.isSynced == true)
     }
 
-    @Test("コレクションの設定: ほかのコレクションの変更が残っている間に終えても、外で変わったフォルダと同期を戻さない")
-    func quittingWithTheSettingsOpenKeepsWhatChangedOutside() async throws {
-        let (window, book) = try makeWindow()
+    @Test("コレクションの管理: 名前を打ちかけのままアプリを終えると、元の名前が残る")
+    func quittingWhileTypingACollectionName() async throws {
+        let (window, _) = try makeWindow()
         defer { window.close() }
         let store = window.stores.collectionStore
         let group = try #require(store.libraries.first)
         let collection = try #require(store.collections(in: group).first)
-        store.setAutoFolder(await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent()), for: collection)
-        window.show(CollectionSettingsPopover(collectionID: collection.id))
-        try await window.waitForScreen("設定が出ない") { $0.button("Sync with This Folder")?.isEnabled == true }
-        let second = window.app.temporary.file("second")
-        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
-        let moved = await CollectionStore.AutoFolder.canonical(second)
-        store.setAutoFolder(moved, for: collection)
-        store.setAutoFolderSyncs(true, for: collection)
-        let earlier = Gate()
-        store.folderChanges.add { await earlier.wait() }
+        window.show(CollectionManagerWindow())
+        func field() -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.stringValue == collection.name } }
+        try #require(await eventuallyHere { field() != nil })
+        // 閉じたことを受ける部品は、メインの順番が 1 回回ってからウインドウを覚える。打ってからは譲らない(TextEditingEndTests.type)。
+        await withCheckedContinuation { turned in DispatchQueue.main.async { turned.resume() } }
+        let target = try #require(field())
+        _ = try window.type("Shelf Z", into: target)
         window.stores.records.finishWritesBeforeTermination()
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == moved.url.path)
-        #expect(store.collection(withID: collection.id)?.isSynced == true)
-        earlier.open()
-        await store.folderChanges.settle()
+        // AppKit は終了の知らせの後でウインドウを閉じる。
+        window.window.close()
+        #expect(store.collection(withID: collection.id)?.name == collection.name)
     }
 
-    @Test("コレクションの管理: 「変更…」で選んだフォルダを書き終える前にアプリを終えると、読む許可があれば選んだフォルダが、無ければ前のフォルダが残る",
-          arguments: [true, false])
-    func quittingAfterChoosingAFolderInTheCollectionManager(hasAccess: Bool) async throws {
-        let (window, book) = try makeWindow()
-        defer { window.close() }
-        let store = window.stores.collectionStore
-        let group = try #require(store.libraries.first)
-        let collection = try #require(store.collections(in: group).first)
-        let folder = window.app.temporary.file("second")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let chosen = await CollectionStore.AutoFolder.canonical(folder).url.path
-        let before = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
-        store.setAutoFolder(before, for: collection)
-        // 本番と同じ問い合わせ(テストでは動かさない起動の仕事の中でつながれる ―― AppStores)。
-        let folderAccess = window.stores.folderAccess
-        store.syncFolderIsAccessible = { folderAccess.isPathCovered(URL(filePath: $0, directoryHint: .isDirectory)) }
-        if hasAccess { #expect(await window.stores.folderAccess.add(url: folder)) }
-        let earlier = Gate()
-        store.folderChanges.add { await earlier.wait() }
-        window.show(CollectionManagerWindow())
-        try await SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([folder])])) {
-            try await window.press("Change…")
+    @Test("コレクションの管理: 「変更…」で選んだフォルダは、終了の前に待つ保存に入り、書き終えるまでは前のフォルダのまま")
+    func quittingAfterChoosingAFolderInTheCollectionManager() async throws {
+        let saves = RunningWorkRegistry()
+        try await RunningWorkRegistry.$current.withValue(saves) {
+            let (window, book) = try makeWindow()
+            defer { window.close() }
+            let store = window.stores.collectionStore
+            let group = try #require(store.libraries.first)
+            let collection = try #require(store.collections(in: group).first)
+            let folder = window.app.temporary.file("second")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let chosen = await CollectionStore.AutoFolder.canonical(folder).url.path
+            let before = await CollectionStore.AutoFolder.canonical(book.deletingLastPathComponent())
+            store.setAutoFolder(before, for: collection)
+            let earlier = Gate()
+            store.folderChanges.add { await earlier.wait() }
+            window.show(CollectionManagerWindow())
+            try await SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [.choose([folder])])) {
+                try await window.press("Change…")
+            }
+            try #require(await eventuallyHere { store.folderChanges.tasks.count == 2 })
+            #expect(store.collection(withID: collection.id)?.autoFolderPath == before.url.path)
+            #expect(saves.isRunning(.save))
+            earlier.open()
+            await saves.waitUntilIdle(.save)
+            #expect(store.collection(withID: collection.id)?.autoFolderPath == chosen)
         }
-        try #require(await eventuallyHere { store.folderChanges.tasks.count == 2 })
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == before.url.path)
-        window.stores.records.finishWritesBeforeTermination()
-        #expect(store.collection(withID: collection.id)?.autoFolderPath == (hasAccess ? chosen : before.url.path))
-        earlier.open()
-        await store.folderChanges.settle()
     }
 
     @Test("同期を選んで作るコレクションは、フォルダが空でもでき、同期が入っている。選ばなければ、空では作らない")

@@ -39,7 +39,7 @@ struct BookExportFormatSettingsView: View {
     @State private var fixedFolderGeneration = 0
     /// 選んだ保存先は、選んだ順に覚える(ブックマークを作る待ちが長引いた先の分が、後から選んだ分を上書きしないように。このページを
     /// 開き直しても同じ列)。
-    private static let folderSaves = SerialWork()
+    private static let folderSaves = SerialWork(counting: .save)
 
     var body: some View {
         SettingsPaneContainer {

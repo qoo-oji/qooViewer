@@ -49,7 +49,7 @@ struct CollectionAutoFolderRow: View {
     /// 「選択…」で最後に選んだフォルダと、パネルを閉じた時点で見ていた場所(`choose`)。
     @State private var lastChoice: PanelPlace?
     /// 選んだ・落としたフォルダは、その順に欄へ入れる(許可を預ける待ちが長引いた先の分が、後から選んだ分を上書きしないように)。
-    @State private var choices = SerialWork()
+    @State private var choices = SerialWork(counting: nil)
 
     /// この行が出す注意書き。上から順に見て、最初に当てはまったものだけを1行出す。
     private enum Advice {

@@ -489,27 +489,15 @@ final class MetadataRulesStore {
     func save() {
         guard !holdsSaving, isLoaded else { return }
         let stored = Stored(rulesDiff: rulesDiff, stamps: stamps, excludedFolders: legacyExcludedFolders)
-        runningSaves.enter()
         document.folder.saveLatest(document.name, recording: .kept, make: { _ in  // 規則(本の痕跡ではない)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             return .write(try encoder.encode(stored))
-        }, done: { [weak self, runningSaves] error in
-            defer { runningSaves.leave() }
+        }, done: { [weak self] error in
             guard let error else { return }
             let reason = error.localizedDescription, owner = self
             Task { @MainActor in owner?.storageIssue = .notSaved(reason) }
         })
-    }
-
-    /// 頼んでまだ終わっていない保存(`done` は頼みごとに必ず 1 回来る)。
-    private let runningSaves = DispatchGroup()
-
-    /// アプリの終了で、頼んだ保存が終わるのを待つ(メインはファイルに触らず、終わりを上限付きで待つだけ)。行の窓口の
-    /// `finishWritesBeforeTermination` の後に呼ぶ ―― 規則の窓の打ちかけの数はその知らせで当たり、そこで保存が始まる(2027-01-01。以前は
-    /// 待っておらず、終了の手順が終わった時点でまだ書けていなかった)。
-    func waitForSavesAtTermination() {
-        _ = runningSaves.wait(timeout: .now() + 2)
     }
 
     // MARK: - 保存データの JSON

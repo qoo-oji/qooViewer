@@ -197,44 +197,46 @@ final class FolderAccessStore: ObservableObject {
             return true
         }
 
-        // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
-        // `isPathCovered` が新しい答えを返すことを当てにしている)。
-        // 一覧の名前(Entry.displayName は名前を問い合わせる)も同じ糸の上で。
-        let made = await FileSystem.read(at: url) { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
-            guard let data = try? access.bookmark(for: url, use: .reopenLater) else { return nil }
-            return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url, access: access))
-        } ?? nil
-        guard let (newData, resolvedEntry) = made else { return false }
-        // 待つ間にほかの追加が覆った(上と同じ答え)。
-        if isPathCovered(url) { return true }
+        return await RunningWorkRegistry.start(.save) { [self] in
+            // 新しい許可だけを解決して開く(利用者が今パネルで選んだフォルダなので応答する。呼び出し側とテストは、戻った時点で
+            // `isPathCovered` が新しい答えを返すことを当てにしている)。
+            // 一覧の名前(Entry.displayName は名前を問い合わせる)も同じ糸の上で。
+            let made = await FileSystem.read(at: url) { (access: borrowing FileAccess) -> (data: Data, entry: Entry)? in
+                guard let data = try? access.bookmark(for: url, use: .reopenLater) else { return nil }
+                return (data, Entry(url: (try? access.resolveBookmark(data, purpose: .background).url) ?? url, access: access))
+            } ?? nil
+            guard let (newData, resolvedEntry) = made else { return false }
+            // 待つ間にほかの追加が覆った(上と同じ答え)。
+            if isPathCovered(url) { return true }
 
-        // 同じパス、または新しく許可するフォルダの配下(子孫)にあたる既存の許可を取り除く。**照合は解決し直さずに**(2026-10-04 の
-        // 監査 ST-16。以前は全部のブックマークをメインで解決して比べたので、応答しない共有の許可が 1 つあると、追加のたびに止まりえた)。
-        // 取り除いた許可で開いていたフォルダも、その配下なので閉じる(新しい許可が覆う)。
-        // 開いている(解決済みの)許可は、記録したパスではなく**開いた今の場所**で比べる(2026-10-04 のレビューの R8a-FA)。このストアは
-        // 古くなったブックマークを書き直さないので、記録したパスは作ったときのまま ―― 許可したフォルダを動かした後で元の親を許可すると、
-        // 動いた先を開いている許可が「配下で不要」と判定され、データごと消えて動いた先も閉じられた(元の場所へ同じ名前のフォルダを
-        // 作り直して許可したときも同じ)。解決はしない(決定 18: メインで解決しない)。まだ開いていない許可は記録したパスのまま。
-        var bookmarks = rawBookmarks()
-        let redundant = bookmarks.filter { data in
-            guard let path = resolvedPathByBookmark[data] ?? Self.recordedPath(of: data) else { return false }
-            return isAncestor(url, of: URL(fileURLWithPath: path, isDirectory: true))
-        }
-        bookmarks.removeAll { redundant.contains($0) }
-        bookmarks.append(newData)
-        defaults.set(bookmarks, forKey: Self.defaultsKey)
-        // 取り除いた許可の裏の解決も捨てる(2026-10-05 の監査 A4-F1)。残すと遅れて返った解決が採られ(`adoptResolvedFolder` は
-        // 同じフォルダが開いていれば対応だけ足す)、新しい許可を取り消しても「ほかの許可が同じフォルダを開いている」として閉じず、
-        // 環境設定の一覧には無いのにフォルダが終了まで開いたままになった。
-        for data in redundant {
-            if let recorded = Self.recordedPath(of: data) { pendingResolutions.removeValue(forKey: recorded)?.cancel() }
-        }
-        close(paths: Set(redundant.compactMap { resolvedPathByBookmark[$0] ?? Self.recordedPath(of: $0) }))
-        // `accessGained`(裏の解決で開いた、の知らせ)は送らない ―― 以前の追加と同じく、起動直後に見送った仕事のやり直しは頼まない
-        // (`accessChanged` は送る)。
-        adoptResolvedFolder(resolvedEntry, from: newData, announcesGain: false)
-        rebuildGrants()
-        return true
+            // 同じパス、または新しく許可するフォルダの配下(子孫)にあたる既存の許可を取り除く。**照合は解決し直さずに**(2026-10-04 の
+            // 監査 ST-16。以前は全部のブックマークをメインで解決して比べたので、応答しない共有の許可が 1 つあると、追加のたびに止まりえた)。
+            // 取り除いた許可で開いていたフォルダも、その配下なので閉じる(新しい許可が覆う)。
+            // 開いている(解決済みの)許可は、記録したパスではなく**開いた今の場所**で比べる(2026-10-04 のレビューの R8a-FA)。このストアは
+            // 古くなったブックマークを書き直さないので、記録したパスは作ったときのまま ―― 許可したフォルダを動かした後で元の親を許可すると、
+            // 動いた先を開いている許可が「配下で不要」と判定され、データごと消えて動いた先も閉じられた(元の場所へ同じ名前のフォルダを
+            // 作り直して許可したときも同じ)。解決はしない(決定 18: メインで解決しない)。まだ開いていない許可は記録したパスのまま。
+            var bookmarks = rawBookmarks()
+            let redundant = bookmarks.filter { data in
+                guard let path = resolvedPathByBookmark[data] ?? Self.recordedPath(of: data) else { return false }
+                return isAncestor(url, of: URL(fileURLWithPath: path, isDirectory: true))
+            }
+            bookmarks.removeAll { redundant.contains($0) }
+            bookmarks.append(newData)
+            defaults.set(bookmarks, forKey: Self.defaultsKey)
+            // 取り除いた許可の裏の解決も捨てる(2026-10-05 の監査 A4-F1)。残すと遅れて返った解決が採られ(`adoptResolvedFolder` は
+            // 同じフォルダが開いていれば対応だけ足す)、新しい許可を取り消しても「ほかの許可が同じフォルダを開いている」として閉じず、
+            // 環境設定の一覧には無いのにフォルダが終了まで開いたままになった。
+            for data in redundant {
+                if let recorded = Self.recordedPath(of: data) { pendingResolutions.removeValue(forKey: recorded)?.cancel() }
+            }
+            close(paths: Set(redundant.compactMap { resolvedPathByBookmark[$0] ?? Self.recordedPath(of: $0) }))
+            // `accessGained`(裏の解決で開いた、の知らせ)は送らない ―― 以前の追加と同じく、起動直後に見送った仕事のやり直しは頼まない
+            // (`accessChanged` は送る)。
+            adoptResolvedFolder(resolvedEntry, from: newData, announcesGain: false)
+            rebuildGrants()
+            return true
+        }.value
     }
 
     /// 許可を取り消す(環境設定の一覧の 1 行。開いていない ―― 外したボリューム・解決できない ―― 許可も取り消せる。ST-3)。

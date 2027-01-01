@@ -321,32 +321,26 @@ struct QooViewerApp: App {
 
     /// 終了の時の片付け: この起動が作った一時ファイル(`TemporaryFileStore` のセッションのフォルダ)と、予約した全削除のファイル。
     ///
-    /// ファイルに触るのはメインの外(`FileSystem.waitAtTermination`)で、メインはその終わりを上限付きで待つだけ(要求 Q41。2026-12-17 まではメインで
-    /// 同期に消していた ―― 計画 .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく
-    /// 実行先の終わりを待つ(Task.detached へ逃がすと、終了のほうが先に進んで走らないことがある)。上限を過ぎたら全削除の予約を
-    /// 取り下げずに終わる ―― 次の起動のストアを開く前にもう一度消す(`performPendingStoreResetIfNeeded`。消すのは同じ置き場なので、
-    /// 2 度目は残りを消すだけ)。
-    /// - Parameter limit: 待つ上限。置き場はどれもアプリのコンテナと一時フォルダ(この Mac のディスク)の中で、実測で 1 万ファイルずつ
-    ///   1.2 秒(2026-12-17)。
+    /// ファイルに触るのはメインの外で、メインはその終わりを待つだけ(要求 Q41。2026-12-17 まではメインで同期に消していた ―― 計画
+    /// .claude/plans/fs-commonization-plan-2026-12-17.md の表 2 の 7)。終了の手続きは同期なので、Task ではなく実行先の終わりを待つ
+    /// (Task.detached へ逃がすと、終了のほうが先に進んで走らないことがある)。置き場はどれもアプリのコンテナと一時フォルダ(この Mac のディスク)の
+    /// 中なので、時間では打ち切らない。途中で落ちたら全削除の予約が残り、次の起動のストアを開く前にもう一度消す
+    /// (`performPendingStoreResetIfNeeded`)。
     static func cleanUpAtTermination(
         defaults: SavedSettings = .app, storeURL: URL? = nil,
         folders: [DocumentFolder]? = nil, replaceBackups: DocumentRef? = nil,
-        sessionDirectory: URL = TemporaryFileStore.sessionDirectory, limit: Duration = terminationCleanupLimit
+        sessionDirectory: URL = TemporaryFileStore.sessionDirectory
     ) {
         let reset = PendingStoreReset(defaults: defaults, storeURL: storeURL, folders: folders, replaceBackups: replaceBackups)
-        let finished: Void? = FileSystem.waitAtTermination(limit: limit) { access in
+        let done = DispatchSemaphore(value: 0)
+        FileSystem.submit { access in
             access.removeTemporaryItemsOfThisLaunch(sessionDirectory)
             reset?.removeFiles(access)
+            done.signal()
         }
-        guard finished != nil else {
-            NSLog("qooViewer: the cleanup at termination did not finish within %.0f seconds", limit.fileIOSeconds)
-            return
-        }
+        done.wait()
         reset?.finish(defaults)
     }
-
-    /// 終了の時の片付けを待つ上限(`cleanUpAtTermination`)。
-    nonisolated static let terminationCleanupLimit: Duration = .seconds(10)
 
     /// 予約された削除 1 回ぶん。読むのはメイン(予約の保存先)、ファイルを消すのは取っ手の上、予約を取り下げるのはメイン。
     private struct PendingStoreReset: Sendable {
@@ -448,7 +442,6 @@ struct QooViewerApp: App {
         // 終わると待たなかった(2026-12-17 のレビュー)。ここで渡した値が AppKit の呼ぶ delegate に届くことは、テストのホストで
         // onAppear の代入を外して確かめた(SwiftUI の delegate の中の AppDelegate を見て records が入っていた)。
         appDelegate.records = stores.records
-        appDelegate.metadataRulesStore = stores.metadataRulesStore
         // メニューバーの言語を起動時の値で決めておく(AppLanguage.menuBarLocale のコメント。監査 M-7)。
         _ = AppLanguage.menuBarLocale
         #if DEBUG
@@ -875,8 +868,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var launchCoordinator: LaunchCoordinator?
     /// 保存データの行の窓口(終了の前に、実行者へ送った書き込みの保存を待つ ―― applicationWillTerminate)。
     weak var records: Records?
-    /// メタデータの規則(終了の前に、ファイルへの保存を待つ ―― applicationWillTerminate)。
-    weak var metadataRulesStore: MetadataRulesStore?
     /// Finderから(ダブルクリックや「このアプリケーションで開く」で)別の本を開こうとしたときの
     /// 環境設定「本を開く」の「Finderから」が「新しいタブ/ウインドウで開く」の場合に使う、実際に
     /// ウインドウ/タブを開くためのクロージャ(`BookWindowOpener.open` への橋渡し。AppDelegate自身はSwiftUIのopenWindow環境値を
@@ -1337,7 +1328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// StackNest が続けて渡している参照ファイルのうち直前に届いた本と、その時刻(application(_:open:))。
     private var stackNestHandoffBurst: (previousURL: URL, lastAt: Date)?
     /// 中身を読んでから開く参照ファイルの列(application(_:open:))。
-    private let handoffReads = SerialWork()
+    private let handoffReads = SerialWork(counting: nil)
 
     /// 知らせを出す先(主ウインドウ、無ければ手前のウインドウ)。
     private var noticeTarget: AppState? {
@@ -1545,51 +1536,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 既定のボタン(Return)とEscは**終了しない**(取り返しのつかない側を既定にしない。起動時の保存データの警告と同じ)。
     /// ウインドウが1枚も無いこともある(最後のウインドウを閉じて終了する設定)ので、シートではなくアプリモーダルで出す。
     ///
-    /// 終える前に、StackNest へ送っていない読書位置を最長 2 秒だけ待って送る(部品の `flushAllBlocking`。⌘Q は SwiftUI の
-    /// onDisappear を通らないので、ここで送る)。`.terminateLater` は使わない: 終了がメインキューの仕事の中から頼まれると、返事を
-    /// 待つ間にメインキューが回らず、アプリが止まったまま終わらなかった(terminateAfterFlushingStackNestProgress のコメント)。
+    /// その後で、確定した変更の保存(`RunningWorkRegistry.Kind.save`)が残っていれば、終わるまで確認を出す。**時間では打ち切らない**(2027-01-01、
+    /// 利用者の決定。以前は機能ごとに最長 2 秒待って捨てた): 保存が終われば確認は自分で閉じて終了し、応答しない場所で戻らなければ利用者が
+    /// 「終了」を選べる。作業の確認のほうは自分で閉じない ―― コピーや書き出しは失敗を終わった後に画面へ出すので、終わりしだい終了すると
+    /// 読めない。
+    ///
+    /// `.terminateLater` は使わない: 終了がメインキューの仕事の中から頼まれると、返事を待つ間にメインキューが回らず、アプリが止まったまま
+    /// 終わらなかった(2026-10-18 の実測)。アラートなら、そのときもボタンで終われる。
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // 確認のアラートが開いている間の再入は取り消す(先のアラートの答えで決まる)。
         if isAskingToQuit { return .terminateCancel }
-        guard RunningWorkRegistry.shared.hasRunningWork else { return terminateAfterFlushingStackNestProgress() }
         let locale = preferences?.effectiveLocale ?? AppLanguage.currentLocale
-        // 途中で止める操作の作法: 右に赤い「終了」(既定なし)、左の「キャンセル」が Esc(docs/09)。
-        let alert = NSAlert(
-            locale.text("Quit while work is in progress?"), locale.text("Copying or exporting stops partway."),
-            .destructive(locale.text("Quit")), .escape(locale.text("Cancel")))
-        isAskingToQuit = true
-        defer { isAskingToQuit = false }
-        guard alert.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
-        return terminateAfterFlushingStackNestProgress()
+        guard let work = RunningWorkRegistry.current else { return .terminateNow }  // テストのホスト(利用者の画面に確認を出さない)
+        if work.isRunning(.operation), !confirmsQuitting(
+            locale.text("Quit while work is in progress?"), locale.text("Copying or exporting stops partway."), locale: locale
+        ) { return .terminateCancel }
+        work.sendNow()
+        if work.isRunning(.save), !confirmsQuitting(
+            locale.text("Quit without waiting for changes to be saved?"),
+            locale.text("Changes are still being saved. qooViewer quits by itself when they’re saved."), locale: locale, orWhenSaved: work
+        ) { return .terminateCancel }
+        return .terminateNow
     }
 
-    /// StackNest へ送っていない読書位置を送り(最長 2 秒。無ければ待たない)、終了する。
-    ///
-    /// 部品の `StackNestProgressRegistry.flushAllBlocking` を使う(部品 0.2.0。送信はメインスレッドの外で走り、ここはメインで待つ)。
-    /// 2026-10-18 の最初の案は部品 0.1.0 の `flushAll` と `.terminateLater` で、`flushAll` は書き戻しの役(MainActor)とメインキューの
-    /// 時計で進むので、終了がメインキューの仕事の中から頼まれる(`Task { @MainActor }`・`DispatchQueue.main.async` の中の
-    /// `NSApp.terminate`。スライドショーの末尾・マウスの割り当ての「終了」・保存データの削除の後の終了・Debug の制御口の quit)と、
-    /// AppKit の終了待ちの入れ子のループの間はメインキューが回らず、返事が来ないまま**アプリが永久に止まった**(実測)。その後は
-    /// アプリ側の送り切り(StackNestQuitFlush)で避け、部品へ PR を出して 0.2.0 に入った。部品の形は、飛んでいる送信を送り直さずに
-    /// 終わりを待ってから止まっているページを送る(古い位置が新しい位置の後に届かない)、閉じた直後の本の送信も役が生きている間は待つ。
-    private func terminateAfterFlushingStackNestProgress() -> NSApplication.TerminateReply {
-        StackNestProgressRegistry.shared.flushAllBlocking(timeout: .seconds(2))
-        return .terminateNow
+    /// 終了の確認。
+    /// - Parameter orWhenSaved: ここの保存が終わったら、確認を自分で閉じて終了へ進む。
+    /// - Returns: 終了してよいか。
+    private func confirmsQuitting(
+        _ title: String, _ message: String, locale: Locale, orWhenSaved registry: RunningWorkRegistry? = nil
+    ) -> Bool {
+        // 途中で止める操作の作法: 右に赤い「終了」(既定なし)、左の「キャンセル」が Esc(docs/09)。
+        let alert = NSAlert(title, message, .destructive(locale.text("Quit")), .escape(locale.text("Cancel")))
+        isAskingToQuit = true
+        defer { isAskingToQuit = false }
+        let closing = registry.map { registry in
+            Task {
+                await registry.waitUntilIdle(.save)
+                if !Task.isCancelled { NSApp.stopModal(withCode: .continue) }
+            }
+        }
+        defer { closing?.cancel() }
+        return [.alertFirstButtonReturn, .continue].contains(alert.runModal())
     }
 
     /// 正常終了時に、この起動が作った一時ファイル(入れ子の書庫の展開物)を消す。
     ///
     /// 本を開いたまま終了すると、本の解放(deinit)による個別削除は走らない。以前はこれが
     /// 原因で、終了のたびに展開した書庫が`tmp/`に溜まり続けていた(TemporaryFileStoreの
-    /// 型コメント参照)。ここで消すのは自分の起動ぶんだけ。メインの外で消し、メインは上限付きで
+    /// 型コメント参照)。ここで消すのは自分の起動ぶんだけ。メインの外で消し、メインは
     /// 終わりを待つ(QooViewerApp.cleanUpAtTermination)。
     func applicationWillTerminate(_ notification: Notification) {
         // 窓口の実行者に残った書き込みを保存してから終わる(段 8。保存はメインの外で進むので、送ったままでは終了に間に合わないことがある。
         // 段 7 まではメインのコンテキストの自動保存が書いた後のメインの仕事で保存していて、ここで残っている物は無かった)。
-        // 終了の時に書く所(`onFinishingWrites` の画面。書きかけのメタデータ・タグなど)にも、待つ前に書かせる(`Records.willFinishWritesNotification`)。
         records?.finishWritesBeforeTermination()
-        // 規則は行ではなくファイルなので、上の待ちに入らない。片付け(「すべて削除」の予約)より先に待つ ―― 消した後で書き戻さない。
-        metadataRulesStore?.waitForSavesAtTermination()
         // この起動の一時ファイルと、環境設定「リセット」の「すべて削除」の予約があれば実ファイルを消す
         // (QooViewerApp.pendingStoreResetDefaultsKey・cleanUpAtTermination のコメント参照)。
         QooViewerApp.cleanUpAtTermination()

@@ -8,20 +8,35 @@ import Testing
 /// 焦点を入れる・打つ・離れるを **1 回のうちに** 済ませる。メインが込み合うと、人の操作の間でも同じことが起きる。
 @Suite("欄の編集の終わり") @MainActor
 struct TextEditingEndTests {
-    /// 欄に焦点を入れて打つ。
+    /// 欄に焦点を入れて打つ。戻ってから順番を譲らない ―― 並んで走るテストが自分の欄に焦点を入れると、AppKit がこちらの編集も終わらせる
+    /// (焦点の枠の部品がアプリに 1 つで、外されるため。2027-01-01、呼び出しの記録で確認)。
     private func type(_ text: String, in window: WindowHarness) async throws -> NSTextField {
         func field() -> NSTextField? { window.views(NSTextField.self).first { $0.isEditable && $0.isEnabled } }
         try #require(await eventuallyHere { field() != nil })
+        await turnMainOnce()
         let target = try #require(field())
         try window.type(text, into: target)
         return target
     }
 
-    /// ウインドウを閉じる。閉じたことを受ける部品は、載っているウインドウをメインの順番が 1 回回ってから覚える(`WindowAccessor`)。利用者の操作は
-    /// その後にしか届かないので、テストも 1 回回してから閉じる(回さずに閉じると、必ず取りこぼした。2027-01-01)。
-    private func close(_ window: WindowHarness) async {
+    /// 閉じたことを受ける部品は、載っているウインドウをメインの順番が 1 回回ってから覚える(`WindowAccessor`)。利用者の操作はその後にしか
+    /// 届かないので、テストも 1 回回してから操作する(回さずに閉じると、必ず取りこぼした。2027-01-01)。
+    private func turnMainOnce() async {
         await withCheckedContinuation { turned in DispatchQueue.main.async { turned.resume() } }
-        window.window.close()
+    }
+
+    @Test("載っているウインドウの知らせ: 頼まれたときにまだ載っていなくても、載ったときに知らせる")
+    func windowIsReportedWhenTheViewIsAttachedLater() async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        var reported: [NSWindow?] = []
+        let host = NSHostingView(rootView: Color.clear.background(WindowAccessor { reported.append($0) }))
+        host.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+        host.layoutSubtreeIfNeeded()
+        try #require(await eventuallyHere { !reported.isEmpty })
+        #expect(reported.allSatisfy { $0 == nil })
+        window.window.contentView = host
+        #expect(await eventuallyHere { reported.last == window.window })
     }
 
     private struct Number: View {
@@ -56,9 +71,39 @@ struct TextEditingEndTests {
         #expect(await eventuallyHere { window.stores.metadataStore.metadata(forBookID: book.path)?.values.title == "Zed" })
     }
 
+    /// アプリを終える。AppKit は終了の知らせの後で、開いているウインドウを閉じる(`commitsBeforeClosing` のコメント)。
+    private func quit(_ window: WindowHarness) {
+        window.stores.records.finishWritesBeforeTermination()
+        window.window.close()
+    }
+
+    @Test("規則の数の欄: 打ちかけのままウインドウを閉じると当たり、アプリを終えると元の値が残る", arguments: [false, true])
+    func numberLeftInTheMiddle(quits: Bool) async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        var received: [Int] = []
+        window.show(Number { received.append($0) })
+        try #require(await eventuallyHere { window.views(NSTextField.self).contains { $0.isEditable && $0.stringValue == "3" } })
+        _ = try await type("7", in: window)
+        if quits { quit(window) } else { window.window.close() }
+        #expect(received == (quits ? [] : [7]))
+    }
+
+    @Test("インスペクタのメタデータ: 打ちかけのままウインドウを閉じると書き、アプリを終えると元の値が残る", arguments: [false, true])
+    func metadataLeftInTheMiddle(quits: Bool) async throws {
+        let window = try WindowHarness()
+        defer { window.close() }
+        let book = try FixtureFolder.make(at: window.app.temporary.file("books/Sample Book"), pages: [.init("1.png", number: 1)])
+        window.show(HomeInspectorMetadataSection(bookID: book.path, sourceURL: book, allowsEditing: true, home: WelcomeLibraryState())
+            .environmentObject(AppState(isPrivateWindow: false)).frame(width: 320))
+        _ = try await type("Zed", in: window)
+        if quits { quit(window) } else { window.window.close() }
+        #expect(window.stores.metadataStore.metadata(forBookID: book.path)?.values.title == (quits ? nil : "Zed"))
+    }
+
     enum Leaving: CaseIterable { case focus, closing, quitting, closingThenQuitting }
 
-    @Test("インスペクタのタグ: 焦点を外す・ウインドウを閉じる・アプリを終える・閉じてすぐ終えると、打ちかけの名前を足す", arguments: Leaving.allCases)
+    @Test("インスペクタのタグ: 焦点を外す・ウインドウを閉じる・閉じてすぐ終えると打ちかけの名前を足し、打ちかけのままアプリを終えると足さない", arguments: Leaving.allCases)
     func tag(_ leaving: Leaving) async throws {
         let window = try WindowHarness()
         defer { window.close() }
@@ -69,15 +114,24 @@ struct TextEditingEndTests {
         func tags() -> [String]? { try? URL(filePath: file.path).resourceValues(forKeys: [.tagNamesKey]).tagNames }
         window.show(HomeInspectorTagsSection(target: HomeInspectorTagTarget(url: file), allowsEditing: true, width: 300)
             .environmentObject(AppState(isPrivateWindow: false)))
-        _ = try await type("Zed", in: window)
+        let field = try await type("Zed", in: window)
         switch leaving {
         case .focus: window.window.makeFirstResponder(nil)
-        case .closing: await close(window)
-        case .quitting, .closingThenQuitting:
+        case .closing: window.window.close()
+        case .quitting:
+            quit(window)
+            // 本物の終了ではここでアプリが終わる。編集を残したまま順番を譲ると、ほかのテストに終わらされて書く(`type`)。
+            field.abortEditing()
+            try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(打ちかけの名前が付く)を見る
+            #expect(tags() ?? [] == [])
+            return
+        case .closingThenQuitting:
             // 「すべてのウインドウを閉じたら終了」では、閉じたときの書き込みがまだ並んだだけの間に終わりうる。
-            if leaving == .closingThenQuitting { await close(window) }
-            window.stores.records.finishWritesBeforeTermination()
-            // この後アプリは終わるので、知らせから戻った時点で書けている。
+            let saves = RunningWorkRegistry()
+            RunningWorkRegistry.$current.withValue(saves) { window.window.close() }
+            #expect(saves.isRunning(.save))
+            // 終了はここまで待つ。
+            await saves.waitUntilIdle(.save)
             #expect(tags() == ["Zed"])
         }
         #expect(await eventuallyHere { tags() == ["Zed"] })
@@ -96,7 +150,7 @@ struct TextEditingEndTests {
         return collection
     }
 
-    @Test("コレクションの設定: 出したままアプリを終えても、選んだ同期が残る")
+    @Test("コレクションの設定: 出したままアプリを終えると、選んだだけの同期は書かれず、元の設定が残る")
     func collectionSettingsAtTermination() async throws {
         let window = try WindowHarness()
         defer { window.close() }
@@ -105,8 +159,10 @@ struct TextEditingEndTests {
         window.show(CollectionSettingsPopover(collectionID: collection.id))
         try await window.press("Sync with This Folder")
         #expect(store.collection(withID: collection.id)?.autoFolderSyncs == false)
-        window.stores.records.finishWritesBeforeTermination()
-        #expect(store.collection(withID: collection.id)?.autoFolderSyncs == true)
+        await turnMainOnce()
+        quit(window)
+        try await Task.sleep(for: .seconds(1)) // 待ち: 起きないこと(閉じたときの書き込みが同期を変える)を見る
+        #expect(store.collection(withID: collection.id)?.autoFolderSyncs == false)
         #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
     }
 
@@ -118,11 +174,12 @@ struct TextEditingEndTests {
         let collection = try await syncableCollection(in: window)
         window.show(CollectionSettingsPopover(collectionID: collection.id))
         try await window.press("Sync with This Folder")
-        await close(window)
+        await turnMainOnce()
+        window.window.close()
         #expect(await eventuallyHere { store.collection(withID: collection.id)?.autoFolderSyncs == true })
     }
 
-    @Test("コレクションの設定: Return で決めたフォルダを書き終える前にアプリを終えても、そのフォルダが残る")
+    @Test("コレクションの設定: Return で決めたフォルダを書き終えるまでは、終了の前に待つ保存に入る")
     func collectionFolderQueuedAtTermination() async throws {
         let window = try WindowHarness()
         defer { window.close() }
@@ -141,13 +198,13 @@ struct TextEditingEndTests {
         // 打ったパスが下書きに入った(在ると分かったときだけ押せる)。
         try await window.waitForScreen("打ったパスが入らない") { $0.button("Grant Access")?.isEnabled == true }
         // 面は出たときに焦点を自分へ移すので、欄に入り直して決める。
-        try window.type(path, into: field).insertNewline(nil)
+        let saves = RunningWorkRegistry()
+        try RunningWorkRegistry.$current.withValue(saves) { try window.type(path, into: field).insertNewline(nil) }
         try #require(await eventuallyHere { store.folderChanges.tasks.count > 1 })
         #expect(store.collection(withID: collection.id)?.autoFolderPath == nil)
-        window.stores.records.finishWritesBeforeTermination()
-        #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
+        #expect(saves.isRunning(.save))
         responds.fire()
-        await store.folderChanges.settle()
+        await saves.waitUntilIdle(.save)
         #expect(store.collection(withID: collection.id)?.autoFolderURL?.lastPathComponent == "books")
     }
 

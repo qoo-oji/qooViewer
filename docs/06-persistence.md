@@ -24,7 +24,7 @@
 | フォルダのアクセス権 | UserDefaults(`qooViewer.grantedFolderBookmarks`) | `FolderAccessStore` | 全削除でも残す。**保存データの書き出しには入らない**(書き出した端末でしか意味を持たないブックマーク) |
 | 最後に開いていた本 | UserDefaults(`qooViewer.lastActiveBookPath`)+ ブックマークは項目の記録(札 `.lastBook`。2026-12-13 まではブックマークだけを `qooViewer.lastActiveBookBookmark` に持っていた ―― 次に記録するまで読む) | `LastActiveBookStore` | 1件。パスは移動に付いていく(`relocate(using:)`) |
 | キー・マウスの割り当て | UserDefaults(JSON、`*.v1` キー) | `KeyBindingStore` | 保存データの書き出しに入る(2026-09-23。環境設定と同じカテゴリ) |
-| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileSystem の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた)。終了では書き終わりを最長 2 秒待つ(`waitForSavesAtTermination`。規則の窓の打ちかけの数は終了の知らせで当たる。2027-01-01) |
+| メタデータの規則 | Application Support/qooMeta/settings.json | `MetadataRulesStore` | 以前の除外フォルダ(`excludedFolders`)は読むだけで、起動時に 1 度だけシークレットフォルダへ移して空にする。保存は FileSystem の上で 1 つずつ、そのときの最新の中身だけ(段 11 までの corpus.json と同じ形。段 8 ―― 以前はメインで同期に書いていた)。終了は書き終わりを待つ(`saveLatest` が `RunningWorkRegistry.start` で数える ―― docs/09「ウインドウと終了」) |
 | シークレットフォルダ | UserDefaults(`qooViewer.secretFolders`、パスの配列。移行の印 `qooViewer.secretFolders.didMigrateLegacy` / 知らせの印 `…migrationNoticePending`) | `SecretFolderStore` | **`qooViewer.pref.*` には置かない**(「初期設定に戻す」で黙って消えると記録が再開する)。保存データの書き出しには「環境設定」のカテゴリと一緒に入る(取り込みは足すだけ。→ [08](08-export-and-import.md#シークレットフォルダformatversion-7)) |
 | メタデータの下書き(ロックしていない値) | Application Support/qooMeta/drafts.json | `MetadataDraftStore` | 移行のときだけ読む。読めなかったファイルは隣に `drafts.unreadable-<日時>.json` の写しを残し(同じ中身の写しがあれば足さない)、元のファイルも残す(2026-12-16、段 10 ―― 規則の settings.json と同じ形。以前は写しへ移して元を無くしていた) |
 | スマートライブラリ(対象フォルダ・スマートコレクション・ピン留め) | UserDefaults(JSON、`qooViewer.smartLibrary.store`) | `SmartLibraryStore` | 保存データの書き出しに入る(2026-09-23。対象フォルダはパスだけ)。読めなかった JSON は鍵の名前に `.unreadable-<日時>` を付けた鍵へ写してから空で始める(2026-12-16、段 9 の I13 → 「UserDefaults のストア」) |
@@ -87,9 +87,8 @@
   またぐ処理は、`await` の前と後で保存が分かれる。ページ送りは 1 回ごとに保存する(デバウンスはメインで保存していた頃に画像の更新を
   遅らせないためのもので、保存はもうメインの外 ―― 1,000 回のページ送りでメインが書き込みの口に使う時間 0.0037 秒 → 0.0032 秒)。
 - 保存を待つのは、保存できたかを使う所(元を消す移行は失敗なら元を残す・表紙の分離の移行の済み印)と、終了
-  (`applicationWillTerminate` が `finishWritesBeforeTermination` で、終了の時に書く所(画面は `onFinishingWrites`。書きかけのメタデータ・タグ、コレクションの設定など)に
-  `Records.willFinishWritesNotification` で書かせてから、残った仕事と保存を待つ。終了の時に書く所は `NSApplication.willTerminateNotification`
-  を受けない ―― 保存を待つ AppDelegate より後に呼ばれ、書いた行の保存の予約が回らないまま終わる。2026-12-17 のレビュー)とテストだけ
+  (`applicationWillTerminate` の `finishWritesBeforeTermination`。確定した変更を書く仕事は、その前に済んでいる ―― docs/09「ウインドウと終了」。
+  終了の知らせを受けて書く所を作らない)とテストだけ
   (`waitForWrites()`。保存できたか、保存するものが無ければ true)。
 - `rekeyBooks` は移った先に渡した表のどれかで行があれば、どの表も動かさない(一緒に動く表のまとまりで決める。段 3 で表ごとから替えた
   ―― 以前の `LayoutStore` の 3 つの表の和と同じ)。フォルダの本のページの鍵も書き換え(行が自分の鍵の欄を書き換える ――
@@ -144,7 +143,7 @@
   古いときだけ日時を今に)・`totalBytes`・`trim`(上限を超えたら古いものから 8 割まで)・`imageSource`・`saveLatest`(同じ文書の保存は
   走っている間の最後の頼みにまとめて FileSystem の上で書く)・`subfolder`。
 - 口は同期で、**`FileSystem.run` の中から呼ぶ**。例外は、ストアを開く所だけ: 開く前の 3 つ ―― 起動の全削除の予約の実行(`QooViewerApp.performPendingStoreResetIfNeeded`)、`RecordStoreFiles.removeOrphanedAuxiliaryStoreFiles`、新しい版のストアかの確かめの `StoreSchemaGuard.storeHashes` ―― と、開けなかったときの 2 つ ―― 書けるかの確かめ `RecordStoreFiles.storeFolderCannotBeWritten`(出すダイアログを決める)と、消して作り直す前の `deleteStoreFiles`(ストアはこの後でないと開けず、開けないと画面を出せない ―― 要求 Q41、2026-12-17)。
-  それまでの例外(起動時の規則・下書き・コーパスの読み込み、表紙の分離の移行、本のキャッシュの置き場を作る所、終了の片付け)は、ファイルシステムの窓口の段 1(2026-12-17)でメインの外へ移した。使う所は読み終える・移し終えるのを待つ(規則 `MetadataRulesStore.waitUntilLoaded`・`isLoaded` ―― 規則の設定の窓は読み終えるまで待ちの表示、ホームのインスペクタのメタデータの欄は読み終えてから読み込み(それまで淡色)、読み終える前の規則の変更はストアが断る、下書き・コーパス `AppStores.launchPreparation`、表紙 `CollectionCoverExtractor.waitUntilPrepared`、キャッシュの置き場は最初に書くときに作る)。終了の片付けはメインの外で行い、メインは 10 秒まで待つ(過ぎたら予約を残して次の起動でやり直す ―― `QooViewerApp.cleanUpAtTermination`)。
+  それまでの例外(起動時の規則・下書き・コーパスの読み込み、表紙の分離の移行、本のキャッシュの置き場を作る所、終了の片付け)は、ファイルシステムの窓口の段 1(2026-12-17)でメインの外へ移した。使う所は読み終える・移し終えるのを待つ(規則 `MetadataRulesStore.waitUntilLoaded`・`isLoaded` ―― 規則の設定の窓は読み終えるまで待ちの表示、ホームのインスペクタのメタデータの欄は読み終えてから読み込み(それまで淡色)、読み終える前の規則の変更はストアが断る、下書き・コーパス `AppStores.launchPreparation`、表紙 `CollectionCoverExtractor.waitUntilPrepared`、キャッシュの置き場は最初に書くときに作る)。終了の片付けはメインの外で行い、メインは済むまで待つ(途中で落ちたら予約が残り、次の起動でやり直す ―― `QooViewerApp.cleanUpAtTermination`)。
   例外は `FileSystem.onCurrentThread` で包み、包まずにメインで呼ぶと Debug のアプリ(テストのホストの外)が止まる(`assert`。
   2026-12-17 ―― CI の起動の確かめ `scripts/ci/smoke-control-port.py` が Debug のアプリを動かすので、決まりの外れが CI で分かる。テストは
   窓口を直にメインから呼ぶので、テストのホストでは確かめない)。

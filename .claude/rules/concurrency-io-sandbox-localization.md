@@ -10,7 +10,7 @@ paths:
 - Silence `#ImplicitStrongCapture` by capturing `[weak x]` on the outer closure too, never by dropping the inner `weak`.
 - Blocking file I/O goes through `FileSystem.run`, never `Task.detached`, never on main, local volumes and the container included. Inside it `Task.isCancelled` is always false: check `Cancellation.isRequestedInCurrentScope`. A TaskLocal does not reach into it.
 - Places that may not respond: `FileSystem.each` / `read(at:)` / `ReadTurns` (docs/03). `nil` means "did not respond", never "missing": keep the last state, erase nothing. Background work passes `urgency: .soon`. No per-feature time limits.
-- One-at-a-time ordered work goes through `SerialWork`.
+- One-at-a-time ordered work goes through `SerialWork`; `counting: .save` when it writes a change the user confirmed.
 - Code that rebuilds a `MangaBook` carries `sourceFacts`; book-less writes take `BookRowAnchors` built on `FileSystem`.
 - Build URLs with `URL(filePath:)`; `URL(fileURLWithPath:)` without `isDirectory:` stats the path.
 

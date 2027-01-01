@@ -562,13 +562,10 @@ StackNest の本の API の基点 `http://127.0.0.1:<ポート>/api/v1/…` と�
   だけで理由が出なかった。ページごとに覚えるのは、見開きの相方や先読みのページが届いたことで、読めなかったページの理由を消さないため)。
   開くときに部品が返す `.cannotConnect` は「つながらない」(拒否、数 ms)と「応答しない」(部品の待ちの上限、実機で約 22 秒)を区別しないので、
   15 秒以上待ってからの失敗は「StackNest が応答しません」と言い換えます(`BookLoader.stackNestNotRespondingAfter`・`StackNestOpenError.notResponding`。
-  2026-10-24 の実機確認で、応答しない作り物に「起動していないか、同期の設定がオフです」と出た。部品が時間切れを別のコードで返すようになれば要らない)。終了(⌘Q)のときは、送っていない位置を最長 2 秒だけ待って
-  送ります(部品の `StackNestProgressRegistry.shared.flushAllBlocking`。送りはメインスレッドの外で走り、メインはそこで待つ)。最初の案は
-  部品 0.1.0 の `flushAll` と `.terminateLater` を使っていて、終了がメインキューの仕事の中から頼まれる(スライドショーの末尾の「終了」・
-  保存データの削除の後の終了・Debug の制御口の quit)と、メインキューが回らずに返事が来ないまま、アプリが終わらなくなりました(実測)。
-  その後しばらくはアプリ側の送り切り(`StackNestQuitFlush`)で避け、部品へ PR を出して 0.2.0 に入ったものに替えました(2026-10-19)。
-  ビューアの書き戻しの役は、作るときに登録簿を渡します(`ViewerViewModel(stackNestProgressRegistry:)`。アプリは `shared`、試験は
-  `ViewerHarness` が自分の登録簿を渡し、プロセスで 1 つの登録簿に試験の役を残さない)。
+  2026-10-24 の実機確認で、応答しない作り物に「起動していないか、同期の設定がオフです」と出た。部品が時間切れを別のコードで返すようになれば要らない)。終了のときは、送っていない位置を
+  今すぐ送らせ、送り終わりを待ちます(`RunningWorkRegistry.start` の `sendNow`。ほかの保存の待ちと同じ口 ―― [09](09-ui-and-windows.md)「ウインドウと終了」。
+  2027-01-01 までは部品の `flushAllBlocking` で最長 2 秒待っていた)。役は閉じないので、終了をやめた後も続きを送ります。応答しない StackNest への
+  要求は、部品の通信の時間切れで終わります。
 - **書き戻し**: StackNest へ位置を返すのは保存データではないので、記録を残さない本でも続けます。シークレット
   ウインドウでは送りません(`ViewerViewModel.recordingRule` → `writesBackToStackNest`)。
 - **ほかの機能の外**: コレクション(`CollectionStore.makePendingItem` が実ファイルの参照ファイルを断る ―― `isHandoffFile`)・本の書き出し

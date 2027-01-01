@@ -5,8 +5,9 @@
 ## User-started work that quitting would cut short is counted in RunningWorkRegistry
 - **User-started work that quitting would cut short is counted in `RunningWorkRegistry`** (2026-09-26): `applicationShouldTerminate`
   asks before quitting while anything is counted (file-browser operations incl. queued ones, book / cover / saved-data export, saved-data
-  import); the default button and Esc keep the app running. New long user-started work keeps the `Work` returned by `begin()` and calls its `end()`; tests never touch the
-  shared registry (`forCurrentProcess` is nil under tests). Destructive choices are never the default button, and a SwiftUI `.alert`
+  import); the default button and Esc keep the app running. The only entry is `RunningWorkRegistry.start` (2027-01-01; until then four entries counted
+  separately — a `SerialWork` flag, `saveLatest`, hand-written `begin()`/`end()` pairs and a StackNest-only list — and about 30 writes used none of them,
+  so a fix in one place did not reach the others, requirement Q54). `current` is nil under tests. Destructive choices are never the default button, and a SwiftUI `.alert`
   without a `role: .cancel` button gets an automatic no-op "Cancel" — give the safe choice that role (docs/09「その他の小さな約束」).
 ## File-browser operation questions and reports are the exception
   **File-browser operation questions and reports are the exception** (2026-10-24, user decision "match Finder"): conflicts, locked

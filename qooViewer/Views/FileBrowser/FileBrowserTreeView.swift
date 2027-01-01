@@ -1468,7 +1468,7 @@ struct FileBrowserTreeView: NSViewRepresentable {
                 guard let granted = urls?.first,
                       actions.preferences?.fileBrowserFeatureEnabled ?? true else { return }
                 let panelDirectory = panel.directoryURL
-                Task {
+                RunningWorkRegistry.start(.save) {
                     await actions.folderAccess?.add(url: granted)
                     // 許可の追加を待つ間にファイルブラウザ機能が切られていたら足さない(許可は機能のものではないので残す)。
                     guard actions.preferences?.fileBrowserFeatureEnabled ?? true else { return }

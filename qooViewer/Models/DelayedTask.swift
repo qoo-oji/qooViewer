@@ -94,6 +94,13 @@ final class SerialWork {
     private var entries: [(serial: Int, task: Task<Void, Never>)] = []
     @ObservationIgnored private var serial = 0
 
+    /// 並んだ仕事を、終了の前に待つ仕事として数えるか(`RunningWorkRegistry.start` の種類。並んでいる間も数える)。
+    private let counting: RunningWorkRegistry.Kind?
+
+    /// - Parameter counting: **確定した変更を書く列は `.save`**。次の起動でやり直せる仕事・画面のための仕事は nil。既定値を置かないのは、
+    ///   列を作る所が必ず決めるため(決め忘れると、終了で変更が黙って消える)。
+    init(counting: RunningWorkRegistry.Kind?) { self.counting = counting }
+
     var isEmpty: Bool { entries.isEmpty }
 
     /// 列の後ろに並べる。返す Task はその仕事が済むまで。取り消しても順は守り、`work` は呼ぶ(中で `Task.isCancelled` を見る)。
@@ -102,11 +109,12 @@ final class SerialWork {
         let previous = entries.last?.task
         serial += 1
         let mine = serial
-        let task = Task {
+        let run = { @MainActor @Sendable in
             await previous?.value
             await work()
-            entries.removeAll { $0.serial == mine }
+            self.entries.removeAll { $0.serial == mine }
         }
+        let task = counting.map { RunningWorkRegistry.start($0, run) } ?? Task { await run() }
         entries.append((mine, task))
         return task
     }

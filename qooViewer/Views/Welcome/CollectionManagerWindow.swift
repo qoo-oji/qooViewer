@@ -102,7 +102,7 @@ struct CollectionManagerWindow: View {
                     kind: .newCollection, initialName: "", isDuplicate: { collectionStore.hasCollectionNamed($0, in: group) },
                     autoFolder: .init(),
                     onCommit: { name, chosen in
-                        creating = Task {
+                        creating = RunningWorkRegistry.start(.save) {
                             let target = await CollectionBookAdding.create(
                                 .init(defaultName: "", books: [], fromShelf: false, fromDrop: false), name: name, autoFolder: chosen,
                                 in: group, preferences: preferences, folderAccess: folderAccess,

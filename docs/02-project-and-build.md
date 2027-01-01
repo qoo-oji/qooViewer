@@ -127,7 +127,7 @@ suite の数は 270、テストは約 3,000 です(ほかに計測が 17 組・3
 | `BookWindowSurfaceTests` / `BookWindowBehaviorTests` | **組み立てた本のウインドウ**(下の「画面を組み立てる試験」)―― 本の種類(フォルダ・書庫・章・StackNest・PDF・EPUB …)ごとに、サイドパネルの下段・ほかのモード・ツールバー・ページ一覧・題。章の追従、本を替える間に下段が消えないこと、パネルの隠し方、開けないファイル、シークレット |
 | `HomeSurfaceTests` | 組み立てたホーム ―― 3 つの機能の ON/OFF の 8 通りと途中の OFF、3 つの画面、ツリーのボリューム、インスペクタ、シークレット、小さいウインドウに収まること、本から戻ったときの位置 |
 | `ToolSurfaceTests` | 設定の全画面の項目の並び(**設定を足したらここも直す**)・面ごとの画面・選択肢の名前、道具のウインドウ、規則の画面の全項目、シートと吹き出し、1 冊の書き出しを最後まで、色・行き先のシート |
-| `TextEditingEndTests` | 焦点が入ったことが SwiftUI に伝わる前に欄を離れても、打った値を失わない。打ちかけのままウインドウを閉じる・アプリを終えるときも |
+| `TextEditingEndTests` | 焦点が入ったことが SwiftUI に伝わる前に欄を離れても、打った値を失わない。打ちかけのままウインドウを閉じると書き、アプリを終えると元の値が残る |
 | `SleepingDisplayWindowAnimationsTests` | ディスプレイが消えている間だけウインドウの動きを止め、点いたら戻す(消灯・点灯の知らせはテストが送る) |
 | `ViewerActionSurfaceTests` | 割り当てられる操作(`ViewerAction`)を本物のビューアで 1 つずつ動かした結果(**操作を足すと、結果を書くまでビルドが通らない**)、見開きの 1 ページずらしと右から左の向き |
 | `CoverOverrideControllerTests` / `SmallDecisionTableTests` | 表紙の指定・画像の指定・既定へ戻す・切り取るときに残す位置 / 新しいウインドウの種類、自動リネームの規則の並べ替え、規則を JSON で直す |
@@ -332,8 +332,8 @@ attach の最初に外します)。テストは `qooViewerTests/Support/Disposab
   (`StackNestSessions.useConfigurationForTesting(_:under:)`・`NetworkVolumeReading.treatAsRemoteForTesting`)。表そのものを差し替える口は
   作らない(並行して走るテストが混ざる)。
 - **テストが加わってはいけないアプリで 1 つの帳簿**は `forCurrentProcess`(テストでは nil)で載せる(`MemoryUsageRegistry`)。帳簿その
-  もののテストは自分のインスタンスを作る。部品の帳簿(StackNestViewerKit の `StackNestProgressRegistry.shared`)は、作るときに登録簿を
-  渡せる(部品 0.2.0)ので、引数で渡す(`ViewerViewModel(stackNestProgressRegistry:)`。試験は `ViewerHarness` の登録簿)。
+  もののテストは自分のインスタンスを作る。終了の前に待つ仕事の帳簿もテストでは nil で、数えるのを見るテストは
+  自分のものを差し込む(`RunningWorkRegistry.$current.withValue`)。
 
 **確認のアラート・パネルの先とビープ**もテストから通せます(2026-10-11)。`SheetScripting.$responder.withValue(ScriptedSheetResponder(replies: [...]))`
 の中で入口を叩くと、`WindowSheet` は出す代わりに順に答え(ボタンの番号・選んだ URL・キャンセル)を返し、出したもの(見出し・
@@ -379,7 +379,7 @@ CI(`xcode-27` も `macos-26` も 3 vCPU の仮想マシン。テストはスキ�
 - **応答しない場所と、見切るまでの時計は `Support/StallTesting.swift` で作る**(`FileSystem.$stalling` に差し込む)。止める場所を名指しし、
   30 秒は待たずに `passStallLimit()` で過ぎたことにします。**時計を進めるのは、狙った待ちに入ったのを確かめてから**: 止まっている
   読み取りが無ければ、そのとき預かっている時計をすべて進めるので、先に走る別の読み取りまで見切られます(2026-12-30)。
-  製品の待ちの関数に締め切りを渡すときも同じ値を渡します(`flushAllBlocking(timeout: TestPatience.condition)`)。
+  製品の待ちの関数に締め切りを渡すときも同じ値を渡します。
   待ち合わせる口があるならそちらが先です(`settle()`・`CollectionCoverExtractor.waitUntilIdle()`・`SmartLibraryCatalog.waitForPendingSaves()` など)。
 - **それでも `Task.sleep` / `Task.yield` を書くときは、その行か直前の行に理由の印 `// 待ち: …` を付ける。** 印の種類:
   - 起きないこと ―― 何も起きないのを確かめる間(負荷が高いと誤って通ることはあっても、誤って落ちはしない)

@@ -634,7 +634,7 @@ struct HomeInspectorMetadataSection: View {
         // 欄を確定するたびにメインでブックマークの作成と stat が走った(2026-10-11 の規約監査)。繋がっていないボリュームの本には触らない。
         let url = targetSourceURL
         if metadataStore.metadata(forBookID: bookID) != nil, !FileSystem.volumes().isOnDisconnectedVolume(url) {
-            Task { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
+            RunningWorkRegistry.start(.save) { [metadataStore] in await metadataStore.fillMissingLocators(for: [bookID]) }
         }
         if narrowsEditsAfterUnlock {
             MetadataWorkspace.narrowEditsAfterUnlock(bookID: bookID, values: values, written: state, store: metadataStore)

@@ -61,22 +61,6 @@ struct RecordsFaultTests {
 
     // MARK: - 2026-12-17 のレビューの直し(計画 .claude/plans/review-fixes-2026-12-17.md)
 
-    @Test("終了の前の知らせを受けて書いた行も、保存を待ってから終わる(インスペクタの書きかけのメタデータ)")
-    func writesMadeOnTheTerminationNoticeAreSaved() throws {
-        let store = try DisposableStore("records-finish-writes")
-        do {
-            let records = Records(container: try store.openCurrent())
-            let center = NotificationCenter()
-            let token = center.addObserver(forName: Records.willFinishWritesNotification, object: records, queue: nil) { _ in
-                MainActor.assumeIsolated { _ = records.insert(ReadingStateRow(bookID: "/books/a", lastPageIndex: 7)) }
-            }
-            defer { center.removeObserver(token) }
-            #expect(records.finishWritesBeforeTermination(center: center))
-        }
-        let records = Records(container: try store.openCurrent())
-        #expect(records.rows(ReadingStateRow.self, bookID: "/books/a").first?.row.lastPageIndex == 7)
-    }
-
     @Test("本ごとの 3 つの一覧の移行は、表を読めなかった回と保存できなかった回は元を消さず、次の起動で移す")
     func bookListMigrationKeepsItsSourcesUntilSaved() async throws {
         let store = try DisposableStore("records-book-list-migration")

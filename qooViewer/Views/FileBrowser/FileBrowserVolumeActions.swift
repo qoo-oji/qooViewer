@@ -37,7 +37,7 @@ extension FileBrowserActions {
         // qooViewer の作業(ファイルブラウザのコピー・移動・圧縮、書き出し、保存データの読み込み)が走っている・並んでいる間は断る。
         // どのボリュームを触っているかは数えていないので、どれか 1 つでも走っていれば断る(コピーの途中で外すと、写しが中途半端に
         // 残る ―― 2026-10-25 のレビュー)。
-        if RunningWorkRegistry.forCurrentProcess?.hasRunningWork == true || state.operations.isBusy {
+        if RunningWorkRegistry.current?.isRunning(.operation) == true || state.operations.isBusy {
             return state.operations.showProblem(
                 title: locale.text("“%@” can’t be unmounted while qooViewer is working on files.", name),
                 message: locale.text("Try again after the work finishes.")

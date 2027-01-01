@@ -651,25 +651,27 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // (ViewerViewModel.wideImageAspectRatios)は既に、ピクセルデコードを伴わない
         // PageLoader.pageSize(at:)(フォーマットのヘッダーだけを読む)へ置き換え済みで、
         // この編集ウインドウ側だけが古いままだった。同じ方式に揃える。
-        let keySet = Set(readable)
-        var result: [String: Bool] = [:]
-        for row in rows where keySet.contains(row.pageKey) {
-            guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
-            result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
-        }
-        let wideness = result
-        // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
-        guard follower.current == bookID else { return }
-        let states = LayoutAutoCalculator.states(
-            setting: pageKey, to: state, in: readable, scope: scope,
-            isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
-        )
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
-        // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
-        // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
-        refreshEffectiveIndices()
-        layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
+        await RunningWorkRegistry.start(.save) { [self] in
+            let keySet = Set(readable)
+            var result: [String: Bool] = [:]
+            for row in rows where keySet.contains(row.pageKey) {
+                guard let size = await pageLoader?.pageSize(at: row.rawIndex) else { continue }
+                result[row.pageKey] = preferences.treatsAsSinglePage(width: size.width, height: size.height)
+            }
+            let wideness = result
+            // 調べている間に本が移っていたら書かない(この画面の本とページの鍵は元のパスのもの。画面は移った先で作り直される)。
+            guard follower.current == bookID else { return }
+            let states = LayoutAutoCalculator.states(
+                setting: pageKey, to: state, in: readable, scope: scope,
+                isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
+            )
+            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
+            layoutStore.setPageLayoutStates(for: book, states, recording: recording)
+            // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
+            // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
+            refreshEffectiveIndices()
+            layoutStore.noteEditedPage(pageKey, ofBookID: bookID)
+        }.value
     }
 
     /// 4.2節の「レイアウト」ドロップダウンで「レイアウトなし」に戻した場合。伝播範囲の選択は

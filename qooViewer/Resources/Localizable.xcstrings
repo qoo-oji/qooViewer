@@ -35242,6 +35242,38 @@
         }
       }
     },
+    "Quit without waiting for changes to be saved?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit without waiting for changes to be saved?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更の保存を待たずに終了しますか?"
+          }
+        }
+      }
+    },
+    "Changes are still being saved. qooViewer quits by itself when they’re saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changes are still being saved. qooViewer quits by itself when they’re saved."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "変更を保存しています。保存が終わると、自動で終了します。"
+          }
+        }
+      }
+    },
     "Close this window and all of its tabs?" : {
       "localizations" : {
         "en" : {

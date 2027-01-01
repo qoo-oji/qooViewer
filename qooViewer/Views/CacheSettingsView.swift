@@ -206,7 +206,7 @@ struct CacheSettingsView: View {
                     .monospacedDigit()
                 Button("Delete", role: .destructive) {
                     usage.wrappedValue.isDeleting = true
-                    Task {
+                    RunningWorkRegistry.start(.save) {
                         // removeAll()の完了を待ってから測り直すので、CacheSettingsView.bodyのような読み直しは要らない。
                         await removeAll()
                         usage.wrappedValue.isDeleting = false

@@ -327,10 +327,10 @@ final class AppStores: ObservableObject {
             metadataStore: metadataStore, collectionStore: collectionStore, records: records
         )
         // 別のボリュームへ移した本は、元を消してから付け替えが済むまで記録したパスにもブックマークの先にも無い。その間は履歴の行を消さない。
-        recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.forCurrentProcess] in
-            guard work?.hasRunningWork == true || !bookRecordRelocator.pending.isEmpty else { return nil }
+        recentFiles.pendingMoves = { [bookRecordRelocator, work = RunningWorkRegistry.current] in
+            guard work?.isRunning(.operation) == true || !bookRecordRelocator.pending.isEmpty else { return nil }
             return Task {
-                await work?.waitUntilIdle()
+                await work?.waitUntilIdle(.operation)
                 await bookRecordRelocator.pending.settle()
             }
         }

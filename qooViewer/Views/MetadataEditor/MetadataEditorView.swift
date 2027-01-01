@@ -169,7 +169,7 @@ final class MetadataEditorModel {
     /// 走っている実在の確かめ(一部の確かめは、前の確かめの後に並ぶ)。全冊の確かめと `close` は、**全部**を取り消す(2026-10-04 のレビューの R4-4 ――
     /// 以前は最後の 1 つだけを持ち、一部の確かめが全冊の確かめを待つ間にそれと入れ替わったので、後の全冊の確かめ・閉じたときの
     /// 取り消しが前の全冊の確かめに届かず、閉じた後も付け替えまで進み、新しい確かめより後に終わると古い灰色で上書きした)。
-    @ObservationIgnored let existenceChecks = SerialWork()
+    @ObservationIgnored let existenceChecks = SerialWork(counting: nil)
     /// アプリの中の変更の知らせの出どころ(テストは自分の箱を渡す ―― FileSystemChangeCenter の型コメント)。
     @ObservationIgnored private let fileSystemChanges: FileSystemChangeCenter
     /// 規則の窓へ一覧の名前を渡す置き場(`publishNamesForRules`。既定はアプリで 1 つの `shared`。テストは自分のものを渡す ――
@@ -989,7 +989,7 @@ struct MetadataBookTableView: View {
     /// 確かめを通らないので書き換わった)。以前は SwiftUI の `.alert(item:)` で出していたが、実物では出なかった(同じ組み立ての
     /// 小さな再現では出たので、何が止めているかは分かっていない)。表の書き換え(AppKit)から続く確かめなので、AppKit で出す。
     private func applySeriesName(_ name: String, to ids: Set<String>) {
-        Task { @MainActor in
+        RunningWorkRegistry.start(.save) {
             let preview = await workspace.previewSetSeries(name, for: ids)
             guard preview.others > 0 else { return workspace.setSeries(name, for: ids) }
             let alert = NSAlert(

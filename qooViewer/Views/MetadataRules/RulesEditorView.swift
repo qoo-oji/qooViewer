@@ -1415,7 +1415,7 @@ struct DiffPane: View {
                         // 中身はここ(メイン)で作り、書き込みは`FileItems.place` で置く(FileSystem の上で。計画 fs-commonization の表 2 の 14 ――
                         // 以前は選んだ場所へ直に書き、置いたことを知らせなかった)。
                         let data = editing.settings.changes.data(half)
-                        Task { @MainActor in
+                        RunningWorkRegistry.start(.operation) {
                             do {
                                 try await FileItems.shared.place(data, at: url)
                                 message = "Written".ui

@@ -30,11 +30,6 @@ extension CollectionStore {
         static func canonical(_ url: URL) async -> AutoFolder {
             await FileSystem.read(at: url) { canonicalBlocking(url, access: $0) } ?? AutoFolder(url: url)
         }
-
-        /// アプリの終了で使う `canonical(_:)`(この後はメインの Task が走らないので、その場で待つ)。
-        @MainActor static func canonicalAtTermination(_ url: URL) -> AutoFolder {
-            FileSystem.waitAtTermination { canonicalBlocking(url, access: $0) } ?? AutoFolder(url: url)
-        }
     }
 
     /// 同期しているコレクションへ手で本を足そうとしたときの知らせ(`CollectionRow.isSynced`)。

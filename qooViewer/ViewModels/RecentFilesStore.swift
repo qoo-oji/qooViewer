@@ -182,7 +182,7 @@ final class RecentFilesStore: ObservableObject {
     }
 
     /// 頼まれた `recordInBackground` の列。
-    let pendingRecords = SerialWork()
+    let pendingRecords = SerialWork(counting: .save)
 
     /// 履歴の項目を実際に開くためのURLを解決する。**ここでだけ**セキュリティスコープ付き
     /// ブックマークの解決(重いディスクI/O)を行う。一覧の表示からは絶対に呼ばないこと。
