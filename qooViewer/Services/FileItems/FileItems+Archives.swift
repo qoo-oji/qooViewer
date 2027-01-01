@@ -28,7 +28,7 @@ extension FileItems {
                 zip, placing, from: first, written: .zip(entryCount: sources.count), environment: environment, access: access
             )
         }
-        changeObserver?(FileSystemChange(created: [receipt.destination]))
+        report(FileSystemChange(created: [receipt.destination]))
         return receipt
     }
 
@@ -107,7 +107,7 @@ extension FileItems {
         if outcome.receipts.isEmpty, !outcome.wasCancelled, outcome.failures.count == archives.count, let firstError {
             throw firstError
         }
-        changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination)))
+        report(FileSystemChange(created: outcome.receipts.map(\.destination)))
         return outcome
     }
 }

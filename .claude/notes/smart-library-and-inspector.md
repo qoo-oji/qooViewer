@@ -58,8 +58,8 @@ selection) shows it centered if it is not fully visible** (page list panel, side
 Edit Metadata — 2026-11-29); lists that follow the reader (page list panel, side panel pages mode and book contents, the side panel folder browser's book row) keep the
 current page / book row centered on every page turn and next/previous book — clamped (`offsetToReveal(mode: .keepCentered)`), so nothing scrolls
 until the row reaches the middle (user decision; an earlier report against "scrolls from the first page turn" was about `anchor: .center`);
-exceptions: a click in the list itself (0.5 s, `PanelListScrollTracker.noteClick` / `noteBookOpenedFromList`), a change of the list's content only
-(`pages` / `entries`) and, for the folder browser's book row, once the user scrolls (`consumeUserScroll` → `userDidScroll`) use
+exceptions: a click in the list itself (until another row is revealed, `PanelListScrollTracker.noteClick` / `noteBookOpenedFromList`), a change of the list's content only
+(`pages` / `entries`) and, for the folder browser's book row, once the user scrolls (`onScrollPhaseChange` `.interacting` → `userDidScroll`) use
 "center if hidden"; arrow keys in other lists keep the minimal scroll. New lists follow this; the Debug port's
 `scrollProbe` reads where the marked item ends up. A new Home list must do the same, and a SwiftUI one must be given its starting offset when it is
 built (the first geometry report arrives before `onAppear` and is saved, so a list that starts at 0 and scrolls later loses the saved offset).

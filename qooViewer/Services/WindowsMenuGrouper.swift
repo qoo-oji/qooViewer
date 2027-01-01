@@ -15,8 +15,8 @@ import AppKit
 /// 寄せ直すのは次の 2 つの契機で、望む並びと同じなら何もしない(項目の差し替えをしない):
 /// - 一覧の項目が変わった(AppKit が字順に入れ直した)。AppKit の入れ直しが終わってから寄せるよう、1 回ランループを跨ぐ
 /// - イベントを 1 つ処理し終えた(`NSApplication.didUpdateNotification`)。タブの結合・切り離し・並べ替えは項目の変化として
-///   届かないので、こちらで拾う。比べるのは項目 20 個ほどの並びだけ。マウスの移動・スクロールのような続けざまのイベントの後は
-///   見ない(`continuousEventTypes`)
+///   届かないので、こちらで拾う。比べるのは項目 20 個ほどの並びだけ。`NSWindowTabGroup.windows` の KVO では足りない
+///   (2027-01-01 に macOS 27.3 で、アプリから並べ替えれば届くが、マウスで並べ替えた後はメニューが古い並びのままだった)
 ///
 /// ■ 触らないもの
 /// - メニューバーのメニューが開いている間(`MenuBarMenuGate.isTracking`)。開いている最中の項目の差し替えは macOS 26 で
@@ -30,27 +30,12 @@ final class WindowsMenuGrouper {
     private let tokens = NotificationObserverTokens()
     /// 寄せ直しの最中(自分の差し替えで届く項目の通知を無視する)。
     private var isReordering = false
-    /// 項目の通知からの寄せ直しを予約済みか(AppKit の入れ直しは項目ごとに通知が来るので、1 回にまとめる)。
+    /// 項目の知らせからの寄せ直し(AppKit の入れ直しは項目ごとに通知が来るので、1 回にまとめる)。
     private let regroupRequest = CoalescedWork()
 
     private init() {
         let center = NotificationCenter.default
-        tokens.add(center.onMain(NSApplication.didUpdateNotification) { [weak self] _ in
-            // 続けざまに届くイベント(マウスの移動・ドラッグの途中・スクロール・ピンチなど)の後では確かめない(2026-10-05 の
-            // 効率の監査 C11。以前はイベント 1 つごとに一覧の項目を取り出して並べ直しの要否を求めていた)。タブの結合・切り離し・
-            // 並べ替えは、マウスを離したとき・メニューやキーの操作で終わるので、その後のイベントで拾える。
-            // ただしドラッグで結合・切り離したタブは、AppKit のドラッグの中で終わり、最後のイベントがドラッグのまま届きうる
-            // (その後マウスを動かすだけでは拾えず、次にクリックした「ウインドウ」メニューが古い並びで開いた ―― 2026-10-05 の
-            // コードレビュー)。続けざまのイベントの後は、少し後に 1 回だけ確かめる(`WindowsMenuGrouper.init`)。
-            if let type = NSApp.currentEvent?.type, Self.continuousEventTypes.contains(type) {
-                // 続けざまのイベントの後の確かめ。間隔を空けて 1 回だけ(イベント 1 つごとには確かめない)。
-                if let self {
-                    deferredCheck.schedule(after: .milliseconds(250)) { [weak self] in self?.regroupIfNeeded() }
-                }
-                return
-            }
-            self?.regroupIfNeeded()
-        })
+        tokens.add(center.onMain(NSApplication.didUpdateNotification) { [weak self] _ in self?.regroupIfNeeded() })
         for name in [NSMenu.didAddItemNotification, NSMenu.didRemoveItemNotification] {
             tokens.add(center.onMain(name) { [weak self] notification in
                 guard let self, !self.isReordering, let menu = notification.object as? NSMenu,
@@ -60,14 +45,6 @@ final class WindowsMenuGrouper {
             })
         }
     }
-
-    /// 続けざまに届くイベント(この後では寄せ直しを確かめない)。
-    private static let continuousEventTypes: Set<NSEvent.EventType> = [
-        .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
-        .magnify, .rotate, .swipe, .gesture, .pressure, .mouseEntered, .mouseExited, .cursorUpdate
-    ]
-
-    private let deferredCheck = CoalescedWork()
 
     private func regroupIfNeeded() {
         guard !isReordering, !MenuBarMenuGate.shared.isTracking, let menu = NSApp.windowsMenu else { return }

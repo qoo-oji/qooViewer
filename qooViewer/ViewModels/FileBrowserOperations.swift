@@ -708,7 +708,7 @@ final class FileBrowserOperations: ObservableObject {
         return urls.allSatisfy { FileBrowserState.id(for: $0.deletingLastPathComponent()) == id } ? folder : nil
     }
 
-    /// 帯へ繋ぐ進捗の受け口。**最新の 1 件だけを、間を空けてメインアクターへ渡す**(`ProgressRelay`。2026-09-15 の実機検証)。
+    /// 帯へ繋ぐ進捗の受け口。**最新の 1 件だけを、画面の更新に合わせてメインアクターへ渡す**(`ProgressRelay`。2026-09-15 の実機検証)。
     /// 以前は報告ごとに `Task { @MainActor }` を作っていたので、小さなファイルが多い移動(項目ごとに始まり・最初のバイト・終わりを間引かずに
     /// 報告する ―― 4000 件で約 1 万回)でメインが報告の列に追いつかず、帯のバーが実際より大きく遅れた(件数 20% のときバー 7%)。
     /// 作った Task どうしの順番も保証されないので、古い値が新しい値を上書きしうる。
@@ -717,7 +717,7 @@ final class FileBrowserOperations: ObservableObject {
         return ProgressSink { [weak self] progress in
             relay.push(progress) { [weak self] latest in
                 // - Parameter relay: 報告を運んだ中継。**最初に届けた帯の操作に結び付け、別の操作の帯へは入れない**(2026-09-15 の 4 回目の監査)。
-                //   中継は 50ms 空けて渡すので、終わった操作の最後の報告が、すぐ後に始まった次の操作の帯へ入り、その数字を上書きしえた。
+                //   中継は次の画面の更新を待って渡すので、終わった操作の最後の報告が、すぐ後に始まった次の操作の帯へ入り、その数字を上書きしえた。
                 if let self {
                     // 前段の帯(「準備しています…」)は進み具合を受けない ―― 前の操作の最後の報告が、次の操作の前段の帯に入らないように(コードレビュー)。
                     guard var pending = pendingActivity, pending.id != preparingActivityID else { return }
@@ -977,20 +977,22 @@ final class FileBrowserOperations: ObservableObject {
 
 /// 進捗の帯に出す 1 本の操作。
 /// 進捗の受け口(どのスレッドからでも呼ばれる)から、メインアクターへ**最新の 1 件だけ**を渡す箱。
-/// 渡しに行く Task は同時に 1 つだけなので、値は必ず新しい順に届き、メインの仕事は報告の数ではなく間隔で決まる。
+/// 渡しに行く Task は同時に 1 つだけなので、値は必ず新しい順に届き、メインの仕事は報告の数ではなく画面の更新の数で決まる
+/// (メインの周回ごとに渡すと、2.4 秒に 12,000 件の報告でメインを 1.4 秒使った。画面の更新ごとなら 0.5 秒。2027-01-01 の実測、Debug)。
 nonisolated final class ProgressRelay: @unchecked Sendable {
-    /// 渡す間隔。帯の更新はこれで足りる(ProgressTracker の間引きと同じ桁)。
-    static let interval: Duration = .milliseconds(50)
-
     /// 届け先の帯の操作(`FileBrowserOperations.progressSink`)。メインアクターだけが読み書きする。
     @MainActor var activityID: UUID?
 
     private let latest = Mutex<FileOperationProgress?>(nil)
     private let delivery = CoalescedWork()
+    private let moment: CoalescedWork.Moment
+
+    /// - Parameter moment: テストは画面に頼らない(眠っていると来ない)ように `.nextTurn` を渡す。
+    init(at moment: CoalescedWork.Moment = .nextFrame) { self.moment = moment }
 
     func push(_ progress: FileOperationProgress, deliver: @escaping @MainActor @Sendable (FileOperationProgress) -> Void) {
         latest.withLock { $0 = progress }
-        delivery.schedule(after: Self.interval) {
+        delivery.schedule(at: moment) {
             if let value = self.latest.withLock({ $0.take() }) { deliver(value) }
         }
     }

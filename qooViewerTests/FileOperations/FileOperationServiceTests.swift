@@ -474,7 +474,7 @@ struct FileOperationServiceTests {
         try Data(count: 32 * 1024 * 1024).write(to: source)
         let original = try write("healthy", to: "cancel/dst/big.bin")
         let cancellation = Cancellation()
-        // 最初のバイトが届いたら中止する(ProgressTracker は項目の最初のバイトを間引かない)。
+        // 最初のバイトが届いたら中止する。
         let options = TransferOptions(
             conflictPolicy: .replace,
             progress: ProgressSink { if $0.completedBytes > 0 { cancellation.request() } },

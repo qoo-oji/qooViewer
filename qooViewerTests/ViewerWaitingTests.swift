@@ -78,7 +78,8 @@ struct ViewerWaitingTests {
         let viewer = await harness.openInWindow(try await harness.makeBook(pageCount: 12))
         #expect(viewer.currentImages.count == 2)
         var visited: [Int] = []
-        let observation = viewer.$currentIndex.dropFirst().sink { visited.append($0) }
+        // 同じ番号の入れ直しは数えない(並んで走る別のテストの「全部の本が対象」のレイアウトの知らせでも、今の位置へ置き直す)。
+        let observation = viewer.$currentIndex.removeDuplicates().dropFirst().sink { visited.append($0) }
         defer { observation.cancel() }
 
         // キーを続けて押した形(待ち行列に 2・4・6 が積まれる)。

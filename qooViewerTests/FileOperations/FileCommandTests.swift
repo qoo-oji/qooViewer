@@ -683,7 +683,7 @@ struct FileCommandsTests {
     @Test("進捗の中継は最新の値だけを、新しい順にメインアクターへ渡す")
     func progressRelayDeliversOnlyTheLatestInOrder() async throws {
         // 実機検証: 報告ごとに Task を作っていたので、メインが追いつかず帯のバーが遅れ、順番も保証されなかった。
-        let relay = ProgressRelay()
+        let relay = ProgressRelay(at: .nextTurn)
         let delivered = DeliveredLog()
         DispatchQueue.concurrentPerform(iterations: 1) { _ in
             for index in 1...5000 {

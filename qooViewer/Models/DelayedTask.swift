@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import Synchronization
@@ -52,22 +53,51 @@ extension Array {
     }
 }
 
-/// 何度頼まれても、まとめて 1 回だけ行う(既定は次のメインの周回。`delay` を渡せば、最初に頼まれてからその間を置いて)。どのスレッド
-/// からでも頼める。行うのは最初に頼んだときの `work`(その時点の状態を読む)。印は `work` の前に下ろすので、その間に頼まれたぶんは
-/// もう 1 回になる。
+/// 何度頼まれても、まとめて 1 回だけ行う(次のメインの周回か、次の画面の更新で)。どのスレッドからでも頼める。行うのは最初に
+/// 頼んだときの `work`(その時点の状態を読む)。印は `work` の前に下ろすので、その間に頼まれたぶんはもう 1 回になる。
 nonisolated final class CoalescedWork: Sendable {
+    /// いつ行うか。
+    enum Moment {
+        case nextTurn
+        /// 画面が描き直されるとき。続けざまに変わる値を見せるためのもの(それより細かく渡しても見えない)。画面が眠っている間は来ない。
+        case nextFrame
+    }
+
     private let isScheduled = Mutex(false)
 
-    func schedule(after delay: Duration = .zero, _ work: @escaping @MainActor () async -> Void) {
+    func schedule(at moment: Moment = .nextTurn, _ work: @escaping @MainActor () async -> Void) {
         let wasScheduled = isScheduled.withLock { value in
             defer { value = true }
             return value
         }
         guard !wasScheduled else { return }
-        Task.after(delay) {
+        Task { @MainActor in
+            if moment == .nextFrame { await ScreenFrame.next() }
             self.isScheduled.withLock { $0 = false }
             await work()
         }
+    }
+}
+
+/// 次の画面の更新を待つ(`CoalescedWork.Moment.nextFrame`)。
+@MainActor
+private final class ScreenFrame: NSObject {
+    private let continuation: CheckedContinuation<Void, Never>
+
+    private init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+
+    /// 画面が無ければ待たない。
+    static func next() async {
+        guard let screen = NSScreen.main else { return }
+        await withCheckedContinuation { continuation in
+            // `CADisplayLink` は、止めるまで相手を持ち続ける。
+            screen.displayLink(target: ScreenFrame(continuation), selector: #selector(fire)).add(to: .main, forMode: .common)
+        }
+    }
+
+    @objc private func fire(_ link: CADisplayLink) {
+        link.invalidate()
+        continuation.resume()
     }
 }
 

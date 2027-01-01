@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import Synchronization
 import Testing
 
 @testable import qooViewer
@@ -137,6 +138,30 @@ struct FileSystemChangeTests {
     }
 
     // MARK: エンジン
+
+    @Test("一括リネームとその取り消しは、1 件ずつ変えても、起きた順のまま終わりに 1 回だけ知らせる")
+    func bulkRenameReportsOnce() async throws {
+        let temporary = try TemporaryDirectory("fs-change-bulk")
+        let root = try temporary.directory("root")
+        let items = try (0..<5).map { index in
+            let url = root.appendingPathComponent("a\(index).txt")
+            try Data("a".utf8).write(to: url)
+            return url
+        }
+        let received = Mutex<[FileSystemChange]>([])
+        let service = FileItems(changeObserver: { change in received.withLock { $0.append(change) } })
+        let command = BulkRenameFileCommand(
+            renames: items.enumerated().map { (item: $1, newName: "b\($0).txt") }, fileOps: service)
+
+        _ = try await command.execute(in: nil)
+        #expect(received.withLock { $0.map { $0.relocations.map(\.to.lastPathComponent) } } == [(0..<5).map { "b\($0).txt" }])
+        _ = try await command.undo(in: FileCommandContext())
+        #expect(received.withLock { $0.count } == 2)
+        #expect(received.withLock { $0.last?.relocations.count } == 5)
+        // まとめの外では、その場で知らせる。
+        _ = try await service.rename(items[0], to: "c.txt")
+        #expect(received.withLock { $0.count } == 3)
+    }
 
     @Test("エンジンは、済んだ操作を種類ごとに知らせる(作った・移した・名前を変えた・ゴミ箱へ送った・戻した)")
     func serviceReportsEveryKindOfChange() async throws {

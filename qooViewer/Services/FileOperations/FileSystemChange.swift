@@ -218,16 +218,14 @@ nonisolated struct FileSystemChange: Sendable, Equatable {
 
 /// `FileSystemChange` を配る(アプリで 1 つ。`shared`)。
 ///
-/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。続けて届いた知らせは**起きた順のまま 1 つにまとめ**、
-/// 少し間を置いてメインアクターで配る(一括リネームは 1 件ごとに届く)。操作を終えた側は `flush()` で待たずに配れる。
+/// 出す側はどのスレッドからでも `report` する(`FileItems` は actor)。同じ周回に届いた知らせは**起きた順のまま 1 つにまとめ**、
+/// 次のメインの周回で配る。操作を終えた側は `flush()` で待たずに配れる。1 件ずつ変える繰り返し(一括リネーム・自動リネーム)は、
+/// 出す側が終わりに 1 回にまとめる(`FileItems.reportingOnce`)。
 ///
 /// **テストは自分の箱を作って渡す**(`FileBrowserState` / `SidePanelBrowserState` は、テストの中では既定で自分だけの箱を持つ)。
 /// `shared` を使うと、並んで走る別のテストの操作で一覧が読み直される。
 nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     static let shared = FileSystemChangeCenter()
-
-    /// まとめる間隔。人の目には即時で、一括リネームの数千件が 1 回になる。
-    static let coalescingInterval: Duration = .milliseconds(80)
 
     private let pending = Mutex(FileSystemChange())
     private let delivery = CoalescedWork()
@@ -246,7 +244,7 @@ nonisolated final class FileSystemChangeCenter: @unchecked Sendable {
     func report(_ change: FileSystemChange) {
         guard !change.isEmpty else { return }
         pending.withLock { $0.merge(change) }
-        delivery.schedule(after: Self.coalescingInterval) { self.flush() }
+        delivery.schedule { self.flush() }
     }
 
     /// 溜まっている知らせを今すぐ配る(操作を終えた直後。テストもこれで待たずに確かめる)。

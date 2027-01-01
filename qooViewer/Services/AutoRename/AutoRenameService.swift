@@ -335,65 +335,67 @@ final class AutoRenameService: ObservableObject {
     func restore(entryIDs: Set<UUID>) async -> String? {
         let currentLocale = locale()
         return await RunningWorkRegistry.start(.operation) { [self] in
-            var firstProblem: String?
-            for entry in log.entries where entryIDs.contains(entry.id) {
-                guard case .renamed(let newName) = entry.outcome else { continue }
-                guard !preferences.fileBrowserReadOnly else {
-                    return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+            await fileOps.reportingOnce {
+                var firstProblem: String?
+                for entry in log.entries where entryIDs.contains(entry.id) {
+                    guard case .renamed(let newName) = entry.outcome else { continue }
+                    guard !preferences.fileBrowserReadOnly else {
+                        return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+                    }
+                    // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
+                    let current = URL(filePath: entry.folderPath + "/" + newName)
+                    let originalPath = entry.folderPath + "/" + entry.originalName
+                    // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
+                    // 飛ばす・ファイルブラウザの名前の変更が断る(`FileItems.changeRefusal`)のと同じ決まりで、
+                    // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
+                    // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
+                    // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
+                    //
+                    // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
+                    // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
+                    // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
+                    let identity = entry.identity
+                    // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
+                    let matches = await FileSystem.read(at: current) { access in FileIdentity.matches(current, identity, access: access) }
+                    guard let matches else {
+                        firstProblem = firstProblem ?? BookOpenFailure.timedOut.toast(name: newName, locale: currentLocale)
+                        continue
+                    }
+                    guard matches else {
+                        firstProblem = firstProblem ?? currentLocale.text(
+                            "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
+                        )
+                        continue
+                    }
+                    // 待つ間に読み取り専用へ切り替わったら、残りは戻さない(上の確かめと同じ答え)。
+                    guard !preferences.fileBrowserReadOnly else {
+                        return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
+                    }
+                    if FileItems.overlaps(
+                        URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
+                        anyOf: fileOps.environment.openBookPaths().map { PlaceKey.spelling(of: $0) }
+                    ) {
+                        firstProblem = firstProblem ?? currentLocale.text(
+                            "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
+                        )
+                        continue
+                    }
+                    // 先に除外してから戻す(戻した瞬間の FSEvents でまた変えないように)。
+                    store.exclude(path: originalPath)
+                    recentlyRenamed[current.path] = Date()
+                    recentlyRenamed[originalPath] = Date()
+                    do {
+                        _ = try await fileOps.rename(current, to: entry.originalName, keepsNameExactly: true)
+                        var restored = entry
+                        restored.outcome = .restored(fromName: newName)
+                        restored.date = Date()
+                        log.replace(restored)
+                    } catch {
+                        firstProblem = firstProblem ?? error.localizedDescription
+                    }
                 }
-                // パスから作るだけ(`URL(fileURLWithPath:)` は向きを渡さないとパスを lstat する。2026-10-11 の規約監査)。
-                let current = URL(filePath: entry.folderPath + "/" + newName)
-                let originalPath = entry.folderPath + "/" + entry.originalName
-                // **ビューアで開いている本(それを含むフォルダ・その中の項目)は戻さない**(2026-10-04 の監査 TW-16)。自動の改名が開いている本を
-                // 飛ばす・ファイルブラウザの名前の変更が断る(`FileItems.changeRefusal`)のと同じ決まりで、
-                // 以前はここだけ素通しだった ―― 開いたまま名前が変わり、フォルダの本ならページのパスが切れた。規則は開いている本との照合の
-                // 共通のもの(`FileItems.overlaps`)、パスの書き方は自動の改名と同じ `PlaceKey.spelling(of:)` で揃える。項目ごとに、
-                // 戻す直前の一覧で見る(前の項目を戻す間に開かれた本も当たる)。
-                //
-                // 照合は**実体の確かめ(`matches`)の await の後、名前を変える直前**(2026-10-04 のレビュー R3-3。以前は確かめの前に照合していたので、
-                // `FileSystem` を待つ間に別のウインドウで開いた本を戻していた)。ここから `fileOps.rename` までは await を挟まない(`rename` の中の
-                // FileSystem を待つ間に開かれたぶんは、ファイルブラウザの名前の変更と同じく防げない)。
-                let identity = entry.identity
-                // 名前を変えた後に同じパスへ別の項目が来ていたら触らない(ファイルブラウザの取り消しと同じ考え方)。
-                let matches = await FileSystem.read(at: current) { access in FileIdentity.matches(current, identity, access: access) }
-                guard let matches else {
-                    firstProblem = firstProblem ?? BookOpenFailure.timedOut.toast(name: newName, locale: currentLocale)
-                    continue
-                }
-                guard matches else {
-                    firstProblem = firstProblem ?? currentLocale.text(
-                        "“%@” couldn’t be restored because it was moved, renamed or replaced.", newName
-                    )
-                    continue
-                }
-                // 待つ間に読み取り専用へ切り替わったら、残りは戻さない(上の確かめと同じ答え)。
-                guard !preferences.fileBrowserReadOnly else {
-                    return currentLocale.text("Original names can’t be restored while the file browser is in read-only mode.")
-                }
-                if FileItems.overlaps(
-                    URL(fileURLWithPath: PlaceKey.spelling(of: current.path), isDirectory: false),
-                    anyOf: fileOps.environment.openBookPaths().map { PlaceKey.spelling(of: $0) }
-                ) {
-                    firstProblem = firstProblem ?? currentLocale.text(
-                        "“%@” is open in qooViewer, so its original name wasn’t restored. Close the book, then try again.", newName
-                    )
-                    continue
-                }
-                // 先に除外してから戻す(戻した瞬間の FSEvents でまた変えないように)。
-                store.exclude(path: originalPath)
-                recentlyRenamed[current.path] = Date()
-                recentlyRenamed[originalPath] = Date()
-                do {
-                    _ = try await fileOps.rename(current, to: entry.originalName, keepsNameExactly: true)
-                    var restored = entry
-                    restored.outcome = .restored(fromName: newName)
-                    restored.date = Date()
-                    log.replace(restored)
-                } catch {
-                    firstProblem = firstProblem ?? error.localizedDescription
-                }
+                return firstProblem
             }
-            return firstProblem
         }.value
     }
 
@@ -812,74 +814,76 @@ final class AutoRenameService: ObservableObject {
                     /// まだ名前を変えられない項目(書き込み中・開いている本)。**それを含むフォルダの名前は、この回は変えない** ――
                     /// 先にフォルダの名前を変えると、見直しの予約が古いパスを指したまま中の項目が取り残される。
                     var heldBack: [String] = result.foldersWithItemsInUse.map { $0 }
-                    for candidate in result.candidates {
-                        // 止められたら残りの項目は変えない(もう変えたぶんの実行ログは下で書く)。見直しの予約も `scheduleRecheck` が断る。
-                        // 読み取り専用は設定の値も直に見る(上と同じ)。
-                        guard service.isCurrent(generation), !service.isPausedForReadOnly, !service.preferences.fileBrowserReadOnly, !service.isOutdated(plan, madeAt: revision) else { break }
-                        guard let snapshot = candidate.snapshot else { continue }
-                        if candidate.isDirectory, heldBack.contains(where: { PlaceKey.path($0, isAtOrUnder: candidate.path) }) {
-                            service.scheduleRecheck(folder: candidate.folder, after: service.recheckDelay)
-                            continue
-                        }
-                        let observation = AutoRename.Observation(snapshot: snapshot, at: now)
-                        guard AutoRename.isSettled(observation, previous: service.observations[candidate.path]) else {
-                            service.observations[candidate.path] = observation
-                            heldBack.append(candidate.path)
-                            let count = (service.unsettledRechecks[candidate.path] ?? 0) + 1
-                            service.unsettledRechecks.remember(count, forKey: candidate.path, limit: Self.loggedSkipsLimit)
-                            // 書き終わりを待つ `count` 回目の見直しまでの待ち(`unsettledRechecksAtFullRate`)。
-                            let unsettledRecheckDelay: TimeInterval
-                            let extra = count - Self.unsettledRechecksAtFullRate
-                            if extra > 0 {
-                                unsettledRecheckDelay = min(service.recheckDelay * pow(2, Double(min(extra, 16))), max(Self.maxUnsettledRecheckDelay, service.recheckDelay))
-                            } else {
-                                unsettledRecheckDelay = service.recheckDelay
-                            }
-                            service.scheduleRecheck(folder: candidate.folder, after: unsettledRecheckDelay)
-                            continue
-                        }
-                        service.observations[candidate.path] = nil
-                        service.unsettledRechecks[candidate.path] = nil
-                        let item = URL(fileURLWithPath: candidate.path, isDirectory: candidate.isDirectory)
-                        service.recentlyRenamed[candidate.path] = Date()
-                        service.recentlyRenamed[candidate.folder + "/" + candidate.newName] = Date()
-                        @MainActor func recordFailure(_ error: Error) {
-                            guard service.loggedSkips.remember(
-                                candidate.path + "\u{0}failed\u{0}" + candidate.newName, limit: Self.loggedSkipsLimit
-                            ) else { return }
-                            entries.append(.init(
-                                folderPath: candidate.folder, originalName: candidate.name,
-                                outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
-                                ruleNames: candidate.ruleNames
-                            ))
-                        }
-                        do {
-                            let receipt = try await service.fileOps.rename(item, to: candidate.newName, keepsNameExactly: true)
-                            service.collisionAttempts[candidate.path + "\u{0}" + candidate.newName] = nil
-                            entries.append(.init(
-                                folderPath: candidate.folder, originalName: candidate.name, outcome: .renamed(newName: candidate.newName),
-                                ruleNames: candidate.ruleNames, identity: receipt.identity
-                            ))
-                        } catch {
-                            switch error as? FileOperationError {
-                            // 決め直せば通りうる失敗(塞がっていた・消えていた)。
-                            case .alreadyExists, .itemMissing: break
-                            default:
-                                recordFailure(error)
-                                continue
-                            }
-                            // 決めてから変えるまでの間に外で変わった。フォルダを読み直して決め直す。ただし何度決め直しても同じ名前が
-                            // 塞がっているなら、見直しを止めて失敗として 1 度だけ実行ログに書く(`maxCollisionAttempts`)。
-                            let attemptKey = candidate.path + "\u{0}" + candidate.newName
-                            let previous = service.collisionAttempts[attemptKey]
-                            let isRecent = previous.map { Date().timeIntervalSince($0.at) < Self.collisionAttemptWindow } ?? false
-                            let attempts = (isRecent ? previous?.count ?? 0 : 0) + 1
-                            service.collisionAttempts.remember((attempts, Date()), forKey: attemptKey, limit: Self.loggedSkipsLimit)
-                            if attempts <= Self.maxCollisionAttempts {
+                    await service.fileOps.reportingOnce {
+                        for candidate in result.candidates {
+                            // 止められたら残りの項目は変えない(もう変えたぶんの実行ログは下で書く)。見直しの予約も `scheduleRecheck` が断る。
+                            // 読み取り専用は設定の値も直に見る(上と同じ)。
+                            guard service.isCurrent(generation), !service.isPausedForReadOnly, !service.preferences.fileBrowserReadOnly, !service.isOutdated(plan, madeAt: revision) else { break }
+                            guard let snapshot = candidate.snapshot else { continue }
+                            if candidate.isDirectory, heldBack.contains(where: { PlaceKey.path($0, isAtOrUnder: candidate.path) }) {
                                 service.scheduleRecheck(folder: candidate.folder, after: service.recheckDelay)
                                 continue
                             }
-                            recordFailure(error)
+                            let observation = AutoRename.Observation(snapshot: snapshot, at: now)
+                            guard AutoRename.isSettled(observation, previous: service.observations[candidate.path]) else {
+                                service.observations[candidate.path] = observation
+                                heldBack.append(candidate.path)
+                                let count = (service.unsettledRechecks[candidate.path] ?? 0) + 1
+                                service.unsettledRechecks.remember(count, forKey: candidate.path, limit: Self.loggedSkipsLimit)
+                                // 書き終わりを待つ `count` 回目の見直しまでの待ち(`unsettledRechecksAtFullRate`)。
+                                let unsettledRecheckDelay: TimeInterval
+                                let extra = count - Self.unsettledRechecksAtFullRate
+                                if extra > 0 {
+                                    unsettledRecheckDelay = min(service.recheckDelay * pow(2, Double(min(extra, 16))), max(Self.maxUnsettledRecheckDelay, service.recheckDelay))
+                                } else {
+                                    unsettledRecheckDelay = service.recheckDelay
+                                }
+                                service.scheduleRecheck(folder: candidate.folder, after: unsettledRecheckDelay)
+                                continue
+                            }
+                            service.observations[candidate.path] = nil
+                            service.unsettledRechecks[candidate.path] = nil
+                            let item = URL(fileURLWithPath: candidate.path, isDirectory: candidate.isDirectory)
+                            service.recentlyRenamed[candidate.path] = Date()
+                            service.recentlyRenamed[candidate.folder + "/" + candidate.newName] = Date()
+                            @MainActor func recordFailure(_ error: Error) {
+                                guard service.loggedSkips.remember(
+                                    candidate.path + "\u{0}failed\u{0}" + candidate.newName, limit: Self.loggedSkipsLimit
+                                ) else { return }
+                                entries.append(.init(
+                                    folderPath: candidate.folder, originalName: candidate.name,
+                                    outcome: .failed(newName: candidate.newName, message: error.localizedDescription),
+                                    ruleNames: candidate.ruleNames
+                                ))
+                            }
+                            do {
+                                let receipt = try await service.fileOps.rename(item, to: candidate.newName, keepsNameExactly: true)
+                                service.collisionAttempts[candidate.path + "\u{0}" + candidate.newName] = nil
+                                entries.append(.init(
+                                    folderPath: candidate.folder, originalName: candidate.name, outcome: .renamed(newName: candidate.newName),
+                                    ruleNames: candidate.ruleNames, identity: receipt.identity
+                                ))
+                            } catch {
+                                switch error as? FileOperationError {
+                                // 決め直せば通りうる失敗(塞がっていた・消えていた)。
+                                case .alreadyExists, .itemMissing: break
+                                default:
+                                    recordFailure(error)
+                                    continue
+                                }
+                                // 決めてから変えるまでの間に外で変わった。フォルダを読み直して決め直す。ただし何度決め直しても同じ名前が
+                                // 塞がっているなら、見直しを止めて失敗として 1 度だけ実行ログに書く(`maxCollisionAttempts`)。
+                                let attemptKey = candidate.path + "\u{0}" + candidate.newName
+                                let previous = service.collisionAttempts[attemptKey]
+                                let isRecent = previous.map { Date().timeIntervalSince($0.at) < Self.collisionAttemptWindow } ?? false
+                                let attempts = (isRecent ? previous?.count ?? 0 : 0) + 1
+                                service.collisionAttempts.remember((attempts, Date()), forKey: attemptKey, limit: Self.loggedSkipsLimit)
+                                if attempts <= Self.maxCollisionAttempts {
+                                    service.scheduleRecheck(folder: candidate.folder, after: service.recheckDelay)
+                                    continue
+                                }
+                                recordFailure(error)
+                            }
                         }
                     }
                     service.log.append(entries)

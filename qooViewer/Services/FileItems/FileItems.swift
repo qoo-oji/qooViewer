@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// **ファイルブラウザのファイル操作はすべてここを通る**(改善要望7 段階 2、2026-09-13。
 /// qooLibrary の `FileItems` を、qooViewer の計画 §2.3 に合わせて写したもの)。
@@ -25,7 +26,9 @@ actor FileItems {
     /// 変えたことの知らせ先(`FileSystemChange` の型コメント)。**操作が済むたびに、済んだ分だけ**を渡す(一部だけ済んだ操作も)。
     /// 書き換えない値なので「状態を持たない」は変わらない。アプリの `shared` だけが `FileSystemChangeCenter.shared` へ繋ぎ、
     /// テストの作るインスタンスは繋がない(nil)。
-    let changeObserver: (@Sendable (FileSystemChange) -> Void)?
+    private let changeObserver: (@Sendable (FileSystemChange) -> Void)?
+    /// `reportingOnce` の中なら、変えたことを溜める先。
+    @TaskLocal private static var collectedChanges: CollectedChanges?
 
     init(
         environment: FileOperationEnvironment = .live, allowsCloning: Bool = true,
@@ -34,6 +37,33 @@ actor FileItems {
         self.environment = environment
         self.allowsCloning = allowsCloning
         self.changeObserver = changeObserver
+    }
+
+    /// 変えたことを知らせる(操作の入り口はどれもこれを通る)。
+    nonisolated func report(_ change: FileSystemChange) {
+        if Self.collectedChanges?.change.withLock({ $0?.merge(change) }) != nil { return }
+        changeObserver?(change)
+    }
+
+    /// 1 件ずつ変える繰り返しを `body` でする。その間に変えたことは、起きた順のまま**終わりに 1 回**で知らせる(途中でやめても、済んだ分)。
+    /// 受け手は知らせのたびに保存データの付け替えと一覧の読み直しをするので、件数ぶん走らせない。まとめ忘れても知らせは届く(回数が増えるだけ)。
+    func reportingOnce<Value>(
+        isolation: isolated (any Actor)? = #isolation, _ body: () async throws -> Value
+    ) async rethrows -> Value {
+        let collected = CollectedChanges()
+        defer {
+            let change = collected.change.withLock { change in
+                defer { change = nil }
+                return change
+            }
+            if let change, !change.isEmpty { changeObserver?(change) }
+        }
+        return try await Self.$collectedChanges.withValue(collected, operation: body)
+    }
+
+    private nonisolated final class CollectedChanges: Sendable {
+        /// nil はまとめ終えた(`body` の中で始めた Task が後から変えた分は、溜めずにすぐ知らせる)。
+        let change = Mutex<FileSystemChange?>(FileSystemChange())
     }
 
     /// ゴミ箱へ送る操作の期限。UI の文脈が無いプロセスでは `NSWorkspace.recycle` の完了ハンドラが
@@ -240,7 +270,7 @@ actor FileItems {
         _ = try await FileSystem.run { access in
             try Self.finishPlacing(item, .overwriting, from: destination, written: written, environment: environment, access: access)
         }
-        changeObserver?(FileSystemChange(created: [destination]))
+        report(FileSystemChange(created: [destination]))
     }
 
     /// `data` を 1 ファイルとして置く(ビューアの画像の保存・保存データと規則の書き出し)。
@@ -289,7 +319,7 @@ actor FileItems {
             }
             return url
         }
-        changeObserver?(FileSystemChange(created: [created]))
+        report(FileSystemChange(created: [created]))
         return created
     }
 
@@ -319,7 +349,7 @@ actor FileItems {
             return outcome
         }
         if !outcome.receipts.isEmpty {
-            changeObserver?(FileSystemChange(created: outcome.receipts.map(\.destination)))
+            report(FileSystemChange(created: outcome.receipts.map(\.destination)))
         }
         return outcome
     }
@@ -638,7 +668,7 @@ actor FileItems {
         }
         // 元が残った移動は「作った」として知らせる(保存データは元の側に残す)。
         let relocated = isMove ? outcome.receipts.filter { !$0.sourceRemains } : []
-        changeObserver?(FileSystemChange(relocations: relocated.map { .init(from: $0.source, to: $0.destination) },
+        report(FileSystemChange(relocations: relocated.map { .init(from: $0.source, to: $0.destination) },
                                          created: outcome.receipts.filter { !isMove || $0.sourceRemains }.map(\.destination),
                                          replaced: outcome.receipts.filter(\.didReplace).map(\.destination),
                                          // 「置き換える」で置き換えた項目のうちゴミ箱へ送ったもの(行き先 → ゴミ箱の中。`FileSystemChange.replacedIntoTrash`)。
@@ -705,7 +735,7 @@ actor FileItems {
             }
             return RenameReceipt(original: item, renamed: target, identity: FileIdentity.of(target, access: access))
         }
-        changeObserver?(FileSystemChange(relocations: [.init(from: receipt.original, to: receipt.renamed)]))
+        report(FileSystemChange(relocations: [.init(from: receipt.original, to: receipt.renamed)]))
         return receipt
     }
 
@@ -783,7 +813,7 @@ actor FileItems {
             }
         }
         if outcome.receipts.isEmpty, let problem = result.problem { throw Self.failure(problem, item: sending[0]) }
-        changeObserver?(FileSystemChange(removed: outcome.receipts.map(\.originalURL)))
+        report(FileSystemChange(removed: outcome.receipts.map(\.originalURL)))
         return outcome
     }
 
@@ -835,7 +865,7 @@ actor FileItems {
                 outcome.deleted.append(item)
             }
         }
-        changeObserver?(FileSystemChange(removed: outcome.deleted))
+        report(FileSystemChange(removed: outcome.deleted))
         return outcome
     }
 
@@ -879,7 +909,7 @@ actor FileItems {
                 returned.append(.init(from: trashURL, to: receipt.originalURL))
             }
         }
-        changeObserver?(FileSystemChange(created: outcome.restored, returnedFromTrash: returned))
+        report(FileSystemChange(created: outcome.restored, returnedFromTrash: returned))
         return outcome
     }
 

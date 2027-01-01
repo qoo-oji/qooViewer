@@ -42,27 +42,19 @@ nonisolated struct PlaceLoad: Sendable {
     }
 }
 
-/// 一括の移動・コピーの進み具合を数え、100ms に間引いて報告する。
+/// 一括の移動・コピーの進み具合を数え、変わるたびに報告する(どれだけ画面へ渡すかは受け手が決める。`ProgressRelay`)。
 ///
 /// ■ 総量をいつ数えるか
 /// 総バイト数はフォルダを再帰的に歩かないと分からない。**1 バイトも書かないと分かっている操作**
 /// (同一ボリューム内の移動 = rename)と、**クローンで済むと分かるコピー**では数えない(数分かけて
 /// 数えたあと一瞬で終わるのは本末転倒)。数えないときは件数だけを報告する。
 ///
-/// ■ 間引き
-/// 項目の切り替わりと完了は必ず送る。**項目の最初のバイトも間引かない** ―― 速いディスクでは 1 項目が
-/// 100ms の窓に収まり、「最中」の報告が一度も出ない(qooLibrary の CI で踏んだ)。
-///
 /// ■ 参照型 + 鍵
 /// copyfile の status callback は FileSystem のスレッドの上で同期に呼ばれ、await できない。
 nonisolated final class ProgressTracker: @unchecked Sendable {
-    private static let updateInterval: Duration = .milliseconds(100)
-
     private let lock = NSLock()
     private let sink: ProgressSink?
     private var progress: FileOperationProgress
-    private var lastReportedAt: ContinuousClock.Instant?
-    private var sentFirstBytesOfItem = false
 
     /// 前段で数えたもの(事前の確かめ用)。数えなかった・途中で中止されたなら、名前だけ。
     let load: PlaceLoad
@@ -96,29 +88,28 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
         progress = FileOperationProgress(totalBytes: load.bytes ?? 0, totalItems: totalItems)
     }
 
-    func begin() { mutate(force: true, beginsItem: true) { _ in } }
+    func begin() { mutate { _ in } }
 
-    /// 展開・圧縮の 1 エントリの始まりと終わり。**間引く**(小さなファイルが数万件ある書庫で、1 件ごとに
-    /// メインアクターへ報告を投げない)。項目をまたいでも最初のバイトの例外は使わない。
+    /// 展開・圧縮の 1 エントリの始まりと終わり。
     func startEntry(named name: String) {
-        mutate(force: false, countsAsBytes: false) { $0.currentItemName = name }
+        mutate { $0.currentItemName = name }
     }
 
     func finishEntry() {
-        mutate(force: false, countsAsBytes: false) { $0.completedItems += 1 }
+        mutate { $0.completedItems += 1 }
     }
 
     func startItem(_ item: URL) {
-        mutate(force: true, beginsItem: true) { $0.currentItemName = item.lastPathComponent }
+        mutate { $0.currentItemName = item.lastPathComponent }
     }
 
     /// 別スレッドから呼ばれる(copyfile の callback)。
     func addBytes(_ bytes: Int64) {
-        mutate(force: false) { $0.completedBytes += bytes }
+        mutate { $0.completedBytes += bytes }
     }
 
     func finishItem() {
-        mutate(force: true) { $0.completedItems += 1 }
+        mutate { $0.completedItems += 1 }
     }
 
     /// 総量を数えている(前段でバイト数を数えた)か。クローンで済むコピーなどでは数えず、進み具合はバイトで示さない。
@@ -132,37 +123,16 @@ nonisolated final class ProgressTracker: @unchecked Sendable {
     /// 運んだことにして足すと、残り時間の見積もり ―― 運んだバイト数 ÷ 経過時間 ―― が、運んでいないバイトまで速さに数えた)。
     func exclude(_ item: URL, access: borrowing FileAccess) {
         guard countsBytes, let bytes = Self.walk([item], PlaceLoad(folder: item), access: access).bytes else { return }
-        mutate(force: false, countsAsBytes: false) { $0.totalBytes = max($0.completedBytes, $0.totalBytes - bytes) }
+        mutate { $0.totalBytes = max($0.completedBytes, $0.totalBytes - bytes) }
     }
 
-    /// 更新と報告の判定を 1 つの鍵の下で行い、**報告そのものは鍵の外で**呼ぶ(受け手が何をするか分からない)。
-    /// - Parameter countsAsBytes: false なら「最初のバイトは間引かない」の例外を使わず、消費もしない(展開・圧縮のエントリの区切り。
-    ///   消費させると、エントリの名前の報告が例外を使い切り、書き始めたバイトの報告が 100ms 待たされる)。
-    private func mutate(
-        force: Bool, beginsItem: Bool = false, countsAsBytes: Bool = true, _ change: (inout FileOperationProgress) -> Void
-    ) {
+    /// 更新は鍵の下で行い、**報告そのものは鍵の外で**呼ぶ(受け手が何をするか分からない)。
+    private func mutate(_ change: (inout FileOperationProgress) -> Void) {
         lock.lock()
         change(&progress)
-        if beginsItem { sentFirstBytesOfItem = false }
-        let now = ContinuousClock.now
-        let shouldReport: Bool
-        if !countsAsBytes {
-            shouldReport = lastReportedAt.map { now - $0 >= Self.updateInterval } ?? true
-        } else if force || !sentFirstBytesOfItem {
-            shouldReport = true
-        } else if let last = lastReportedAt, now - last < Self.updateInterval {
-            shouldReport = false
-        } else {
-            shouldReport = true
-        }
-        if shouldReport {
-            lastReportedAt = now
-            if !force, countsAsBytes { sentFirstBytesOfItem = true }
-        }
         let snapshot = progress
         lock.unlock()
-        guard shouldReport, let sink else { return }
-        sink.report(snapshot)
+        sink?.report(snapshot)
     }
 
     /// 対象を 1 度だけ歩いて、`names`(名前だけ)に合計バイト数・いちばん深い相対パス・いちばん大きいファイル・いちばん長い名前を足す。

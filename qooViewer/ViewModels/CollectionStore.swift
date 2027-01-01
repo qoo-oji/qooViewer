@@ -2088,6 +2088,6 @@ final class CollectionStore: ObservableObject {
         // 値は同じまま)。「何かが変わった」ことだけを表す通し番号を進めて描き直させる
         // (MenuBarMenuRefresher.revisionと同じ手。値そのものは誰も読まない)。
         revision &+= 1
-        SavedDataChange(bookIDs: bookID.map { [$0] }, isCoverResult: isCoverResult).post(.collectionsDidChange, from: nil)
+        SavedDataChange(bookIDs: bookID.map { [$0] }, isCoverResult: isCoverResult).post(.collectionsDidChange, from: self)
     }
 }

@@ -425,8 +425,8 @@ nonisolated final class VolumeNotices: @unchecked Sendable {
         DispatchQueue.main.async { [self] in subject.send(.mounted) }
     }
 
-    /// 表示名が変わった。続けて読み終えた分をまとめて 1 回の `.renamed` にする(起動の直後はボリュームの数だけ読み終える)。
+    /// 表示名が変わった。同じ周回に読み終えた分は 1 回の `.renamed` にまとめる(読み終わりはボリュームごとなので、多くてもボリュームの数)。
     func noteNamesChanged() {
-        namesChanged.schedule(after: .milliseconds(100)) { [self] in subject.send(.renamed) }
+        namesChanged.schedule { [self] in subject.send(.renamed) }
     }
 }

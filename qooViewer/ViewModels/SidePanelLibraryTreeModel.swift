@@ -10,7 +10,7 @@ import Foundation
 /// 並べ替えていた(`items(in:sort:)` は控えを通らない)。サイドパネルから CollectionStore を購読しない決まり
 /// (.claude/rules/opening-books-and-home-transfer.md)にも当たる。ツリーは冊ごとの存在(淡く描く)と並びが要るので、名前だけの写し(HomeMenuDirectoryStore)では置き換えられない。
 ///
-/// そこで、ここがストアを**購読せずに**持ち(`CollectionAddingContext` から受け取る弱い参照)、変化の知らせ(`revision`・
+/// そこで、ここがストアを**購読せずに**持ち(`CollectionAddingContext` から受け取る弱い参照)、変化の知らせ(`.collectionsDidChange`・
 /// `libraries`・存在・日付・メタデータ)を受けたら 1 ランループ待って**いま見えている行だけ**を値で作り直し、前と違うときだけ
 /// publish する。並べ替えは `CollectionStore.leadingItems(in:sort:limit:)` の控え(並びを変えうる変化が無ければ並べ直さない)を通す。
 ///
@@ -74,7 +74,11 @@ final class SidePanelLibraryTreeModel: ObservableObject {
         subscriptions.removeAll()
         if let store {
             // どれも「変わる前」に飛ぶ(@Published)ので、1 ランループ待ってから読む。
-            store.$revision.sink { [weak self] _ in self?.scheduleRebuild() }
+            // 表紙の抽出の結果だけの知らせ(1 枚ごとに来る)では作り直さない ―― 行に表紙は無い(2026-10-05 の監査 A7-1。`revision` は
+            // 表紙でも進むので見ない)。
+            NotificationCenter.default.publisher(for: .collectionsDidChange, object: store)
+                .filter { SavedDataChange($0)?.isCoverResult != true }
+                .sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
             store.$libraries.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
@@ -83,8 +87,7 @@ final class SidePanelLibraryTreeModel: ObservableObject {
             store.$fileDatesByItemID.sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
             // メタデータが変わるとタイトル(名前・「タイトル」順)が変わる。BookTitleResolver は publish しないので知らせで起きる
-            // (どのストアの知らせかは問わない ―― 作り直して前と同じなら publish しないので、余分に起きても見た目は変わらない)。
-            NotificationCenter.default.publisher(for: .bookMetadataDidChange)
+            NotificationCenter.default.publisher(for: .bookMetadataDidChange, object: store.titleResolver.metadataStore)
                 .sink { [weak self] _ in self?.scheduleRebuild() }
                 .store(in: &subscriptions)
         }
@@ -98,22 +101,13 @@ final class SidePanelLibraryTreeModel: ObservableObject {
         rebuild()
     }
 
-    /// 知らせからの作り直しの間隔の下限(`scheduleRebuild`)。
-    nonisolated static let minimumRebuildInterval: Duration = .milliseconds(250)
-    private var lastRebuild: ContinuousClock.Instant?
-
-    /// 知らせを受けて作り直す。1 ランループ待ち、**前の作り直しから `minimumRebuildInterval` 経っていなければその分も待つ**
-    /// (2026-10-05 の監査 A7-1)。作り直しは開いているライブラリのコレクションを並べ直し・数え、開いているコレクションの本の名前を
-    /// 求める(タイトルのときは命名規則で読む)メインの仕事で、表紙の抽出 1 枚ごと・メタデータの書き込みの 1 まとまりごとに来る
-    /// 知らせのたびに走ると、読んでいる間ずっと蔵書の量に比例した仕事が続いた。開閉・設定の変化(`update`)は待たない。
+    /// 知らせを受けて作り直す(変わった後の値を読むため、次のメインの周回で)。開閉・設定の変化(`update`)は待たない。
     private func scheduleRebuild() {
-        let wait = lastRebuild.map { Self.minimumRebuildInterval - (ContinuousClock.now - $0) } ?? .zero
-        rebuildRequest.schedule(after: wait) { [weak self] in self?.rebuild() }
+        rebuildRequest.schedule { [weak self] in self?.rebuild() }
     }
 
     private func rebuild() {
         rebuildCount += 1
-        lastRebuild = ContinuousClock.now
         let next: [Row]
         if let store, let inputs {
             let showsTitle = Self.showsMetadataTitle(captionStyle: inputs.captionStyle, itemSort: inputs.itemSort)

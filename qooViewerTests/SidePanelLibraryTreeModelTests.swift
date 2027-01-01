@@ -23,11 +23,11 @@ struct SidePanelLibraryTreeModelTests {
         if !(await eventuallyHere(condition)) { Issue.record("条件が満たされない") }
     }
 
-    /// 後から来る知らせが無いことを確かめるために、少しだけ待つ(知らせからの作り直しは前の作り直しから間を空ける ――
-    /// `minimumRebuildInterval`。2026-10-05 の監査 A7-1 ―― ので、その分も待つ)。
+    /// 次のメインの周回に予約された作り直しを走らせる。
     private func settle() async {
-        // 待ち: 起きないこと(何も起きないのを確かめる間。負荷が高いと誤って通ることはあっても、誤って落ちはしない)
-        try? await Task.sleep(for: SidePanelLibraryTreeModel.minimumRebuildInterval + .milliseconds(50))
+        for _ in 0..<5 {
+            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        }
     }
 
     private func inputs(
@@ -60,23 +60,17 @@ struct SidePanelLibraryTreeModelTests {
         #expect(model.rows.map(\.depth) == [0, 1, 2, 2])
         #expect(model.rows.suffix(2).map(\.title) == ["a-book", "b-book"])
 
-        var publishCount = 0
-        let subscription = model.objectWillChange.sink { publishCount += 1 }
-        defer { subscription.cancel() }
-        let item = try #require(library.collections.items(in: collection).first)
-        library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
+        // 表紙の抽出の結果(1 枚ごとに知らせが来る)では、作り直しもしない(2026-10-05 の監査 A7-1)。
+        // 本の所在の確かめ(裏で読む)が初めて届くときの作り直しは、数え始める前に済ませる。
+        await library.collections.settleExistenceRefresh()
         await settle()
-        #expect(publishCount == 0, "表紙の状態だけで行を作り直して知らせた")
-
-        // 続けて来る知らせは間を空けてまとめて作り直す(2026-10-05 の監査 A7-1。以前は知らせの数だけ作り直した)。
         let rebuildsBefore = model.rebuildCount
-        for _ in 0..<20 {
+        for item in library.collections.items(in: collection) {
             library.collections.setCoverStatus(.ready, aspect: 1.5, for: item)
-            // 待ち: 間隔(刺激を間を空けて与える)
-            try? await Task.sleep(for: .milliseconds(5))
+            library.collections.setCoverReady(aspect: 1.5, for: item)
+            await settle()
         }
-        await settle()
-        #expect(model.rebuildCount - rebuildsBefore <= 5, "知らせのたびに作り直した")
+        #expect(model.rebuildCount == rebuildsBefore)
 
         let third = try #require(CollectionStore.makePendingItem(for: try makeBookFolder(temporary, named: "c-book")))
         _ = library.collections.add([third], to: collection)

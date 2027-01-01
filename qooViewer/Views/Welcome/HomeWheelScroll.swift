@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// ホーム画面の一覧を**物理マウスホイール**で転がしたときの、1ノッチぶんのスクロール量
@@ -101,13 +102,14 @@ final class HomeWheelScrollView: NSScrollView {
     /// 戻し終えたら(届かず諦めたときも)1 度だけ呼ぶ(`restoreScrollOrigin(_:then:)`)。新しく戻し始めたら捨てる。
     fileprivate var restoreCompletion: (() -> Void)?
 
-    /// 大きさが決まるまで中央に保つ行(`centerWhenLaidOut`)と、保つのをやめる時刻。
+    /// 中央に保つ行(`centerWhenLaidOut`)。
     private var pendingCenterRect: (() -> NSRect?)?
-    private var pendingCenterDeadline: Date?
-    /// `pendingCenterRect` の行が、最初に測ったときに見えていなかった(= 中央へ寄せ続ける)か。nil はまだ測っていない。
-    private var pendingCenterKeepsCentering: Bool?
-    /// 見回り(`tickPendingCenter`)。新しく頼み直したら古い見回りは止める。
-    private var pendingCenterTick: Task<Void, Never>?
+    /// 寄せたときの、見える枠と中身の大きさ。nil はまだ寄せていない。
+    private var centeredSizes: [NSSize]?
+    private var isCentering = false
+    /// 中身の大きさの変化の知らせ(`centerWhenLaidOut` の間だけ)。
+    private var documentSizeObserver: AnyCancellable?
+    private let centerRequest = CoalescedWork()
 
     /// 枠が変わったら、戻す途中の位置を次のレイアウトで試す(`restoreScrollOrigin` の「最初のフレームより前に戻す」)。
     override func setFrameSize(_ newSize: NSSize) {
@@ -135,61 +137,59 @@ final class HomeWheelScrollView: NSScrollView {
 
     override func scrollWheel(with event: NSEvent) {
         // 利用者が動かしたら、中央に保つのはやめる。
-        cancelPendingCenter()
+        stopCentering()
         if HomeWheelScroll.apply(event, to: self, distancePerNotch: wheelStepDistance) { return }
         super.scrollWheel(with: event)
     }
 
-    /// 作り直した直後の一覧で、行(`rect`。中身の座標)を見せる: 見えていなければ縦の中央へ寄せ、**大きさが決まるまで**(0.5 秒の間の
-    /// レイアウトのたびに)寄せ直す(2026-11-29 の実機: 作った直後の一覧は途中の大きさで測られ、寄せた後に一覧が伸びて、行が下のほうに
-    /// 残っていた)。最初に測ったとき見えていれば何もしない。
+    /// 作り直した直後の一覧で、行(`rect`。中身の座標。まだ測れなければ nil)を見せる: 見えていなければ縦の中央へ寄せ、一覧や中身の
+    /// 大きさが変わるたびに寄せ直す(2026-11-29 の実機: 作った直後の一覧は途中の大きさで測られ、寄せた後に一覧が伸びて、行が下のほうに
+    /// 残っていた。行の高さ・中身の高さも後から決まり、それはこの枠のレイアウトを呼ばないことがある)。最初に測ったとき見えていれば
+    /// 何もしない。
     ///
-    /// 寄せ直す契機は、この枠のレイアウトに加えて**短い間隔の見回り**(30ms ごと)。一覧の大きさだけでなく、表の行の高さ・中身の高さが
-    /// 後から決まって行が動くことがあり(実機: 枠の大きさの変化だけを見ていたら、寄せた後に行が下のほうへずれたまま残った)、それらは
-    /// この枠のレイアウトを呼ばないことがある。
+    /// やめるのは、大きさが同じまま位置が動いた(ホイール・つまみ・キー。`reflectScrolledClipView`)か、`stopCentering` を呼ばれたとき
+    /// (選択・一覧の中身が変わった)。時間では決めない。
     func centerWhenLaidOut(_ rect: @escaping () -> NSRect?) {
+        stopCentering()
         pendingCenterRect = rect
-        pendingCenterDeadline = Date().addingTimeInterval(0.5)
-        pendingCenterKeepsCentering = nil
-        pendingCenterTick?.cancel()
+        documentSizeObserver = NotificationCenter.default.onMain(NSView.frameDidChangeNotification, object: documentView) { [weak self] _ in
+            // 知らせは中身のレイアウトの途中で届くので、その場では測らない。
+            self?.centerRequest.schedule { [weak self] in
+                guard let self, pendingCenterRect != nil else { return }
+                documentView?.layoutSubtreeIfNeeded()
+                applyPendingCenter()
+            }
+        }
         needsLayout = true
         applyPendingCenter()
-        tickPendingCenter()
     }
 
-    private func tickPendingCenter() {
-        pendingCenterTick = Task.after(.milliseconds(30)) { [weak self] in
-            guard let self, self.pendingCenterRect != nil else { return }
-            self.documentView?.layoutSubtreeIfNeeded()
-            self.applyPendingCenter()
-            self.tickPendingCenter()
-        }
-    }
+    private var sizesForCentering: [NSSize] { [contentView.bounds.size, documentView?.frame.size ?? .zero] }
 
     private func applyPendingCenter() {
-        guard let provider = pendingCenterRect else { return }
-        if let deadline = pendingCenterDeadline, Date() > deadline {
-            cancelPendingCenter()
-            return
-        }
-        guard contentView.bounds.height > 0, window != nil, let rect = provider() else { return }
-        if pendingCenterKeepsCentering == nil {
+        guard contentView.bounds.height > 0, window != nil, let rect = pendingCenterRect?() else { return }
+        if centeredSizes == nil {
             let clip = contentView
             let top = clip.bounds.minY + clip.contentInsets.top
             let bottom = clip.bounds.maxY - clip.contentInsets.bottom
-            pendingCenterKeepsCentering = !(rect.minY >= top - 0.5 && rect.maxY <= bottom + 0.5)
+            guard rect.minY < top - 0.5 || rect.maxY > bottom + 0.5 else { return stopCentering() }
         }
-        guard pendingCenterKeepsCentering == true else {
-            cancelPendingCenter()
-            return
-        }
+        isCentering = true
         scrollToCenterVertically(rect)
+        isCentering = false
+        centeredSizes = sizesForCentering
     }
 
-    private func cancelPendingCenter() {
+    override func reflectScrolledClipView(_ clip: NSClipView) {
+        super.reflectScrolledClipView(clip)
+        if !isCentering, let centeredSizes, centeredSizes == sizesForCentering { stopCentering() }
+    }
+
+    /// 行を中央に保つのをやめる。
+    func stopCentering() {
         pendingCenterRect = nil
-        pendingCenterDeadline = nil
-        pendingCenterKeepsCentering = nil
+        centeredSizes = nil
+        documentSizeObserver = nil
     }
 }
 

@@ -112,4 +112,39 @@ struct HomeWheelScrollRestoreTests {
         scroll.scrollToCenterVerticallyIfHidden(NSRect(x: 0, y: 0, width: 200, height: 20))
         #expect(clip.bounds.origin.y == 0)
     }
+
+    @Test("中央に保つ行は、中身の大きさが変わるたびに寄せ直し、利用者が動かしたらやめる")
+    func centeredRowFollowsSizeChangesUntilTheUserScrolls() async throws {
+        let scroll = makeScroll(documentHeight: 1000)
+        let window = TestWindows.window(size: NSSize(width: 200, height: 200))
+        window.contentView = scroll
+        defer { window.close() }
+        let document = try #require(scroll.documentView)
+        // 行は中身の半分の位置にある(行の高さが変わると、行も動く)。
+        scroll.centerWhenLaidOut { NSRect(x: 0, y: document.frame.height / 2, width: 200, height: 20) }
+        let half = scroll.contentView.bounds.height / 2
+        #expect(scroll.contentView.bounds.minY == 510 - half)
+        document.setFrameSize(NSSize(width: 200, height: 2000))
+        #expect(await eventuallyHere { scroll.contentView.bounds.minY == 1010 - half })
+
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 300))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        document.setFrameSize(NSSize(width: 200, height: 3000))
+        scroll.needsLayout = true
+        scroll.layoutSubtreeIfNeeded()
+        await drainMainQueue(hops: 5)
+        #expect(scroll.contentView.bounds.minY == 300)
+    }
+
+    @Test("最初から見えている行は、大きさが変わっても動かさない")
+    func visibleRowIsLeftAlone() async throws {
+        let scroll = makeScroll(documentHeight: 1000)
+        let window = TestWindows.window(size: NSSize(width: 200, height: 200))
+        window.contentView = scroll
+        defer { window.close() }
+        scroll.centerWhenLaidOut { NSRect(x: 0, y: 50, width: 200, height: 20) }
+        scroll.documentView?.setFrameSize(NSSize(width: 200, height: 2000))
+        await drainMainQueue(hops: 5)
+        #expect(scroll.contentView.bounds.minY == 0)
+    }
 }

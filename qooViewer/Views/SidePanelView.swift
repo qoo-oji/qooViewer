@@ -606,14 +606,16 @@ struct SidePanelView: View {
                     .scrollPosition($folderScrollPosition)
                     // 一覧の寸法とスクロール量を実測して控える(PanelListScrollTracker参照)。
                     .onPanelListScroll { newValue in
-                        let needsReveal = folderScrollTracker.update(newValue, rowCount: entries.count)
-                        // 利用者が一覧を動かしたら、本を開いた・替えたときの「中央に保つ」はやめる(残すと、後の読み直し・並べ替えのたびに
-                        // 手で送った一覧を本の行へ引き戻す ―― 2026-11-29 のレビュー。置き終えた時点でやめる形は、本を替えた直後に一覧が
-                        // 一時的にパネル全体の高さへ広がり、その高さで「まだ中央より上」と判じて終わってしまった ―― 実機)。
-                        if folderScrollTracker.consumeUserScroll() { folderState.userDidScroll() }
-                        if needsReveal {
+                        if folderScrollTracker.update(newValue, rowCount: entries.count) {
                             scrollToHighlightedFolder(animated: false)
                         }
+                    }
+                    // 利用者が一覧を動かしたら、本を開いた・替えたときの「中央に保つ」はやめる(残すと、後の読み直し・並べ替えのたびに
+                    // 手で送った一覧を本の行へ引き戻す ―― 2026-11-29 のレビュー。置き終えた時点でやめる形は、本を替えた直後に一覧が
+                    // 一時的にパネル全体の高さへ広がり、その高さで「まだ中央より上」と判じて終わってしまった ―― 実機)。指・ホイール・
+                    // つまみは `.interacting`、こちらが頼んだスクロールと大きさの変化は違う段階か、知らせ無し(2027-01-01 の実測、macOS 27.3)。
+                    .onScrollPhaseChange { _, phase in
+                        if phase == .interacting { folderState.userDidScroll() }
                     }
                     // ScrollView(NSScrollViewをラップ)は既定でキーボードフォーカスを受け取れる。
                     // このパネルはクリック操作のみを想定しているため、Tabキーでの移動などで
@@ -922,9 +924,8 @@ private struct BookContentsSectionView: View {
                                             }
                                             switch result {
                                             case .jumpToPage(let index):
-                                                // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。強調の
-                                                // 変化はビューアを回って後から届くので、少しの間だけ効かせる。
-                                                scrollTracker.noteClick()
+                                                // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(ページモードと同じ。2026-11-29 のレビュー)。
+                                                scrollTracker.noteClick(row: entries.firstIndex { $0.id == entry.id })
                                                 jumpToPage(index)
                                             case .materializingNewBook:
                                                 pendingIntent.intent = appState.opening.beginOpenIntent()
@@ -1074,7 +1075,7 @@ private struct BookContentsSectionView: View {
                 guard let index = value as? Int, state.entries.indices.contains(index) else { return }
                 guard case .jumpToPage(let page) = state.resolveImageClick(on: state.entries[index], bookPages: pages)
                 else { return }
-                tracker?.noteClick()
+                tracker?.noteClick(row: index)
                 jump(page)
             }
             #endif
@@ -1551,8 +1552,8 @@ private struct SidePanelPagesSectionView: View {
                                 onTap: {
                                     // 一覧の中のクリックで移ったときは、押した行を手元から動かさない(見えていれば中央へ寄せない。
                                     // 2026-11-29 のレビュー: 中央に保つと、押した行が滑っていき、続けて押す・拡大プレビューを
-                                    // 出すと別の行に当たった)。見開きの相方の変化も続けて届くので、少しの間だけ効かせる。
-                                    scrollTracker.noteClick()
+                                    // 出すと別の行に当たった)。
+                                    scrollTracker.noteClick(row: index)
                                     jumpToPage(index)
                                 },
                                 onRetainedImage: { image in
@@ -1646,7 +1647,7 @@ private struct SidePanelPagesSectionView: View {
         }
         DebugScrollProbes.registerAction("sidePanelPages.click", in: debugActions) { [weak scrollTracker] value in
             guard let index = value as? Int else { return }
-            scrollTracker?.noteClick()
+            scrollTracker?.noteClick(row: index)
             jump(index)
         }
     }
@@ -1804,49 +1805,10 @@ extension View {
 
     /// `.onScrollGeometryChange`のactionから呼ぶ。控えを更新し、保留中の指示があればtrueを返す
     /// (呼び出し側はその場でスクロールをやり直す)。
-    func update(_ metrics: Metrics, rowCount: Int, now: Date = Date()) -> Bool {
-        // 頼んだスクロールの控えは、着いた・時間が過ぎた(行き先ちょうどで止まらなかった ―― SwiftUI の届く上限が控えと違う、アニメーションが
-        // 途中で止まった)ら下ろす。残すと、その間の利用者のスクロールを見逃した(PR #4 のレビュー)。
-        if let deadline = programmaticDeadline, now > deadline { clearProgrammatic() }
-        // 動いたのが、こちらが頼んだスクロール(`noteScrolled` の行き先へ向かう途中・着いた)でなく、一覧の差し替え(行数が変わった)でも
-        // 一覧・中身の大きさの変化(窓やパネルの大きさを変えて位置が収め直された)でもなければ、利用者が動かした(PR #4 のレビュー: 大きさの
-        // 変化まで数えて、本の行を中央に保つのが黙って止まっていた)。
-        if let previous = self.metrics, abs(metrics.offsetY - previous.offsetY) > 0.5 {
-            let sameShape = self.rowCount == rowCount
-                && abs(metrics.contentHeight - previous.contentHeight) < 0.5
-                && abs(metrics.visibleRect.height - previous.visibleRect.height) < 0.5
-            if let target = programmaticTarget {
-                let from = programmaticFrom ?? previous.offsetY
-                let wasBetween = (min(from, target) - 0.5...max(from, target) + 0.5).contains(metrics.offsetY)
-                if !wasBetween, sameShape { userScrolled = true }
-                if abs(metrics.offsetY - target) < 0.5 || !wasBetween { clearProgrammatic() }
-            } else if sameShape {
-                userScrolled = true
-            }
-        }
+    func update(_ metrics: Metrics, rowCount: Int) -> Bool {
         self.metrics = metrics
         self.rowCount = rowCount
         return hasPendingReveal
-    }
-
-    private func clearProgrammatic() {
-        programmaticTarget = nil
-        programmaticFrom = nil
-        programmaticDeadline = nil
-    }
-
-    /// こちらが頼んだスクロールの行き先(`noteScrolled`)。着くまでの動きは利用者の操作と見なさない。
-    private var programmaticTarget: CGFloat?
-    /// 頼んだスクロールを始めた位置(`noteScrolled` は控えの位置を行き先へ進めるので、向かう途中の実測と比べる起点を別に持つ)。
-    private var programmaticFrom: CGFloat?
-    /// 頼んだスクロールの控えを下ろす時刻(アニメーションが終わるのに足りる長さ)。
-    private var programmaticDeadline: Date?
-    private var userScrolled = false
-
-    /// 前に聞いてから、利用者が一覧を動かしたか(聞いたら下ろす)。行数の変わった実測(一覧の差し替え)での動きは数えない。
-    func consumeUserScroll() -> Bool {
-        defer { userScrolled = false }
-        return userScrolled
     }
 
     /// `rows`の行(見開きで2行にまたがるときは、その範囲)を見せるために必要なスクロール位置。
@@ -1903,13 +1865,9 @@ extension View {
     /// 一覧を `y` へ動かすよう頼んだ(`ScrollPosition.scrollTo(y:)`)。実測が届くまでの間に来る次の「見せる」を、動かした先から測る
     /// ため、控えの位置をその場で行き先へ進める(2026-11-29 の実機: 下段で、別の章へ移って中央へ寄せた直後に、見開きの相方の分の
     /// 強調の変化が古い実測(位置 0)から最小限に測り直し、行を一覧の下端へ戻していた)。
-    func noteScrolled(to y: CGFloat, now: Date = Date()) {
+    func noteScrolled(to y: CGFloat) {
         guard var metrics else { return }
         let target = metrics.clamped(y)
-        // 続けて頼まれたときは、最初に動き始めた位置から行き先までを「こちらの動き」とする。
-        if programmaticTarget == nil { programmaticFrom = metrics.offsetY }
-        programmaticTarget = target
-        programmaticDeadline = now.addingTimeInterval(0.8)
         metrics.visibleRect = metrics.visibleRect.offsetBy(dx: 0, dy: target - metrics.offsetY)
         metrics.offsetY = target
         self.metrics = metrics
@@ -1926,19 +1884,22 @@ extension View {
         noteScrolled(to: target)
     }
 
-    /// 一覧の中のクリックで移った直後(この時刻まで)。その間の `reveal` は、見えていれば動かさない。
-    private var clickedUntil: Date?
+    /// 一覧の中のクリックで移った行。その行を見せる `reveal` は、見えていれば動かさない。
+    private var clickedRow: Int?
     /// 寸法を測る前に頼まれた `reveal` の見せ方(呼び出し側が次の実測で同じ見せ方でやり直す)。
     private(set) var pendingRevealMode: RevealMode?
 
-    /// 一覧の中のクリックで移った(強調の変化はビューアを回って後から届くので、少しの間だけ効かせる)。
-    func noteClick() { clickedUntil = Date().addingTimeInterval(0.5) }
+    /// 一覧の中の `row` のクリックで移った(強調の変化はビューアを回って後から届く)。ほかの行を見せるまで覚えておく。
+    func noteClick(row: Int?) { clickedRow = row }
 
     /// 今のページの行を見せる。`requested` を省けば中央に保つ(一覧の中のクリックで移った直後だけは「見えていなければ中央へ」)。
     func reveal(
         _ rows: ClosedRange<Int>, rowCount: Int, in position: Binding<ScrollPosition>, animated: Bool, mode requested: RevealMode?
     ) {
-        let mode = requested ?? (clickedUntil.map { Date() < $0 } == true ? .centerIfHidden : .keepCentered)
+        // 押したのが見開きの 2 枚目なら、起点はその 1 つ前の行になる(相方は後から届くので、範囲に入っているかでは見ない)。
+        let isClicked = clickedRow.map { ($0 - 1...$0).contains(rows.lowerBound) } ?? false
+        if requested == nil, !isClicked { clickedRow = nil }
+        let mode = requested ?? (isClicked ? .centerIfHidden : .keepCentered)
         let target = offsetToReveal(rows: rows, rowCount: rowCount, mode: mode)
         pendingRevealMode = hasPendingReveal ? mode : nil
         scroll(position, to: target, animated: animated)

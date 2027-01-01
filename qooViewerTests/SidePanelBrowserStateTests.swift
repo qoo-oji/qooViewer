@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import qooViewer
@@ -174,40 +175,23 @@ struct SidePanelBrowserStateTests {
         #expect(fixture.state.highlightPlacement == .keepCentered)
     }
 
-    @Test("利用者が動かしたスクロールだけを数える(頼んだスクロールの行き先へ向かう動き・一覧の差し替えは数えない)")
-    func trackerCountsOnlyUserScrolls() {
+    @Test("押した行を見せるときは見えていれば動かさず、ほかの行へ移ったら中央に保つのへ戻る")
+    func clickedRowStaysPutUntilAnotherRowIsShown() {
         let tracker = PanelListScrollTracker()
-        measure(tracker, offsetY: 0, rowCount: 100)
-        tracker.noteScrolled(to: 300)
-        measure(tracker, offsetY: 150, rowCount: 100)   // 向かう途中(アニメーション)
-        measure(tracker, offsetY: 300, rowCount: 100)   // 着いた
-        #expect(!tracker.consumeUserScroll())
-        measure(tracker, offsetY: 360, rowCount: 100)   // 利用者が動かした
-        #expect(tracker.consumeUserScroll())
-        #expect(!tracker.consumeUserScroll())
-        measure(tracker, offsetY: 0, rowCount: 40)      // 一覧の差し替え(行数が変わった)
-        #expect(!tracker.consumeUserScroll())
-
-        // 一覧の大きさが変わって位置が収め直された動きは数えない(PR #4 のレビュー)。
-        _ = tracker.update(
-            .init(offsetY: 100, visibleRect: CGRect(x: 0, y: 100, width: 200, height: 120), contentHeight: 800), rowCount: 40
-        )
-        #expect(!tracker.consumeUserScroll())
-
-        // 頼んだスクロールが行き先ちょうどで止まらなくても、時間が過ぎたら控えを下ろし、その後の利用者の動きを数える。
-        let start = Date()
-        measure(tracker, offsetY: 0, rowCount: 100)
-        tracker.noteScrolled(to: 300, now: start)
-        _ = tracker.update(
-            .init(offsetY: 298, visibleRect: CGRect(x: 0, y: 298, width: 200, height: 200), contentHeight: 2000),
-            rowCount: 100, now: start.addingTimeInterval(0.2)
-        )   // 2pt 手前で止まった
-        #expect(!tracker.consumeUserScroll())
-        _ = tracker.update(
-            .init(offsetY: 250, visibleRect: CGRect(x: 0, y: 250, width: 200, height: 200), contentHeight: 2000),
-            rowCount: 100, now: start.addingTimeInterval(1.5)
-        )   // 少し戻した(範囲の中だが、控えはもう下りている)
-        #expect(tracker.consumeUserScroll())
+        var position = ScrollPosition()
+        let binding = Binding(get: { position }, set: { position = $0 })
+        func reveal(_ rows: ClosedRange<Int>) -> CGFloat? {
+            tracker.reveal(rows, rowCount: 100, in: binding, animated: false, mode: nil)
+            return tracker.currentOffsetY
+        }
+        measure(tracker, offsetY: 0, rowCount: 100)   // 見える高さ 200(10 行)
+        tracker.noteClick(row: 9)
+        // 見開きの 2 枚目を押した: 起点は 1 つ前で、相方は後から届く。どちらも動かさない。
+        #expect(reveal(8...8) == 0)
+        #expect(reveal(8...9) == 0)
+        // 次の見開き・その後に戻ったときは、中央に保つ(行 10〜11 の中央 220 − 100)。
+        #expect(reveal(10...11) == 120)
+        #expect(reveal(8...9) == 80)
     }
 
     @Test("見開きの 2 行が見える高さに収まらないときは、中央に保たず先の行を上端に")

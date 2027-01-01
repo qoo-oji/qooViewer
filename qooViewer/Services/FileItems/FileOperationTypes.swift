@@ -72,8 +72,8 @@ nonisolated struct FileOperationProgress: Sendable, Equatable {
 }
 
 /// 進捗の受け取り口。**どのスレッドから呼ばれるか分からない**(copyfile の status callback は
-/// FileSystem のスレッドの上)ので、受け取った側がメインアクターへ移すこと。間引きは送る側
-/// (ProgressTracker)が 100ms で行う。
+/// FileSystem のスレッドの上)ので、受け取った側がメインアクターへ移し、
+/// 画面へ渡す回数を抑えること(`ProgressRelay`)。
 nonisolated struct ProgressSink: Sendable {
     private let handler: @Sendable (FileOperationProgress) -> Void
 
