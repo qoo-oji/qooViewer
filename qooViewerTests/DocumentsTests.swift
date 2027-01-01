@@ -207,6 +207,21 @@ struct DocumentsTests {
         #expect(await cache.pageList(forBookID: "/架空/本.zip") != nil)
     }
 
+    @Test("ページ一覧は、読めたときに「使った」印が付く(2027-01-01。以前は保存し直したときだけ)")
+    func readingAPageListMarksItAsUsed() async throws {
+        let temporary = try TemporaryDirectory("documents-pagelist-used")
+        let folder = DocumentFolder(testRoot: temporary.file("lists"))
+        try folder.create()
+        let cache = BookPageListCache(folder: folder)
+        await cache.store(BookPageListCache.Entry(pages: []), forBookID: "/架空/本.zip")
+        let name = try #require(FileManager.default.contentsOfDirectory(atPath: folder.url.path).first)
+        let file = folder.url.appendingPathComponent(name).path
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -9 * 86400)], ofItemAtPath: file)
+        #expect(await cache.pageList(forBookID: "/架空/本.zip") != nil)
+        let marked = try #require(FileManager.default.attributesOfItem(atPath: file)[.modificationDate] as? Date)
+        #expect(Date().timeIntervalSince(marked) < 3600)
+    }
+
     // MARK: - 最新だけを保存する
 
     @Test("最新だけを保存する: 走っている間の頼みは最後の 1 つにまとめ、書かない・消すも選べ、失敗は done に届く")

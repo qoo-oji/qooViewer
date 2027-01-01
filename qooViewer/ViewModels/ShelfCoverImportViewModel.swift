@@ -305,8 +305,8 @@ final class ShelfCoverImportViewModel: ObservableObject {
                         // (`BookRowAnchors`。2026-10-11 の規約監査 ―― 以前はストアがメインで作っていた)。解けなければ nil(行は手がかり無しで作る)。
                         var anchors: BookRowAnchors?
                         if sources.layoutStore.bookLayoutSettings(forBookID: follower.current) == nil {
-                            let materials = await StoredBookLocator.materials(forBookIDs: [follower.current], records: sources.layoutStore.records)
-                            anchors = await BookRowAnchors.gather(await StoredBookLocator.check(materials)[0].status.usableURL)
+                            let status = await StoredBookLocator.check([follower.current], records: sources.layoutStore.records)[0].status
+                            anchors = await BookRowAnchors.gather(status.usableURL)
                         }
                         let bookID = follower.current
                         // 候補からは `matchableBooks` で外してあるが、書く瞬間にも判定する(要求 Q38。待つ間にシークレットフォルダへ移った本)。

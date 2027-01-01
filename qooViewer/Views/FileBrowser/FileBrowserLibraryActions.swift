@@ -50,29 +50,22 @@ extension FileBrowserActions {
     /// - Returns: 振り分けの Task(**テストのための口**。待ち合わせに使う)。
     @discardableResult
     func createCollection(from entries: [FileBrowserEntry], libraryID: UUID? = nil) -> Task<Void, Never>? {
-        classify(entries) { [weak self] classified in
-            guard let self, let welcomeLibrary = self.appState?.welcomeLibrary else { return }
-            let isQueued = WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID)
-            self.reportRefused(classified, entries, isQueued: isQueued)
+        guard isLibraryFeatureEnabled, allowsSaving, canAddToCollections(entries) else { return nil }
+        let urls = entries.map { effective($0).url }
+        let adding = collectionAdding
+        return RunningWorkRegistry.start(.save) { [weak self] in
+            guard let classified = await adding.classify(urls, in: self?.appState?.opening),
+                  let self, let welcomeLibrary = appState?.welcomeLibrary else { return }
+            WelcomeDropHandling.queueCreations(from: classified, into: welcomeLibrary, libraryID: libraryID)
+            WelcomeDropHandling.reportRefusal(
+                of: classified, locale: adding.locale, reportNoBooks: { self.reportNoBooks(in: entries, forCollection: true) },
+                report: { self.state?.showToast($0) })
         }
     }
 
-    /// 選んだものを本と棚に分けてから `use` へ渡す(「コレクションを作成」「コレクションに登録」)。
-    private func classify(
-        _ entries: [FileBrowserEntry], then use: @escaping ([CollectionDropClassifier.Item]) async -> Void
-    ) -> Task<Void, Never>? {
-        guard isLibraryFeatureEnabled, allowsSaving, canAddToCollections(entries) else { return nil }
-        let urls = entries.map { effective($0).url }
-        let order = preferences?.siblingBookOrder ?? .byName
-        return RunningWorkRegistry.start(.save) { [weak self] in
-            // 分類を待っているあいだにライブラリ機能を OFF にされていたら渡さない(2026-09-21 の監査の §4。OFF の間はコレクションの
-            // 行に触らない ―― AppStores.init)。
-            guard let classified = await BookOpening.waitToOpen(
-                in: self?.appState?.opening, .adding, isEnabled: { self?.isLibraryFeatureEnabled == true },
-                { await CollectionDropClassifier.classify(urls, order: order) }
-            ) else { return }
-            await use(classified)
-        }
+    /// コレクションへ足す・作るのに要るもの。
+    private var collectionAdding: CollectionAddingContext {
+        CollectionAddingContext(collectionStore: collectionStore, coverExtractor: coverExtractor, preferences: preferences)
     }
 
     /// 「コレクションに登録」のサブメニューに並べるコレクション。ライブラリごと、本棚と同じ並び順。
@@ -93,33 +86,12 @@ extension FileBrowserActions {
     /// - Returns: 登録の Task(**テストのための口**)。
     @discardableResult
     func addToCollection(_ entries: [FileBrowserEntry], collectionID: UUID) -> Task<Void, Never>? {
-        classify(entries) { [weak self] classified in
-            let books = CollectionDropClassifier.booksToAdd(from: classified)
-            guard !books.isEmpty else {
-                self?.reportRefused(classified, entries, isQueued: false)
-                return
-            }
-            let locale = self?.preferences?.effectiveLocale ?? .autoupdatingCurrent
-            guard let result = await CollectionBookAdding.add(
-                books, to: collectionID, in: self?.appState?.opening,
-                notResponding: CollectionDropClassifier.notResponding(in: classified),
-                collectionStore: self?.collectionStore, coverExtractor: self?.coverExtractor,
-                locale: locale, isStillEnabled: { self?.isLibraryFeatureEnabled == true }
-            ), let self else { return }
+        guard allowsSaving, canAddToCollections(entries) else { return nil }
+        return collectionAdding.add(
+            foundIn: entries.map { effective($0).url }, to: collectionID, in: appState?.opening,
+            reportNoBooks: { [weak self] in self?.reportNoBooks(in: entries, forCollection: true) },
             // 本棚ではないので登録しても画面に変化が無い。何が入ったかを短く知らせる(ユーザー要望 2026-09-14)。
-            self.state?.showToast(result.message(locale: locale))
-        }
-    }
-
-    /// 選んだものから本にならなかったものを知らせる。応答しない場所のものがあればその旨、1 つも本が無ければ「本ではない」。
-    private func reportRefused(_ classified: [CollectionDropClassifier.Item], _ entries: [FileBrowserEntry], isQueued: Bool) {
-        let stalled = CollectionDropClassifier.notResponding(in: classified)
-        if let message = BookOpenFailure.notRespondingMessage(
-            stalled, locale: preferences?.effectiveLocale ?? .autoupdatingCurrent) {
-            state?.showToast(message)
-        } else if !isQueued {
-            reportNoBooks(in: entries, forCollection: true)
-        }
+            report: { [weak self] in self?.state?.showToast($0) })
     }
 
     // MARK: - スマートライブラリの対象に追加(2026-09-23、利用者の指示)

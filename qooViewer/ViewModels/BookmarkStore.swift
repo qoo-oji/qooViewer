@@ -403,8 +403,7 @@ final class BookmarkStore: ObservableObject {
                      recording: @escaping (String) -> Recording) async -> (bookID: String, pageKey: String?) {
         let follower = BookIDFollower(bookID)
         return await RunningWorkRegistry.start(.save) { [self] in
-            let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: records)
-            let identifier = await StoredBookLocator.check(materials) { _, status, access in
+            let identifier = await StoredBookLocator.check([bookID], records: records) { _, status, access in
                 status.trackedURL.flatMap { FileNodeIdentifier.current(for: $0, access: access) }
             }[0].value
             let target = follower.current

@@ -347,7 +347,7 @@ struct ExportFormatViewModelTests {
         let environment = try await Environment.make(label: "moved-\(format.rawValue)")
         defer { environment.close() }
         let source = environment.source, layouts = environment.library.layouts
-        layouts.setPageLayoutState(for: source.book, pageKey: source.key(2), state: .excluded, recording: .kept)
+        layouts.setPageLayoutState(for: source.book, pageKey: source.key(2), state: .excluded)
         layouts.setPageOrderOverride(for: source.book, source.keys([4, 3, 2, 1]), recording: .kept)
         layouts.setPageRotation(for: source.book, pageKey: source.key(1), rotation: 90, recording: .kept)
         layouts.setCoverPageKey(for: source.book, pageKey: source.key(3), displayName: "cover", recording: .kept)

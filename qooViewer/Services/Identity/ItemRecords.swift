@@ -72,13 +72,37 @@ struct ItemRecords {
 
     // MARK: - 書く(値だけ。ファイルに触れない)
 
-    /// 鍵の記録に手がかりを書き、札を付ける。
+    /// 手がかりを記録の欄へ書く。**どの書き方(登録・補い・付け替え・移行)も、欄ごとの決まりはここだけ。**
     ///
     /// - ブックマークと載っているボリューム(`mountVolume`)は、記録がもう持っていれば `precedence` で決める。
     /// - 名前(一覧に出す名前)は、ファイルを指さない鍵の記録にだけ書く(2026-12-21)。
     /// - 識別子は、記録が識別子を持たないか、ボリューム UUID を持たないときだけ書く(`FileNodeIdentifier.needsBackfill` ―― 以前の
     ///   2026-12-13 まで各ストアにあった `backfillFileNodeIdentifier` と同じ決まり。同じパスで入れ替わったファイルの識別子で、元のファイルの識別子を
     ///   上書きしない)。置き換えるのは `.incomingWithIdentifier` だけ。
+    /// - Returns: 欄を変えたか。
+    private static func fill(_ row: inout ItemRecordRow, with anchors: BookRowAnchors, _ precedence: Precedence) -> Bool {
+        /// 欄の今の値を、渡された値に替えてよいか。
+        func yields(_ recorded: (some Any)?) -> Bool { precedence != .recorded || recorded == nil }
+        let before = row
+        if let data = anchors.bookmarkData, yields(row.bookmarkData) { row.bookmarkData = data }
+        if let volume = anchors.mountVolume, yields(row.mountVolume) { row.mountVolume = volume }
+        if !PlaceKey.pointsToFile(row.key) {
+            // 名前はファイルを指さない鍵の記録だけ(ファイルの本の名前は鍵のパスから作る ―― `names(for:)`。手で書いた JSON の欄も入れない)。
+            if let name = anchors.name, yields(row.name) { row.name = name }
+            // 渡し直しを頼む券も同じ(渡されたら置き換える。券の付かない渡され方では前の券を残す)。
+            if let ticket = anchors.reopenTicket, Self.ticket(of: row) != ticket, yields(row.reopenTicket) {
+                row.reopenTicket = try? JSONEncoder().encode(ticket)
+            }
+        }
+        if let identifier = anchors.fileNodeIdentifier,
+           precedence == .incomingWithIdentifier || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
+           row.fileNodeIdentifier != identifier || row.volumeUUID != identifier.volumeUUID {
+            row.fileNodeIdentifier = identifier
+        }
+        return row != before
+    }
+
+    /// 鍵の記録に手がかりを書き(`fill`)、札を付ける。
     /// - Returns: 記録の手がかりか札を変えたか(保存は窓口が書いた回の終わりに送る)。
     @discardableResult
     func register(
@@ -94,9 +118,6 @@ struct ItemRecords {
         _ entries: [String: BookRowAnchors?], owner: Owner, recording: Recording, precedence: Precedence = .incoming
     ) -> Bool {
         guard recording == .kept, !entries.isEmpty else { return false }
-        /// 欄の今の値を、渡された値に替えてよいか。
-        func yields(_ recorded: (some Any)?) -> Bool { precedence != .recorded || recorded == nil }
-        var changed = false
         // 鍵 → 記録(id が nil なのはこの回に足す記録)。同じ鍵の別の綴りが 2 つ来ても 1 つにまとまる。
         var current = records(forKeys: Array(entries.keys)).mapValues { (id: Optional($0.id), row: $0.row) }
         var dirty: Set<String> = []
@@ -104,38 +125,20 @@ struct ItemRecords {
             let placeKey = PlaceKey(path: key).value
             var row = current[placeKey]?.row ?? ItemRecordRow(key: placeKey, spelling: key)
             var rowChanged = current[placeKey] == nil
-            if let data = anchors?.bookmarkData, row.bookmarkData != data, yields(row.bookmarkData) {
-                row.bookmarkData = data
-                rowChanged = true
-            }
-            if let volume = anchors?.mountVolume, row.mountVolume != volume, yields(row.mountVolume) {
-                row.mountVolume = volume
-                rowChanged = true
-            }
-            // 名前はファイルを指さない鍵の記録だけ(ファイルの本の名前は鍵のパスから作る ―― `names(for:)`。手で書いた JSON の欄も入れない)。
-            if let name = anchors?.name, !PlaceKey.pointsToFile(key), row.name != name, yields(row.name) {
-                row.name = name
-                rowChanged = true
-            }
-            // 渡し直しを頼む券も同じ(渡されたら置き換える。券の付かない渡され方では前の券を残す)。
-            if let ticket = anchors?.reopenTicket, !PlaceKey.pointsToFile(key), Self.ticket(of: row) != ticket, yields(row.reopenTicket) {
-                row.reopenTicket = try? JSONEncoder().encode(ticket)
-                rowChanged = true
-            }
-            if let identifier = anchors?.fileNodeIdentifier,
-               precedence == .incomingWithIdentifier || FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
-               row.fileNodeIdentifier != identifier || row.volumeUUID != identifier.volumeUUID {
-                row.fileNodeIdentifier = identifier
-                rowChanged = true
-            }
+            if let anchors, Self.fill(&row, with: anchors, precedence) { rowChanged = true }
             if Self.add(owner, to: &row) { rowChanged = true }
             if rowChanged {
                 row.updatedAt = Date()
-                changed = true
                 dirty.insert(placeKey)
             }
             current[placeKey] = (current[placeKey]?.id, row)
         }
+        write(current, dirty, recording: recording)
+        return !dirty.isEmpty
+    }
+
+    /// 変えた記録(`dirty` の鍵)を窓口へ書く。id が nil のものは足す。
+    private func write(_ current: [String: (id: RecordID?, row: ItemRecordRow)], _ dirty: Set<String>, recording: Recording) {
         var added: [ItemRecordRow] = []
         for placeKey in dirty {
             guard let entry = current[placeKey] else { continue }
@@ -146,19 +149,16 @@ struct ItemRecords {
             }
         }
         records.insert(added, recording: recording)
-        return changed
     }
 
-    /// 識別子だけを書き足す(`register` と同じ決まり。札は付けない ―― 記録が無ければ何もしない)。
+    /// 識別子だけを書き足す(決まりは `fill`。札は付けない ―― 記録が無ければ何もしない)。
     func backfill(_ key: String, identifier: FileNodeIdentifier, recording: Recording) {
         guard recording == .kept,
-              let found = records.rows(ItemRecordRow.self, where: \.key, equals: PlaceKey(path: key).value).first,
-              FileNodeIdentifier.needsBackfill(found.row.fileNodeIdentifier),
-              found.row.fileNodeIdentifier != identifier || identifier.volumeUUID != nil else { return }
-        records.update(ItemRecordRow.self, id: found.id, recording: recording) {
-            $0.fileNodeIdentifier = identifier
-            $0.updatedAt = Date()
-        }
+              let (id, row) = records.rows(ItemRecordRow.self, where: \.key, equals: PlaceKey(path: key).value).first else { return }
+        var filled = row
+        guard Self.fill(&filled, with: BookRowAnchors(fileNodeIdentifier: identifier), .recorded) else { return }
+        filled.updatedAt = Date()
+        records.update(ItemRecordRow.self, id: id, recording: recording) { $0 = filled }
     }
 
     /// 鍵の付け替え(本が動いた・名前が変わった)。`moves` は古い鍵 → 新しい鍵。新しい鍵に記録がもうあれば、古い記録の手がかりで
@@ -223,9 +223,10 @@ struct ItemRecords {
                 row.spelling = new
                 landed[newKey] = landed[newKey] ?? id
             } else if let existingID = landed[newKey], existingID != id, var existing = working[existingID] {
-                if existing.bookmarkData == nil { existing.bookmarkData = row.bookmarkData }
-                if existing.mountVolume == nil { existing.mountVolume = row.mountVolume }
-                if existing.fileNodeIdentifier == nil { existing.fileNodeIdentifier = row.fileNodeIdentifier }
+                var known = Self.anchors(of: row)
+                // 別のボリュームから来ることもあるので、移った先が識別子を持つなら(ボリューム UUID が無くても)替えない。
+                if existing.fileNodeIdentifier != nil { known.fileNodeIdentifier = nil }
+                _ = Self.fill(&existing, with: known, .recorded)
                 let owners: [Owner] = Self.Owner.allCases.filter { row.owners.contains(",\($0.rawValue),") }
                 for owner in owners { Self.add(owner, to: &existing) }
                 working[existingID] = existing
@@ -242,10 +243,7 @@ struct ItemRecords {
         }
         for (new, anchors) in locators {
             guard let id = landed[PlaceKey(path: new).value], var row = working[id] else { continue }
-            if let data = anchors.bookmarkData { row.bookmarkData = data }
-            if let volume = anchors.mountVolume { row.mountVolume = volume }
-            if let identifier = anchors.fileNodeIdentifier { row.fileNodeIdentifier = identifier }
-            working[id] = row
+            if Self.fill(&row, with: anchors, .incomingWithIdentifier) { working[id] = row }
         }
         for (id, row) in working where row != original[id] {
             records.update(ItemRecordRow.self, id: id, recording: .kept) { $0 = row }
@@ -284,8 +282,7 @@ struct ItemRecords {
         let rows = records(forKeys: keys)
         for key in keys {
             guard let row = rows[PlaceKey(path: key).value]?.row else { continue }
-            result[key] = BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
-                                         mountVolume: row.mountVolume, name: row.name, reopenTicket: Self.ticket(of: row))
+            result[key] = Self.anchors(of: row)
         }
         return result
     }
@@ -293,6 +290,11 @@ struct ItemRecords {
     /// 鍵 1 つの手がかり。
     func anchors(for key: String) -> BookRowAnchors? {
         anchors(for: [key])[key]
+    }
+
+    private static func anchors(of row: ItemRecordRow) -> BookRowAnchors {
+        BookRowAnchors(fileNodeIdentifier: row.fileNodeIdentifier, bookmarkData: row.bookmarkData,
+                       mountVolume: row.mountVolume, name: row.name, reopenTicket: ticket(of: row))
     }
 
     private static func ticket(of row: ItemRecordRow) -> StackNestReopenTicket? {
@@ -345,61 +347,31 @@ struct ItemRecords {
               let bookmarks = records.legacyAnchors(of: BookmarkRow.self),
               let metadata = records.legacyAnchors(of: BookMetadataRow.self),
               let collectionItems = records.legacyAnchors(of: CollectionItemRow.self) else { return 0 }
-        struct Merged {
-            var spelling: String
-            var anchors: BookRowAnchors
-            var bookmarkDate: Date?
-            var owners: Set<Owner>
-        }
-        var merged: [String: Merged] = [:]
-        func merge(_ anchor: LegacyAnchor, _ owner: Owner) {
+        let sources = layouts.map { ($0, Owner.layout) } + bookmarks.map { ($0, .bookmark) }
+            + metadata.map { ($0, .metadata) } + collectionItems.map { ($0, .collection) }
+        // 鍵 → 記録(id が nil なのはこの回に足す記録)。表が空なら引かない。
+        var current = isEmpty ? [:] : records(forKeys: sources.map(\.0.bookID)).mapValues { (id: Optional($0.id), row: $0.row) }
+        /// この回に写したブックマークの、行の日時。先に書いた記録のブックマークには無い(替えない)。
+        var bookmarkDates: [String: Date] = [:]
+        var dirty: Set<String> = []
+        for (anchor, owner) in sources {
             let key = PlaceKey(path: anchor.bookID).value
-            var entry = merged[key] ?? Merged(spelling: anchor.bookID, anchors: BookRowAnchors(), bookmarkDate: nil, owners: [])
-            if let bookmark = anchor.bookmarkData, !bookmark.isEmpty, entry.bookmarkDate.map({ anchor.date > $0 }) ?? true {
-                entry.anchors.bookmarkData = bookmark
-                entry.bookmarkDate = anchor.date
-            }
-            if let identifier = anchor.identifier, FileNodeIdentifier.needsBackfill(entry.anchors.fileNodeIdentifier),
-               entry.anchors.fileNodeIdentifier == nil || identifier.volumeUUID != nil {
-                entry.anchors.fileNodeIdentifier = identifier
-            }
-            entry.owners.insert(owner)
-            merged[key] = entry
+            var row = current[key]?.row ?? ItemRecordRow(key: key, spelling: anchor.bookID)
+            var known = BookRowAnchors(fileNodeIdentifier: anchor.identifier, bookmarkData: anchor.bookmarkData)
+            if known.bookmarkData?.isEmpty == true { known.bookmarkData = nil }
+            // ボリューム UUID の無い識別子どうしは、先のものを残す。
+            if row.fileNodeIdentifier != nil, anchor.identifier?.volumeUUID == nil { known.fileNodeIdentifier = nil }
+            let isNewer = bookmarkDates[key].map { anchor.date > $0 } ?? false
+            if known.bookmarkData != nil, isNewer || row.bookmarkData == nil { bookmarkDates[key] = anchor.date }
+            let isFilled = Self.fill(&row, with: known, isNewer ? .incoming : .recorded)
+            if Self.add(owner, to: &row) || isFilled { dirty.insert(key) }
+            current[key] = (current[key]?.id, row)
         }
-        for anchor in layouts { merge(anchor, .layout) }
-        for anchor in bookmarks { merge(anchor, .bookmark) }
-        for anchor in metadata { merge(anchor, .metadata) }
-        for anchor in collectionItems { merge(anchor, .collection) }
-        // 既にある記録(先に書いた所のもの)。表が空なら引かない。
-        let existing = isEmpty ? [:] : records(forKeys: Array(merged.keys))
-        var touched = 0
-        var added: [ItemRecordRow] = []
-        for (key, entry) in merged {
-            var row = existing[key]?.row ?? ItemRecordRow(key: key, spelling: entry.spelling)
-            var changed = existing[key] == nil
-            if row.bookmarkData == nil, let bookmark = entry.anchors.bookmarkData {
-                row.bookmarkData = bookmark
-                changed = true
-            }
-            if let identifier = entry.anchors.fileNodeIdentifier, FileNodeIdentifier.needsBackfill(row.fileNodeIdentifier),
-               row.fileNodeIdentifier == nil || identifier.volumeUUID != nil, row.fileNodeIdentifier != identifier {
-                row.fileNodeIdentifier = identifier
-                changed = true
-            }
-            for owner in entry.owners where Self.add(owner, to: &row) { changed = true }
-            guard changed else { continue }
-            touched += 1
-            if let id = existing[key]?.id {
-                records.update(ItemRecordRow.self, id: id, recording: .kept) { $0 = row }
-            } else {
-                added.append(row)
-            }
-        }
-        records.insert(added, recording: .kept)
+        write(current, dirty, recording: .kept)
         // 書いた記録を保存できなかった回も印を立てない(次の起動でやり直す ―― 2026-12-17 のレビュー。書くものがあった回だけ待つ)。
-        guard touched == 0 || records.waitForWrites() else { return touched }
+        guard dirty.isEmpty || records.waitForWrites() else { return dirty.count }
         defaults.set(true, forKey: Self.migratedDefaultsKey)
-        return touched
+        return dirty.count
     }
 
     /// `identifier` と同じファイルノードを指す記録のブックマーク(保存データの取り込みの照合)。

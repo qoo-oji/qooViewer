@@ -221,11 +221,13 @@ extension LayoutStore {
     }
 
     func setPageLayoutState(for book: MangaBook, pageKey: String, state: PageLayoutState?) {
-        setPageLayoutState(for: book, pageKey: pageKey, state: state, recording: .kept)
+        guard let state else { return clearPageLayoutStates(for: book, pageKeys: [pageKey]) }
+        setPageLayoutStates(for: book, [pageKey: state])
     }
 
+    /// 並びは固定しない(固定も確かめるテストは、アプリと同じく `allPageKeys` を渡す)。
     func setPageLayoutStates(for book: MangaBook, _ changes: [String: PageLayoutState]) {
-        setPageLayoutStates(for: book, changes, recording: .kept)
+        setPageLayoutStates(for: book, changes, allPageKeys: [], recording: .kept)
     }
 
     func applyImportedLayout(

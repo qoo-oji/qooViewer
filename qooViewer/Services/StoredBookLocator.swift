@@ -11,7 +11,7 @@ import StackNestViewerKit
 /// 問い合わせをそれぞれに書いていた。
 ///
 /// ■ 形(2027-01-01 に 1 つへまとめた。.claude/plans/book-check-plan-2027-01-01.md)
-/// 材料を集める(`materials`)→ 確かめる(`check`。1 冊の確かめ方は `answer`)。**どの機能もこの組だけを使う** ―― それまでは履歴・
+/// 材料を集める(`materials`)→ 確かめる(1 冊の確かめ方は `answer`)。両方を続けて行う口が `check(_:records:)`。**どの機能もこれだけを使う** ―― それまでは履歴・
 /// コレクション・保存データの読み込みと書き出し・「記録したパスに今あるか」・インスペクタが、材料の型と判定の呼び方をそれぞれに持ち、
 /// 1 か所の直しがほかへ届かなかった。本ごとに続けて読むもの(日付・識別子・登録の材料)は `reading` に渡す。
 /// 開ける場所は `ItemStatus.usableURL`(ゴミ箱の中は開けない ―― 以前は編集ウインドウの「開く」だけがゴミ箱の中の本を開き、保存データが
@@ -92,6 +92,23 @@ nonisolated enum StoredBookLocator {
         return Self.answer(material, volumes: .current(), access: access, reading: reading)
     }
 
+    /// 本のパスから、手がかりを集めて確かめる(並びは `bookIDs` と同じ。`sharing` は `materials`、ほかは下の `check` のもの)。**ふつうはこれを呼ぶ。**
+    /// 集めるのと確かめるのを分けて呼ぶのは、行を消す前に集めて後で確かめる所と、集めた材料をほかにも使う所だけ。
+    @MainActor
+    static func check<Value: Sendable>(
+        _ bookIDs: [String], sharing identifiers: [FileNodeIdentifier?] = [], records: ItemRecords,
+        purpose: BookmarkPurpose = .background, urgency: Urgency = .userIsWaiting,
+        grants: FolderAccessStore? = nil, asksItsApp: Bool = false, opensPrivately: Bool = false,
+        reading: @escaping @Sendable (Material, ItemStatus, borrowing FileAccess) -> Value? = isTracked
+    ) async -> [Answer<Value>] {
+        await check(
+            await materials(forBookIDs: bookIDs, sharing: identifiers, records: records), purpose: purpose, urgency: urgency,
+            grants: grants, asksItsApp: asksItsApp, opensPrivately: opensPrivately, reading: reading)
+    }
+
+    /// `reading` を渡さないとき(続けて読むものが無い): 在る場所が分かった候補で止まる。
+    static func isTracked(_: Material, status: ItemStatus, _: borrowing FileAccess) -> Void? { status.trackedURL.map { _ in () } }
+
     /// 何冊でも、メインの外で確かめる(並びは `materials` と同じ)。応答しなかった本は `.notResponding`(待つ長さは `FileSystem.stallLimit`)。
     ///
     /// - Parameter grants: 利用者が頼んだ操作で渡す。ブックマークの無い本はフォルダの許可で見るので、その本を覆う許可の裏の解決を待ってから
@@ -103,7 +120,7 @@ nonisolated enum StoredBookLocator {
     static func check<Value: Sendable>(
         _ materials: [Material], purpose: BookmarkPurpose = .background, urgency: Urgency = .userIsWaiting,
         grants: FolderAccessStore? = nil, asksItsApp: Bool = false, opensPrivately: Bool = false,
-        reading: @escaping @Sendable (Material, ItemStatus, borrowing FileAccess) -> Value? = { _, status, _ in status.trackedURL.map { _ in () } }
+        reading: @escaping @Sendable (Material, ItemStatus, borrowing FileAccess) -> Value? = isTracked
     ) async -> [Answer<Value>] {
         var unsettled: Set<String> = []
         if let grants {

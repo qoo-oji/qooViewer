@@ -802,7 +802,7 @@ struct ToolSurfaceTests {
         func create(_ name: String, syncs: Bool) -> CollectionRow? {
             CollectionBookAdding.create(
                 name: name, in: group, items: [], autoFolder: folder, syncs: syncs,
-                collectionStore: store, coverExtractor: window.stores.collectionCoverExtractor)?.collection
+                context: window.stores.collectionAddingContext)?.collection
         }
         let created = try #require(create("Synced", syncs: true))
         #expect(store.collection(withID: created.id)?.isSynced == true)
@@ -828,13 +828,31 @@ struct ToolSurfaceTests {
         let target = await CollectionBookAdding.create(
             // 同期の回は、1 冊だけ落として作る(残りはフォルダの走査が入れる)。
             .init(defaultName: "", books: syncs ? [books[0]] : [], fromShelf: false, fromDrop: false), name: "Shelf B",
-            autoFolder: .init(folder: folder, syncs: syncs), in: group, preferences: stores.preferences, folderAccess: stores.folderAccess,
-            collectionStore: store, coverExtractor: stores.collectionCoverExtractor, autoFolderScanner: stores.collectionAutoFolderScanner,
+            autoFolder: .init(folder: folder, syncs: syncs), in: group, context: stores.collectionAddingContext,
+            folderAccess: stores.folderAccess, autoFolderScanner: stores.collectionAutoFolderScanner,
             isCancelled: { false }, notify: { _ in })
         let created = try #require(store.collections(in: group).first { $0.name == "Shelf B" })
         #expect(created.isSynced == syncs)
         #expect(target?.addedItemIDs.count == (syncs ? nil : 2))
         #expect(await eventuallyHere { store.items(in: created).count == 2 })
+    }
+
+    @Test("名前のシートからの作成: 本を用意している間にコレクションの機能が OFF になったら作らない(2027-01-01)")
+    func creatingWhileTheFeatureIsTurnedOffCreatesNothing() async throws {
+        let (window, book) = try makeWindow()
+        defer { window.close() }
+        let stores = window.stores
+        let group = try #require(stores.collectionStore.libraries.first)
+        let before = stores.collectionStore.collections(in: group).count
+        let creating = Task {
+            await CollectionBookAdding.create(
+                .init(defaultName: "", books: [book], fromShelf: false, fromDrop: false), name: "Shelf B",
+                autoFolder: .init(), in: group, context: stores.collectionAddingContext, folderAccess: stores.folderAccess,
+                autoFolderScanner: stores.collectionAutoFolderScanner, isCancelled: { false }, notify: { _ in })
+        }
+        stores.preferences.libraryFeatureEnabled = false
+        #expect(await creating.value == nil)
+        #expect(stores.collectionStore.collections(in: group).count == before)
     }
 
     @Test("「本を追加」パネル: 作った時点で入った本は、はじめから一覧に並ぶ")

@@ -121,6 +121,23 @@ nonisolated extension DiskCache {
         return folder
     }
 
+    /// 1 件を読む。`read` が使えるもの(復号できた絵・復元できた一覧)を返したときだけ、使った印を付ける(刈り込みは、最後に使ったのが古い
+    /// ものから捨てる。印は古くなったときだけ付け直す ―― 窓口の `touchIfStale`)。読み出しと復号は FileSystem の決まった実行先の上で
+    /// (`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まるとアプリ中の
+    /// 非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
+    ///
+    /// 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、読むだけで印を付けてしまうため、必ず先に弾く。
+    @concurrent func load<Value: Sendable>(
+        _ name: String, _ read: @escaping @Sendable (DocumentFolder, borrowing FileAccess) -> Value?
+    ) async -> Value? {
+        guard await isEnabled, let folder else { return nil }
+        return await FileSystem.run(touching: .appContainerOnly) { access in
+            guard let value = read(folder, access) else { return nil }
+            folder.touchIfStale(name, using: access)
+            return value
+        }
+    }
+
     /// 1 件を書いて、容量を点検する。書き込み途中のファイルを読み手に見せない(窓口の `write` は原子的)。
     @concurrent func store(_ data: Data, as name: String, recording: Recording) async {
         guard let folder else { return }

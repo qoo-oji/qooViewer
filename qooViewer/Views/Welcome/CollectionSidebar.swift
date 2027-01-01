@@ -32,8 +32,7 @@ struct CollectionSidebar: View {
     @EnvironmentObject private var collectionStore: CollectionStore
     /// 表紙の抽出役は、落とされた本を足すときに渡すだけ(描くものには使わない)。**購読しない**(抽出のたびに publish するので、
     /// 購読すると、表紙を作っている間じゅう一覧の全部の行を組み直す。.claude/rules/efficiency-rules.md。3 回目のコードレビュー)。
-    @Environment(\.unobservedStores) private var unobservedStores
-    @EnvironmentObject private var preferences: AppPreferences
+    @Environment(\.collectionAdding) private var collectionAdding
     @EnvironmentObject private var appState: AppState
     @Environment(\.locale) private var locale
     /// 選択中のグループのボタンに重ねる歯車の色(ウインドウが後ろなら灰色。`SelectionEmphasis`)。
@@ -207,25 +206,21 @@ struct CollectionSidebar: View {
                         // 行の上に落とした本を、そのコレクションへ足す(2026-12-05。中央から運んできた本も、外 ―― Finder など ―― から運んできた
                         // ファイルも。編集モードは無い: 落とした場所が左ペインの行なら「足す」、中央なら「開く」)。中央から運んだ本は足すだけで、
                         // 元のコレクションからは外さない(ミュージックのプレイリストと同じ)。
-                        // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(WelcomeDropHandling.add)。
+                        // フォルダと同期しているコレクションの行は、落とされても足さずに理由を知らせる(CollectionAddingContext.add(foundIn:))。
                         .fileURLDropTarget(
                             isEnabled: allowsEditing,
                             isTargeted: $dropTargetCollectionID[is: collection.id],
-                            receiveURLs: { [weak appState = self.appState, collectionStore, unobservedStores, preferences] urls, isFromHome in
-                                let coverExtractor = UnobservedStores.required(unobservedStores.coverExtractor)
+                            receiveURLs: { [weak appState = self.appState, collectionAdding] urls, isFromHome in
                                 // 中央から運んできた本(どれも登録済み)は、登録のブックマークを引き継いで足す(ファイルには触らない)。
                                 // **ホームから始まったドラッグのときだけ**(10 回目のコードレビュー): Finder から落としたファイルは、パスが
                                 // 登録済みでも落とされたファイルそのものから作り直す ―― 同じ名前の別のファイルに置き換わっていると、古い行の
                                 // ブックマークと同一性は前の実体(ゴミ箱の中)を指している。
                                 if isFromHome, WelcomeDropHandling.addKnownBooks(
-                                    urls, toCollection: collection.id, collectionStore: collectionStore, coverExtractor: coverExtractor,
-                                    locale: preferences.effectiveLocale, notify: { appState?.postViewerNotice($0) }
+                                    urls, toCollection: collection.id, context: collectionAdding, notify: { appState?.postViewerNotice($0) }
                                 ) { return }
-                                WelcomeDropHandling.addDropped(
-                                    urls, toCollection: collection.id, collectionStore: collectionStore,
-                                    coverExtractor: coverExtractor, preferences: preferences,
-                                    notify: { appState?.postViewerNotice($0) }, waitHost: appState
-                                )
+                                collectionAdding.add(foundIn: urls, to: collection.id, in: appState?.opening) { [weak appState] in
+                                    appState?.postViewerNotice($0)
+                                }
                             }
                         )
                         // **中央の札と同じメニュー**(2026-12-05 のレビュー。ファイルブラウザの「ツリーの行は、右ペインのそのフォルダと同じメニュー」と
@@ -334,11 +329,11 @@ struct CollectionSidebar: View {
         .fileURLDropTarget(
             isEnabled: allowsEditing,
             isTargeted: $isCreationDropTargeted,
-            receiveURLs: { [weak appState, weak state, collectionStore, preferences] urls, isFromHome in
+            receiveURLs: { [weak appState, weak state, collectionAdding] urls, isFromHome in
                 guard let state else { return }
                 WelcomeDropHandling.createCollections(
                     fromDropped: urls, allowsEditing: true, state: state,
-                    collectionStore: collectionStore, preferences: preferences,
+                    context: collectionAdding,
                     notify: { appState?.postViewerNotice($0) }, isFromHome: isFromHome, waitHost: appState
                 )
             }

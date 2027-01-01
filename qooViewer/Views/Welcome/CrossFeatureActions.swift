@@ -37,9 +37,9 @@ struct ViewerNotice: Equatable {
     var isFresh: Bool { Date().timeIntervalSince(postedAt) < 5 }
 }
 
-// MARK: - 「コレクションに登録」をホームの外から(ビューア・サイドパネル・メニューバー・メタデータの編集)
+// MARK: - コレクションへ本を足す・コレクションを作る(どの画面も)
 
-/// 登録に要るもの。アプリで 1 つのストアを**購読せずに**持つ(CollectionStore は表紙の抽出のたびに知らせるので、
+/// 足す・作るのに要るもの。アプリで 1 つのストアを**購読せずに**持つ(CollectionStore は表紙の抽出のたびに知らせるので、
 /// `@EnvironmentObject` で持つと、サイドパネルの行やビューアがそのたびに組み直される)。QooViewerApp がシーンに入れる。
 struct CollectionAddingContext {
     weak var collectionStore: CollectionStore?
@@ -49,6 +49,59 @@ struct CollectionAddingContext {
     /// ライブラリ機能が ON か。
     @MainActor
     var isLibraryFeatureEnabled: Bool { preferences?.libraryFeatureEnabled ?? false }
+
+    /// 知らせの文の言語。
+    @MainActor
+    var locale: Locale { preferences?.effectiveLocale ?? .autoupdatingCurrent }
+
+    /// 渡されたもの(落とした・選んだファイルやフォルダ)を、本・棚・本でないものに分ける。棚の中はホームと同じ順に並べる。
+    ///
+    /// - Returns: 待つのを中止した・待つ間にライブラリ機能が OFF になったら nil(OFF の間はコレクションの行に触らない ―― AppStores.init)。
+    @MainActor
+    func classify(_ urls: [URL], in opening: @autoclosure () -> BookOpening?) async -> [CollectionDropClassifier.Item]? {
+        guard isLibraryFeatureEnabled else { return nil }
+        let order = preferences?.siblingBookOrder ?? .byName
+        return await BookOpening.waitToOpen(in: opening(), .adding, isEnabled: { isLibraryFeatureEnabled }) {
+            await CollectionDropClassifier.classify(urls, order: order)
+        }
+    }
+
+    /// 渡されたものを調べ、中の本(棚はその中の本)を今あるコレクションへ足して、結果と、足さなかったものを知らせる
+    /// (左ペインのコレクションへのドロップ・ファイルブラウザの「コレクションに登録」)。
+    ///
+    /// - Parameter reportNoBooks: 本が 1 つも無かったときの知らせ方。nil なら `report` へ文で渡す。
+    /// - Returns: 登録の Task(テストのための口)。ライブラリ機能が OFF なら nil。
+    @MainActor
+    @discardableResult
+    func add(
+        foundIn urls: [URL], to collectionID: UUID, in opening: BookOpening?,
+        reportNoBooks: (@MainActor @Sendable () -> Void)? = nil, report: @escaping @MainActor @Sendable (String) -> Void
+    ) -> Task<Void, Never>? {
+        guard isLibraryFeatureEnabled, !urls.isEmpty else { return nil }
+        let locale = locale
+        // フォルダと同期しているコレクションなら、渡されたものを調べる前に断る(4 回目のコードレビュー: 以前は NAS の大きな
+        // フォルダを全部読んでから断っていた)。待つ間に同期を ON にされた場合は `CollectionBookAdding.place` が断る。
+        if let target = collectionStore?.collection(withID: collectionID), target.isSynced {
+            report(CollectionStore.syncedAddRefusal(collectionName: target.name, locale: locale))
+            return nil
+        }
+        let context = self
+        return RunningWorkRegistry.start(.save) { [weak opening] in
+            guard let classified = await context.classify(urls, in: opening) else { return }
+            let books = CollectionDropClassifier.booksToAdd(from: classified)
+            guard !books.isEmpty else {
+                return WelcomeDropHandling.reportRefusal(of: classified, locale: locale, reportNoBooks: reportNoBooks, report: report)
+            }
+            guard let result = await CollectionBookAdding.add(
+                books, to: collectionID, in: opening, notResponding: CollectionDropClassifier.notResponding(in: classified),
+                context: context
+            ) else { return }
+            var message = result.message(locale: locale)
+            let skipped = WelcomeDropHandling.ignoredCount(in: classified)
+            if skipped > 0, result.requestedCount > 0 { message += " " + WelcomeDropHandling.skippedMessage(skipped, locale: locale) }
+            report(message)
+        }
+    }
 
     /// 本(1 冊ずつの本の URL)をコレクションへ登録し、結果の文を `report` へ渡す。
     ///
@@ -63,13 +116,11 @@ struct CollectionAddingContext {
         report: @escaping @MainActor @Sendable (String) -> Void
     ) -> Task<Void, Never>? {
         guard isLibraryFeatureEnabled, !books.isEmpty else { return nil }
-        let locale = preferences?.effectiveLocale ?? .autoupdatingCurrent
+        let locale = locale
         let context = self
         return RunningWorkRegistry.start(.save) { [weak opening] in
             guard let result = await CollectionBookAdding.add(
-                books, to: collectionID, in: opening, collectionStore: context.collectionStore,
-                coverExtractor: context.coverExtractor, decidedNotSecret: decidedNotSecret, locale: locale,
-                isStillEnabled: { context.isLibraryFeatureEnabled }
+                books, to: collectionID, in: opening, context: context, decidedNotSecret: decidedNotSecret
             ) else { return }
             report(result.message(locale: locale))
         }

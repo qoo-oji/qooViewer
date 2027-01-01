@@ -473,8 +473,7 @@ class BookExportViewModel: ObservableObject {
             // 場所を解き直す)。
             // 手がかりは記録(窓口 C)から。
             let candidates = Array(bookIDs)
-            let materials = await StoredBookLocator.materials(forBookIDs: candidates, records: records)
-            let statuses = await StoredBookLocator.check(materials).map(\.status)
+            let statuses = await StoredBookLocator.check(candidates, records: records).map(\.status)
             let eligible = Set(zip(candidates, statuses).filter { $1.usableURL != nil || $1 == .notResponding }.map(\.0))
             // reload()の絞り込み結果を反映して、一覧を組み立てる。
             // 自分より新しいreload()が既に走っている場合は、古い結果を捨てる。
@@ -668,8 +667,7 @@ class BookExportViewModel: ObservableObject {
     /// 間メインが止まった)。ゴミ箱の中まで追った場所は見つからない扱い(ほかの入口と同じ)。
     private func resolveSourceURL(forBookID bookID: String) async -> URL? {
         if let direct = directSourceURLs[bookID] { return direct }
-        let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: layoutStore.records)
-        return await StoredBookLocator.check(materials)[0].status.usableURL
+        return await StoredBookLocator.check([bookID], records: layoutStore.records)[0].status.usableURL
     }
 
     /// 上のdirect分。exportOpenBook(_:displayState:to:)が呼ばれたときだけ埋まる。

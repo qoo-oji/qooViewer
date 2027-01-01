@@ -14,9 +14,8 @@ struct CollectionManagerWindow: View {
 
     @EnvironmentObject private var collectionStore: CollectionStore
     @EnvironmentObject private var autoFolderScanner: CollectionAutoFolderScanner
-    @EnvironmentObject private var coverExtractor: CollectionCoverExtractor
+    @Environment(\.collectionAdding) private var collectionAdding
     @EnvironmentObject private var folderAccess: FolderAccessStore
-    @EnvironmentObject private var preferences: AppPreferences
     @Environment(\.locale) private var locale
 
     @State private var selectedGroupID: UUID?
@@ -105,10 +104,8 @@ struct CollectionManagerWindow: View {
                         creating = RunningWorkRegistry.start(.save) {
                             let target = await CollectionBookAdding.create(
                                 .init(defaultName: "", books: [], fromShelf: false, fromDrop: false), name: name, autoFolder: chosen,
-                                in: group, preferences: preferences, folderAccess: folderAccess,
-                                collectionStore: collectionStore, coverExtractor: coverExtractor, autoFolderScanner: autoFolderScanner,
-                                // 待つ間に機能を OFF にされたら作らない。
-                                isCancelled: { Task.isCancelled || !preferences.libraryFeatureEnabled },
+                                in: group, context: collectionAdding, folderAccess: folderAccess, autoFolderScanner: autoFolderScanner,
+                                isCancelled: { Task.isCancelled },
                                 notify: { toast.show($0) })
                             guard !Task.isCancelled else { return }
                             creating = nil

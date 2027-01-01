@@ -35,6 +35,10 @@ struct WelcomeDropHandlingTests {
             )
         }
 
+        var context: CollectionAddingContext {
+            CollectionAddingContext(collectionStore: library.collections, coverExtractor: extractor, preferences: preferences)
+        }
+
         func close() {
             extractor.releaseResources()
             library.close()
@@ -45,8 +49,7 @@ struct WelcomeDropHandlingTests {
             await withCheckedContinuation { continuation in
                 let accepted = WelcomeDropHandling.createCollections(
                     fromDropped: urls, allowsEditing: true, state: state,
-                    collectionStore: library.collections,
-                    preferences: preferences, notify: notify, onFinished: { continuation.resume(returning: true) }
+                    context: context, notify: notify, onFinished: { continuation.resume(returning: true) }
                 )
                 if !accepted { continuation.resume(returning: false) }
             }
@@ -57,15 +60,10 @@ struct WelcomeDropHandlingTests {
             _ urls: [URL], onto collectionID: UUID, meanwhile: () -> Void = {},
             notify: @escaping @MainActor (String) -> Void = { _ in }
         ) async {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                WelcomeDropHandling.addDropped(
-                    urls, toCollection: collectionID, collectionStore: library.collections,
-                    coverExtractor: extractor, preferences: preferences, notify: notify,
-                    onFinished: { continuation.resume() }
-                )
-                // 振り分けの Task はメインアクターの上で、ここから戻った後に走る ―― その前に変える。
-                meanwhile()
-            }
+            let adding = context.add(foundIn: urls, to: collectionID, in: nil, report: notify)
+            // 振り分けの Task はメインアクターの上で、待ち始めた後に走る ―― その前に変える。
+            meanwhile()
+            await adding?.value
         }
     }
 
@@ -87,7 +85,7 @@ struct WelcomeDropHandlingTests {
         #expect(
             WelcomeDropHandling.createCollections(
                 fromDropped: [book], allowsEditing: false, state: harness.state,
-                collectionStore: harness.library.collections, preferences: harness.preferences
+                context: harness.context
             ) == false
         )
         // コレクションの機能が OFF。
@@ -221,7 +219,7 @@ extension WelcomeDropHandlingTests {
         await withCheckedContinuation { continuation in
             let accepted = WelcomeDropHandling.createCollections(
                 fromDropped: urls, allowsEditing: true, state: harness.state,
-                collectionStore: harness.library.collections, preferences: harness.preferences,
+                context: harness.context,
                 onFinished: { continuation.resume(returning: true) }
             )
             // 振り分けの Task はメインアクターの上で、ここから戻った後に走る ―― その前に変える。
@@ -269,12 +267,10 @@ extension WelcomeDropHandlingTests {
         let otherItem = try #require(CollectionStore.makePendingItem(for: other))
         let source = try #require(store.createCollection(name: "A", in: group, items: [bookItem]))
         let target = try #require(store.createCollection(name: "B", in: group, items: [otherItem]))
-        let locale = harness.preferences.effectiveLocale
 
         // 呼び出しは #expect の外で: 中に置くと、マクロが閉包を Sendable でない引数として渡し直して警告になる。
         let tookKnown = WelcomeDropHandling.addKnownBooks(
-            [book], toCollection: target.id, collectionStore: store, coverExtractor: harness.extractor,
-            locale: locale, notify: { _ in })
+            [book], toCollection: target.id, context: harness.context, notify: { _ in })
         #expect(tookKnown)
         #expect(Set(store.items(in: target).map(\.bookID)) == [book.path, other.path])
         #expect(store.items(in: source).map(\.bookID) == [book.path])
@@ -283,8 +279,7 @@ extension WelcomeDropHandlingTests {
         let stranger = temporary.file("03.cbz")
         try makeArchive(stranger, number: 3)
         let tookStranger = WelcomeDropHandling.addKnownBooks(
-            [book, stranger], toCollection: target.id, collectionStore: store, coverExtractor: harness.extractor,
-            locale: locale, notify: { _ in })
+            [book, stranger], toCollection: target.id, context: harness.context, notify: { _ in })
         #expect(!tookStranger)
     }
 
@@ -317,8 +312,30 @@ extension WelcomeDropHandlingTests {
 
         // 右クリックの「コレクションに登録」(どの入口も同じ `CollectionBookAdding`)も、黙らずに同じ文で言う。
         let result = await CollectionBookAdding.add(
-            [book], to: collectionID, in: nil, collectionStore: harness.library.collections, coverExtractor: nil, locale: locale)
+            [book], to: collectionID, in: nil, context: harness.context)
         #expect(result?.message(locale: locale) == WelcomeDropHandling.collectionGoneMessage(locale: locale))
+    }
+
+    @Test("左ペインのコレクションへ落とした本は、調べている間にコレクションの機能が OFF になったら足さず、知らせも出さない(2027-01-01)")
+    func droppingWhileTheFeatureIsTurnedOffAddsNothing() async throws {
+        let harness = try Harness("welcome-drop-off")
+        defer { harness.close() }
+        let temporary = try TemporaryDirectory("welcome-drop-off")
+        let seed = temporary.file("seed.cbz")
+        try makeArchive(seed, number: 1)
+        let book = temporary.file("02.cbz")
+        try makeArchive(book, number: 2)
+        let group = try #require(harness.library.collections.libraries.first)
+        let pending = try #require(CollectionStore.makePendingItem(for: seed))
+        let collection = try #require(harness.library.collections.createCollection(name: "Shelf", in: group, items: [pending]))
+        let received = MessageBox()
+
+        await harness.drop([book], onto: collection.id, meanwhile: {
+            harness.preferences.libraryFeatureEnabled = false
+        }, notify: { received.messages.append($0) })
+
+        #expect(harness.library.collections.items(in: collection).count == 1)
+        #expect(received.messages.isEmpty)
     }
 }
 

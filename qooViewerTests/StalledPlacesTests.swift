@@ -481,10 +481,13 @@ struct StalledPlacesTests {
         try FileManager.default.copyItem(at: places.plain, to: added)
         let window = AppState(usesPageListCache: false)
         let opening = window.opening
-        let english = Locale(identifier: "en")
+        let suite = PreferencesSuite(label: "stalled-adding")
+        let preferences = suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        preferences.displayLanguage = .english
+        let context = CollectionAddingContext(collectionStore: library.collections, coverExtractor: nil, preferences: preferences)
         let add: @MainActor () async -> CollectionBookAdding.Result? = {
-            await CollectionBookAdding.add([places.stalled, added], to: shelf.id, in: opening,
-                                           collectionStore: library.collections, coverExtractor: nil, locale: english)
+            await CollectionBookAdding.add([places.stalled, added], to: shelf.id, in: opening, context: context)
         }
         let cancelled = Task { await FileSystem.$stalling.withValue(places.stall) { await add() == nil } }
         #expect(await eventuallyHere { opening.openWaitPurpose == .adding && places.stall.waitingCount == 1 })

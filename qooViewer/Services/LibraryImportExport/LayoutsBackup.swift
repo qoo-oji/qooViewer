@@ -19,12 +19,7 @@ extension LibraryImportExportService {
             )
             // ファイルノード識別子による解決の結果、実際のbookID(book.id)がJSON上のbookIDと
             // 異なることがある(リネーム・移動後)。以降はすべてbookID(実際の現在のパス)を使う。
-            // シークレットフォルダの本は、上書きで消す前に飛ばす(ブックマークと同じ)。
-            let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-            guard recording == .kept else {
-                summary.secretFolderSkippedBookIDs.insert(bookID)
-                continue
-            }
+            guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
             let layout = entry.layout
             // 差し替え検知(2.5節)の指紋を正しく記録するため、必ず実ファイルを読み込んだ
             // MangaBook(book)を使う(ページを持たないスタブでは指紋が不正確になり、次に
@@ -69,7 +64,7 @@ extension LibraryImportExportService {
             // 経緯(ユーザー報告): JSONインポートが非常に遅い。Xcodeのコンソールを見る限りJSONを
             // 1行読むたびにSQLiteへの書き込みが起きているように見える、との指摘。実際、以前は
             // 本全体設定を最大3回、ページ単位設定をpages.countぶんループしてそれぞれ
-            // setReadingDirectionOverride等/setPageLayoutStateを個別に呼んでおり、そのたびに
+            // setReadingDirectionOverride等と1ページの書き込みを個別に呼んでおり、そのたびに
             // 同期save()+reloadLayoutBookIDs()(全件フェッチ)+通知が走っていた(ページ単位設定は
             // 本によっては数百〜数千件になる)。ここでは反映すべき変更をpageChangesへ集計するに
             // とどめ、実際の書き込みはapplyImportedLayout(_:)へまとめて渡すことで、この本につき

@@ -730,14 +730,17 @@ struct CollectionAutoFolderScanTests {
         let book = temporary.file("book.cbz")
         try writeArchive(book, number: 1, modifiedAgo: 60)
 
+        let preferences = harness.suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        let adding = CollectionAddingContext(collectionStore: store, coverExtractor: harness.extractor, preferences: preferences)
         let refused = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
+            [book], to: collection.id, in: nil, context: adding))
         #expect(refused.refusedAsSynced)
         #expect(store.items(in: collection).count == 1)
 
         store.setAutoFolderSyncs(false, for: collection)
         let added = try #require(await CollectionBookAdding.add(
-            [book], to: collection.id, in: nil, collectionStore: store, coverExtractor: harness.extractor, locale: .current))
+            [book], to: collection.id, in: nil, context: adding))
         #expect(!added.refusedAsSynced)
         #expect(store.items(in: collection).count == 2)
     }

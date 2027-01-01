@@ -310,6 +310,23 @@ struct CollectionTileImageStoreTests {
         #expect(Set(left) == Set([requests[0], requests[2]].map(CollectionTileImageStore.entryName)))
     }
 
+    @Test("画像にできない壊れた札には「使った」印を付けない(2027-01-01)")
+    func aBrokenSheetIsNotMarkedAsUsed() async throws {
+        let harness = try makeHarness("tiles-broken")
+        // 材料の表紙が無いので、焼き直せない。
+        let cell = CollectionTileImageRequest.Cell(itemID: UUID(), anchor: .center, coverAspect: 0.6667)
+        let request = CollectionTileImageRequest(collectionID: UUID(), aspectRatio: .portrait, cells: [cell])
+        let file = harness.directory.appendingPathComponent(CollectionTileImageStore.entryName(for: request))
+        try FileManager.default.createDirectory(at: harness.directory, withIntermediateDirectories: true)
+        try Data("broken".utf8).write(to: file)
+        let old = Date(timeIntervalSinceNow: -9 * 86400)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file.path)
+
+        #expect(await harness.tiles.image(for: request, pixelSize: 256) == nil)
+        let marked = try #require(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        #expect(abs(marked.timeIntervalSince(old)) < 1)
+    }
+
     // MARK: - 後始末
 
     @Test("invalidate は、そのコレクションの札をディスクからもメモリからも捨てる")

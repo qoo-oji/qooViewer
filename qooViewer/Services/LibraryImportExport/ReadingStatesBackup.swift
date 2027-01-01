@@ -14,19 +14,15 @@ extension LibraryImportExportService {
         // 他のカテゴリと同じく、ファイルノード識別子での照合を優先する(別の端末・移動後で
         // パスが変わっていても引き継げる)。手がかりはメインで項目ごとの記録(窓口 C)から集め、解決はまとめて FileSystem の上で(`StoredBookLocator`)。
         let follower = BookIDFollower()  // 書くまでに移った本は、移った先へ
-        let located = await StoredBookLocator.check(await StoredBookLocator.materials(
-            forBookIDs: entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
-        )).map(\.status.trackedURL)
+        let located = await StoredBookLocator.check(
+            entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
+        ).map(\.status.trackedURL)
         // 譲った所で、ここまでの分は窓口が保存する(書いた回の終わり。譲っている間にほかの所が書いた行は、窓口の写しに
         // 入っている ―― 以前はここで全件を取り直していた)。
         await Array(zip(entries, located)).forEachBatch(of: 200) { batch in
             for (entry, found) in batch {
                 let bookID = follower.current(of: found?.path ?? entry.bookID)
-                let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-                guard recording == .kept else {
-                    summary.secretFolderSkippedBookIDs.insert(bookID)
-                    continue
-                }
+                guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
                 // フォルダの本のページの鍵は絶対パスなので、本が別のパスで見つかったら鍵も付け替える(PageKeyRelocation。ブックマーク・
                 // レイアウトの取り込みと同じ。2026-09-23 の 3 回目の監査の低 ―― 以前はそのまま写し、ページ番号へ落ちていた)。
                 let lastPageKey = entry.lastPageKey.map {

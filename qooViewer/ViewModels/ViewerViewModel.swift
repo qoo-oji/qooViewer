@@ -3575,10 +3575,9 @@ final class ViewerViewModel: ObservableObject {
     }
 
     /// ページ単位のレイアウトをまとめて1回のトランザクションとして書き込み(LayoutStore.setPageLayoutStatesのコメント参照)、
-    /// 表示に当てる。並びも固定する(LayoutStore.pinPageOrderIfNeeded)。
+    /// 表示に当てる。
     private func writeLayout(_ states: [String: PageLayoutState], focusPageKey: String? = nil) {
-        layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: rawPages.map(\.sortKey), recording: recording)
-        layoutStore.setPageLayoutStates(for: book, states, recording: recording)
+        layoutStore.setPageLayoutStates(for: book, states, allPageKeys: rawPages.map(\.sortKey), recording: recording)
         reloadLayoutData(focusPageKey: focusPageKey)
     }
 
@@ -3586,7 +3585,7 @@ final class ViewerViewModel: ObservableObject {
     /// 伝播範囲の選択(3.3節)は行わない(このページ自体を未設定に戻すだけの操作のため)。
     func clearPageLayout(atIndex index: Int) {
         guard recording == .kept, let targetPageKey = pageKey(at: index) else { return }
-        layoutStore.setPageLayoutState(for: book, pageKey: targetPageKey, state: nil, recording: recording)
+        layoutStore.clearPageLayoutStates(for: book, pageKeys: [targetPageKey])
         reloadLayoutData(focusPageKey: targetPageKey)
         layoutStore.noteEditedPage(targetPageKey, ofBookID: book.id)
     }

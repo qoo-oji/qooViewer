@@ -103,21 +103,11 @@ actor ThumbnailDiskCache: DiskCache {
     /// PageLoader(actor)から呼べばそのactorの上で、画面(MainActor)から呼べばメインスレッドで
     /// ファイルI/Oが走っていた。`@concurrent`を付けて初めてグローバルエグゼキュータへ移る。
     /// この型の他の`nonisolated async`も同じ理由で付けてある。
-    /// 読み出しとデコードは FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた。遅いディスクで詰まると
-    /// アプリ中の非同期の仕事が止まる。.claude/rules/concurrency-io-sandbox-localization.md)。
+    /// 読み方(決まった実行先・使った印)は `DiskCache.load`。
     @concurrent nonisolated func thumbnail(bookKey: BookKey, pageID: String) async -> PagePixelBuffer? {
-        // 無効のあいだはディスクに何も残っていないので読んでも無駄だが、それ以上に、
-        // 読むだけでもヒットしたファイルの更新日時を触ってしまう(下記)ため、必ず先に弾く。
-        guard await isEnabled, let folder else { return nil }
         let name = Self.entryName(bookKey: bookKey, pageID: pageID)
-        return await FileSystem.run(touching: .appContainerOnly) { (access: borrowing FileAccess) -> PagePixelBuffer? in
-            guard let source = folder.imageSource(name),
-                  let pixels = ImageDecoder.decodePixels(source: source, maxPixelSize: ImageDecoder.pageMaxPixelSize)
-            else { return nil }
-            // 最終アクセス日時を更新しておく(刈り込み `trim` がこれを基準に捨てる)。書き込みに
-            // 失敗しても実害は無いので結果は見ない。触るのは古くなったときだけ(窓口の `touchIfStale`)。
-            folder.touchIfStale(name, using: access)
-            return pixels
+        return await load(name) { folder, _ in
+            folder.imageSource(name).flatMap { ImageDecoder.decodePixels(source: $0, maxPixelSize: ImageDecoder.pageMaxPixelSize) }
         }
     }
 

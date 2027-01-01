@@ -83,17 +83,11 @@ actor FileBrowserThumbnailDiskCache: DiskCache {
 
     // MARK: - 読み書き
 
-    /// 保存してある JPEG。無ければ nil。読めたら最終アクセスとして更新日時を触る(刈り込みの基準。古くなったときだけ ――
-    /// 窓口の `touchIfStale`)。
-    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。読むのは FileSystem の決まった実行先の上(段 10。`FileSystem.run(touching: .appContainerOnly)` のコメント)。
+    /// 保存してある JPEG。無ければ nil(読み方は `DiskCache.load`)。
+    /// `@concurrent`: 呼び出し側(メインアクター)の上でファイルを読まない(ThumbnailDiskCache.thumbnail のコメント)。
     @concurrent nonisolated func data(for key: FileBrowserThumbnailKey) async -> Data? {
-        guard await isEnabled, let folder else { return nil }
         let name = key.fileName
-        return await FileSystem.run(touching: .appContainerOnly) { access in
-            guard let data = folder.read(name, using: access) else { return nil }
-            folder.touchIfStale(name, using: access)
-            return data
-        }
+        return await load(name) { folder, access in folder.read(name, using: access) }
     }
 
     /// 保存してあるか(読まず、最終アクセスも触らない)。先に作っておく役(FileBrowserVideoThumbnailWarmer)が、作り済みの

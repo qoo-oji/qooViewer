@@ -1274,18 +1274,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private final class OpenedWindow {
         private weak var appState: AppState?
         private var isSettled = false
-        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private let waiters = ResultWaiters<Void>()
 
         func settle(_ appState: AppState) {
             self.appState = appState
             isSettled = true
-            waiting.forEach { $0.resume() }
-            waiting = []
+            waiters.resumeAll(returning: ())
         }
 
         /// 出来るのを待つ。その後で閉じられていれば nil。
         func value() async -> AppState? {
-            if !isSettled { await withCheckedContinuation { waiting.append($0) } }
+            if !isSettled { _ = await waiters.wait() }
             return appState?.hostWindow == nil ? nil : appState
         }
     }

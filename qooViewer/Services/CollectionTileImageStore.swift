@@ -235,11 +235,11 @@ actor CollectionTileImageStore: DiskCache {
     func image(for request: CollectionTileImageRequest, pixelSize: Int) async -> CGImage? {
         let key = Self.cacheKey(request, pixelSize: pixelSize)
         if let hit = memoryCache.object(forKey: key) { return hit }
-        guard let folder else { return nil }
+        guard folder != nil else { return nil }
         let name = Self.entryName(for: request)
 
         // `await`のあいだこのactorは解放されるので、1枚の復号が他の札の読み出しを待たせない。
-        if let decoded = await Self.decode(name, in: folder, maxPixelSize: pixelSize) {
+        if let decoded = await decode(name, maxPixelSize: pixelSize) {
             memoryCache.store(decoded, forKey: key)
             return decoded
         }
@@ -285,18 +285,14 @@ actor CollectionTileImageStore: DiskCache {
             await task.value
             inFlight[request.signature] = nil
         }
-        guard let decoded = await Self.decode(name, in: folder, maxPixelSize: pixelSize) else { return nil }
+        guard let decoded = await decode(name, maxPixelSize: pixelSize) else { return nil }
         memoryCache.store(decoded, forKey: key)
         return decoded
     }
 
-    /// 読み出しと復号は FileSystem の決まった実行先の上で(`FileSystem.run(touching: .appContainerOnly)`。段 10 ―― 以前は協調スレッドプールの上で読んでいた)。
-    private nonisolated static func decode(_ name: String, in folder: DocumentFolder, maxPixelSize: Int) async -> CGImage? {
-        await FileSystem.run(touching: .appContainerOnly) { (access: borrowing FileAccess) -> PagePixelBuffer? in
-            guard let source = folder.imageSource(name) else { return nil }
-            // 使ったことを記す(容量の刈り込みは、最後に使ったのが古いものから捨てる)。
-            folder.touchIfStale(name, using: access)
-            return ImageDecoder.decodePixels(source: source, maxPixelSize: CGFloat(maxPixelSize))
+    private nonisolated func decode(_ name: String, maxPixelSize: Int) async -> CGImage? {
+        await load(name) { folder, _ in
+            folder.imageSource(name).flatMap { ImageDecoder.decodePixels(source: $0, maxPixelSize: CGFloat(maxPixelSize)) }
         }?.makeImage()
     }
 

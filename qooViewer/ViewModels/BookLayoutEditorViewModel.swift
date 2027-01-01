@@ -87,7 +87,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
     /// 本体(MangaBook)の読み込みが終わり、レイアウトの変更・並べ替えが行える状態かどうか。
     ///
     /// ページ一覧のキャッシュだけで先に行を描いている間はfalse。この間、レイアウト設定の
-    /// 書き込み(LayoutStore.setPageLayoutStateなど)はMangaBookを必要とするため実行できない。
+    /// 書き込み(LayoutStore.setPageLayoutStatesなど)はMangaBookを必要とするため実行できない。
     /// 押しても何も起きないボタンを見せるほうが不親切なので、呼び出し側(BookmarkListView)は
     /// この値を見て該当する操作を明示的に無効化する。
     @Published private(set) var isBookReady = false
@@ -264,8 +264,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         // ブックマークだけを見たので、ブックマークしか持たない本(許可の無い場所の本を直接開いてブックマークだけ付けた)は素のパスが
         // サンドボックスの外で読めず「見つかりません」になった。左ペインのダブルクリックでは開けるのに)。裏の読み込みなので
         // 繋がっていないボリュームへは繋ぎに行かない(.background)。
-        let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: layoutStore.records)
-        let status = await StoredBookLocator.check(materials)[0].status
+        let status = await StoredBookLocator.check([bookID], records: layoutStore.records)[0].status
         guard let url = status.usableURL else {
             // キャッシュから描けていても、本体が見つからないことに変わりはないので
             // 素直にエラー表示へ倒す(サムネイルもジャンプも機能しないため)。
@@ -503,7 +502,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
 
             // 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
             // 問題が、ここ(ページ並べ替え確定時に隣接関係が変わった見開き左/右の設定を削除する処理)
-            // にも残っていた。以前はここでlayoutStore.setPageLayoutState(state: nil)を対象ページ数
+            // にも残っていた。以前はここで1ページの削除を対象ページ数
             // ぶんループで個別に呼んでおり、そのたびに同期save()+reloadLayoutBookIDs()(全件
             // フェッチ)+通知が発生していた。見開きページを多く手動指定している本を大きく並べ替える
             // (先頭のページを末尾近くへ動かす等)と、隣接関係が変わる見開きページの数だけこれが
@@ -666,8 +665,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
                 setting: pageKey, to: state, in: readable, scope: scope,
                 isWideImage: { wideness[$0] ?? false }, isRightToLeft: effectiveReadingDirection == .rightToLeft
             )
-            layoutStore.pinPageOrderIfNeeded(for: book, allPageKeys: book.pages.map(\.sortKey), recording: recording)
-            layoutStore.setPageLayoutStates(for: book, states, recording: recording)
+            layoutStore.setPageLayoutStates(for: book, states, allPageKeys: book.pages.map(\.sortKey), recording: recording)
             // 除外状態が変わった可能性があるため、effectiveReadingIndex(ブックマークの突き合わせに
             // 使う空間)を振り直す。並び順自体(rowsの順序)は変わらない。
             refreshEffectiveIndices()
@@ -682,7 +680,7 @@ final class BookLayoutEditorViewModel: ObservableObject {
         guard let book else { return }
         let overridesByKey = currentOverridesByKey()
         let wasExcluded = overridesByKey[pageKey] == .excluded
-        layoutStore.setPageLayoutState(for: book, pageKey: pageKey, state: nil, recording: recording)
+        layoutStore.clearPageLayoutStates(for: book, pageKeys: [pageKey])
         // 「レイアウトなし」に戻す操作も、除外からの解除に当たる場合はsetPageLayoutと同じく
         // ファイル名基準の位置へ補正する(repositionExcludedPageByFilename参照)。
         if wasExcluded {

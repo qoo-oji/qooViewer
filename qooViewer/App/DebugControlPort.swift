@@ -515,10 +515,13 @@ final class DebugControlPort {
             }
             let recording = state.recording(forBookID: book.id)
             guard recording == .kept else { throw Failure("no recordable book with page \(index)") }
-            stores.layoutStore.setPageLayoutState(
-                for: book, pageKey: book.pages[index].sortKey, state: raw == "clear" ? nil : PageLayoutState(rawValue: raw),
-                recording: recording
-            )
+            let pageKey = book.pages[index].sortKey
+            if let layout = PageLayoutState(rawValue: raw) {
+                stores.layoutStore.setPageLayoutStates(
+                    for: book, [pageKey: layout], allPageKeys: book.pages.map(\.sortKey), recording: recording)
+            } else {
+                stores.layoutStore.clearPageLayoutStates(for: book, pageKeys: [pageKey])
+            }
             return [:] as [String: Any]
         case "scrollProbe":
             // 一覧の見え方(DebugScrollProbes)。出ていなければ nil。

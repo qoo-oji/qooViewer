@@ -1045,8 +1045,7 @@ final class BookOpening: ObservableObject {
             if case .collectionItem(let id, _) = entry, let item = appState?.collectionStore?.item(withID: id) { bookID = item.bookID }
             guard let records = appState?.records else { return .abandoned }
             // 裏の解決 ―― 飛ばす本の共有へ繋ぎに行かない。
-            let materials = await StoredBookLocator.materials(forBookIDs: [bookID], records: ItemRecords(records: records))
-            let status = await StoredBookLocator.check(materials)[0].status
+            let status = await StoredBookLocator.check([bookID], records: ItemRecords(records: records))[0].status
             guard !Task.isCancelled, stillWanted() else { return .abandoned }
             if status == .notResponding { return .timedOut(name: URL(filePath: entry.path).lastPathComponent) }
             if let url = status.usableURL { return .found(position: position, url: url) }
@@ -1261,7 +1260,7 @@ final class BookOpening: ObservableObject {
     ) async -> [URL] {
         let answers = await waitToOpen(in: opening(), purpose, intent: intent, isEnabled: isEnabled) {
             await StoredBookLocator.check(
-                await StoredBookLocator.materials(forBookIDs: books.map(\.bookID), records: records), purpose: .userOpen, grants: grants,
+                books.map(\.bookID), records: records, purpose: .userOpen, grants: grants,
                 asksItsApp: asksItsApp, opensPrivately: opensPrivately).map(\.status)
         }
         guard let answers, !Task.isCancelled else { return [] }

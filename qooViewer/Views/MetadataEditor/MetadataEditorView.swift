@@ -204,8 +204,7 @@ final class MetadataEditorModel {
         coverController = CoverOverrideController(target: .collectionCover, layoutStore: stores.layoutStore,
                                                   preferences: preferences,
                                                   resolveURL: { [records = metadataStore.records] in
-                                                      let materials = await StoredBookLocator.materials(forBookIDs: [$0], records: records)
-                                                      return await StoredBookLocator.check(materials)[0].status.usableURL
+                                                      await StoredBookLocator.check([$0], records: records)[0].status.usableURL
                                                   })
     }
 

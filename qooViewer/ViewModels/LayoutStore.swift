@@ -831,26 +831,12 @@ final class LayoutStore: ObservableObject {
         Dictionary(rows.rows(type, bookID: bookID).map { ($0.row[keyPath: pageKey], $0) }, uniquingKeysWith: { chosen, _ in chosen })
     }
 
-    /// 指定した1ページの設定を書き換える。stateがnilなら「レイアウトなし」に戻す
-    /// (行自体を削除する。詳細はPageLayoutState.swiftのコメント参照)。
-    ///
-    /// existingOrNewSettingsと同じく、ここにあった診断用ログ(呼び出しのたびにこの本の
-    /// PageLayoutOverride全件のpageKeyをsort+joinして出力するものが、書き込み前・insert直後・
-    /// save後の3箇所)も、真因(@Attribute(.unique))の判明・対処に伴って撤去した。
-    func setPageLayoutState(for book: MangaBook, pageKey: String, state: PageLayoutState?, recording: Recording) {
-        if let state { return setPageLayoutStates(for: book, [pageKey: state], recording: recording) }
-        let existing = rows.rows(PageLayoutRow.self, bookID: book.id).first { $0.row.pageKey == pageKey }
-        guard let existing else { return }
-        rows.delete([existing.id])  // 消すのは記録するかに関わらない(窓口の消す口)
-        notifyChanged(bookID: book.id, recording: .kept)
-    }
-
-    /// 複数ページの状態を1回のトランザクションとしてまとめて書き込む(3.3節の伝播範囲。
+    /// ページの状態(何ページでも)を1回のトランザクションとしてまとめて書き込む(「レイアウトなし」に戻すのは `clearPageLayoutStates`。3.3節の伝播範囲。
     /// 「本全体」「このページより前/後」のようにLayoutAutoCalculator.recalculateが一度に
     /// 何十件もの結果を返すケース向け)。
     ///
     /// 以前はViewerViewModel/BookLayoutEditorViewModel側で`for (key, state) in planned`と
-    /// ループし、setPageLayoutState(state:)をページ数ぶん個別に呼んでいた。この場合、対象の
+    /// ループし、1ページの書き込みをページ数ぶん個別に呼んでいた。この場合、対象の
     /// ページ数だけsave()・reloadLayoutBookIDs()・NotificationCenter通知が連続して発生する。
     /// 通知のたびに他ウインドウ(今開いているビューア)の購読が読み直しの
     /// 非同期タスクを新たに起動するため、多数の通知が短時間に連続すると、それらの再読み込み
@@ -861,11 +847,17 @@ final class LayoutStore: ObservableObject {
     ///
     /// 対象ページの既存行を1回のフェッチでまとめて取得し、メモリ上で全件反映してから、
     /// 最後に1回だけsave・通知することで、この種の競合の余地を無くす。
-    func setPageLayoutStates(for book: MangaBook, _ changes: [String: PageLayoutState], recording: Recording) {
+    ///
+    /// レイアウトは並びを前提に付けるので、本の並びもここで固定する(`pinPageOrderIfNeeded`)。
+    /// - Parameter allPageKeys: その本の全ページの鍵(`pinPageOrderIfNeeded`)。
+    func setPageLayoutStates(
+        for book: MangaBook, _ changes: [String: PageLayoutState], allPageKeys: [String], recording: Recording
+    ) {
+        pinPageOrderIfNeeded(for: book, allPageKeys: allPageKeys, recording: recording)
         guard !changes.isEmpty else { return }
         let bookID = book.id
         if writePageStates(changes, forBookID: bookID, recording: recording) {
-            // setPageLayoutStateと同じく、新規行を書き込む場合は本全体の指紋アンカーの存在を
+            // 新規行を書き込む場合は本全体の指紋アンカーの存在を
             // 保証しておく。
             _ = existingOrNewSettings(for: book, recording: recording)
         }
@@ -908,7 +900,7 @@ final class LayoutStore: ObservableObject {
     ///
     /// 経緯(ユーザー報告): JSONインポートが非常に遅い。従来のapplyLayoutsは、本全体設定を
     /// setReadingDirectionOverride/setForcedDisplayMode/setPageOrderOverrideで最大3回、
-    /// ページ単位設定をsetPageLayoutStateでページ数ぶんループしてそれぞれ個別に呼んでいた。
+    /// ページ単位設定を1ページずつページ数ぶんループしてそれぞれ個別に呼んでいた。
     /// これらはいずれも呼び出しのたびにsaveAndNotify(save()+reloadLayoutBookIDs()の全件
     /// フェッチ+NotificationCenter通知)を伴うため、ページ単位設定を数百〜数千件持つ本を
     /// 含むインポートでは、本1冊だけでそれだけの回数SQLiteへコミットしていたことになる。
@@ -937,7 +929,7 @@ final class LayoutStore: ObservableObject {
         }
         // 本全体設定・ページ単位設定のどちらか一方でも書き込む対象がある以上、必ず指紋アンカー
         // (BookLayoutSettings行)の存在を保証しておく(既存のsetXxxOverride系・
-        // setPageLayoutState(States)系と同じ考え方)。
+        // setPageLayoutStatesと同じ考え方)。
         let id = book.map { existingOrNewSettings(for: $0, recording: recording) }
             ?? existingOrNewSettings(forBookID: bookID, anchors: anchors, recording: recording)
         rows.update(BookLayoutRow.self, id: id, recording: recording) { settings in
@@ -977,7 +969,7 @@ final class LayoutStore: ObservableObject {
                 rows.delete(existing.dropFirst().map(\.id))
             } else {
                 // ページ単位のデータを新しく書くときは、本全体の指紋アンカー(BookLayoutSettings行)を必ず作る
-                // (setPageLayoutState と同じ。差し替え検知と、移動したときの付け替え ―― reconcileBookIDIfMoved は行を手がかりにする)。
+                // (setPageLayoutStates と同じ。差し替え検知と、移動したときの付け替え ―― reconcileBookIDIfMoved は行を手がかりにする)。
                 _ = existingOrNewSettings(for: book, recording: recording)
             }
             writeRotations([pageKey: value], forBookID: bookID, recording: recording)
@@ -1006,7 +998,7 @@ final class LayoutStore: ObservableObject {
     /// 見開き左/右の設定を削除する処理)向け。
     ///
     /// 経緯(ユーザー報告): JSONインポートで見つかったのと同じ「1件ごとにSQLiteへコミット」の
-    /// 問題が、ページ並べ替え時にも残っていた。setPageLayoutState(state: nil)を対象ページ数
+    /// 問題が、ページ並べ替え時にも残っていた。1ページの削除を対象ページ数
     /// ぶんループで個別に呼ぶと、見開き左/右を多く手動指定している本を大きく並べ替えた際、
     /// 隣接関係が変わったページの数だけsave()+reloadLayoutBookIDs()+通知が発生してしまう。
     /// 対象行をまとめて削除し、保存・再フェッチ・通知をこの並べ替え1回につき1回にまとめる。

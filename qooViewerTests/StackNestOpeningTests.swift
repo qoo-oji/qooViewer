@@ -353,8 +353,12 @@ struct StackNestOpeningTests {
         let collection = try #require(library.collections.createCollection(
             name: "Shelf", in: target, items: await CollectionStore.makePendingItems(for: [folder]).items
         ))
+        let suite = PreferencesSuite(label: "stacknest-collection")
+        let preferences = suite.makePreferences()
+        defer { withExtendedLifetime(preferences) {} }
+        let adding = CollectionAddingContext(collectionStore: library.collections, coverExtractor: nil, preferences: preferences)
         let result = await CollectionBookAdding.add(
-            [fixture.referenceURL], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
+            [fixture.referenceURL], to: collection.id, in: nil, context: adding
         )
         #expect(result == nil)
         #expect(library.collections.items(in: collection).count == 1)
@@ -362,7 +366,7 @@ struct StackNestOpeningTests {
         let other = fixture.temporary.file("Other Book")
         try FixtureFolder.make(at: other, pages: [.init("001.png", number: 1)])
         let mixed = await CollectionBookAdding.add(
-            [fixture.referenceURL, other], to: collection.id, in: nil, collectionStore: library.collections, coverExtractor: nil, locale: .current
+            [fixture.referenceURL, other], to: collection.id, in: nil, context: adding
         )
         #expect(mixed?.requestedCount == 1)
         #expect(library.collections.items(in: collection).count == 2)

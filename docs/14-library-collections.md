@@ -990,7 +990,7 @@ Finder などへドラッグしてアプリの外へ渡せる(`Views/Welcome/Hom
 | 落とした場所 | 扱い |
 |---|---|
 | 中央(コレクション一覧の札の上・余白、コレクションの中を含む)と、ホームのそれ以外の場所 | **本を開く**。ウインドウ全体に 1 つの受け口(`ContentView.windowBody` → `AppState.openDroppedFiles`)がいつでも開く |
-| 左ペインのコレクションの行の上 | **そのコレクションへ足す**(`WelcomeDropHandling.addDropped(_:toCollection:…)`)。中央から運んだ本も、Finder などから運んだファイルも。中央から運んだ本は、元のコレクションからは外れない。行を縁取って強調する |
+| 左ペインのコレクションの行の上 | **そのコレクションへ足す**(`CollectionAddingContext.add(foundIn:…)`)。中央から運んだ本も、Finder などから運んだファイルも。中央から運んだ本は、元のコレクションからは外れない。行を縁取って強調する |
 | 左ペインの「コレクション」の見出し・一覧の余白・「すべてのコレクション」の上 | **新しいコレクションを作る**(`WelcomeDropHandling.createCollections(fromDropped:)`。名前を訊くシート。ばらの本はまとめて 1 つ、棚のフォルダはフォルダごとに 1 つ)。節全体を縁取って強調する |
 
 左ペインの受け口は `fileURLDropTarget`(行と、節全体の 2 段。行の上は行の受け口が先に受ける)。シークレットウインドウでは
@@ -1014,10 +1014,12 @@ AppState → 閉包 → View の写し → `@EnvironmentObject` → AppState の
 この歯止めだった ―― 無くした直後は歯止めが抜け、本を読んで戻ってきたときに覚えのないシートが出た(2026-12-05 の 2 回目のコード
 レビュー。`creationEpoch` はそのために足した)。落とした先のコレクション・「本を追加」パネルの相手が待つ間に消えていたら、
 **新しいコレクションを作らずに**「コレクションがもう無いため、何も登録しませんでした」と知らせる(以前は消えた棚の代わりに名前を
-訊く作成へ回る・同じ名前で作り直していた)。コレクションへ足す途中で機能が OFF になったときは、始めた操作を終わらせる(止めないもの)。
+訊く作成へ回る・同じ名前で作り直していた)。コレクションへ足す・名前のシートから作る途中で
+機能が OFF になったら、足さず・作らず、知らせも出さない(2027-01-01。確かめるのは `CollectionAddingContext.classify`・`CollectionBookAdding`
+の中だけで、どの画面も自分では確かめない。以前は画面ごとに違い、左ペインへのドロップと「＋」からの作成は最後まで進めていた)。
 
 **振り分け・ブックマークの作成を待つ間は窓の札を出す**(2026-10-06 の応答性の点検 R2-10。`WelcomeDropHandling.createCollections(waitHost:)`・
-`addDropped(waitHost:)`・「＋」からの作成 ―― `BookOpening.beginOpenWait(.adding)`、「本を追加しています…」)。以前は落とした後、名前のシートか
+`CollectionAddingContext.add(foundIn:in:)`・「＋」からの作成 ―― `BookOpening.beginOpenWait(.adding)`、「本を追加しています…」)。以前は落とした後、名前のシートか
 トーストが出るまで何も出なかった(千冊の棚・ネットワークで数秒〜数十秒)。札の「中止」で打ち切ったら足さない(窓が閉じたときは
 打ち切らない)。振り分け(`CollectionDropClassifier.classify`)は FileSystem の上。
 
@@ -1832,7 +1834,7 @@ StackNest では画面の上にある絞り込み(フィルタのポップオー
 変更日の並び・列の割り付け) / `CollectionCoverSourceStoreTests` / `StorePersistenceTests`
 (→ [02](02-project-and-build.md#テストターゲットqooviewertests))。
 テストのための口(`settleExistenceRefresh` / `CollectionAutoFolderScanner.settle` /
-`CollectionCoverExtractor.waitUntilIdle` / `WelcomeDropHandling.createCollections(onFinished:)`・`addDropped(onFinished:)`)は、
+`CollectionCoverExtractor.waitUntilIdle` / `WelcomeDropHandling.createCollections(onFinished:)`)は、
 非同期の結果を「待つ」ためだけにあり、アプリのコードは使わない。`CollectionCoverStore` と
 `CollectionTileImageStore` のテストは必ず一時フォルダを渡す(既定のままだと利用者のカバー画像や
 キャッシュに書く)。

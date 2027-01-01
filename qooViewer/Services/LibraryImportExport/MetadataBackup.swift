@@ -29,9 +29,9 @@ extension LibraryImportExportService {
         // 現在のパスをbookIDとして使う(別マシン/移動後でパスが変わっていても引き継げる)。手がかりはメインで集め、
         // 解決はまとめて FileSystem の上で(`StoredBookLocator`)。
         let follower = BookIDFollower()  // 書くまでに移った本は、移った先へ
-        let located = await StoredBookLocator.check(await StoredBookLocator.materials(
-            forBookIDs: entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
-        )).map(\.status.trackedURL)
+        let located = await StoredBookLocator.check(
+            entries.map(\.bookID), sharing: entries.map(\.fileNodeIdentifier), records: stores.layouts.records
+        ).map(\.status.trackedURL)
         // 手がかりを後から作る本(bookID → 見つかった場所)。
         var locatorTargets: [String: URL] = [:]
         // 「足す」で変えない行・記録するかは、書く直前に決める(合間にメインを譲るので、その間に利用者が手を入れうる)。
@@ -40,11 +40,7 @@ extension LibraryImportExportService {
             var sourceImported = Set<String>()
             for (entry, found) in batch {
                 let bookID = follower.current(of: found?.path ?? entry.bookID)
-                let recording = Recording.of(bookID: bookID, leavesNoRecord: false)
-                guard recording == .kept else {
-                    summary.secretFolderSkippedBookIDs.insert(bookID)
-                    continue
-                }
+                guard let recording = recording(importingInto: bookID, summary: &summary) else { continue }
                 // 「足す」は、利用者が手を入れた行を変えない ―― 画面の約束は「既存のものは変えない」。置き換えるのはファイル名の読み
                 // だけの行(`isParsedOnly`。2026-09-22 から解析した本はすべて行を持つので、それを「まだ無い」とみなす)。以前はロックした
                 // 行だけを除いていて、ロックしていない行の直した欄・ルールセットが、読み込んだ値で黙って置き換わった(2026-09-22 の監査)。
