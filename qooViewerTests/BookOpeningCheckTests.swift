@@ -49,7 +49,7 @@ struct BookOpeningCheckTests {
         let bookmark = try present.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
         let stall = StallTesting(holding: granted)
         defer { stall.release() }
-        let mixed = [covered.path, present.path].map { StoredBookLocator.Material(bookID: $0) } + [.init(bookID: covered.path, bookmarks: [bookmark])]
+        let mixed = [covered.path, present.path].map { StoredBookLocator.Material(bookID: $0) }
         let check = FileSystem.$stalling.withValue(stall) {
             let access = FolderAccessStore(defaults: suite.defaults)
             return Task { await StoredBookLocator.check([mixed[0], mixed[1]], grants: access).map(\.status) }
@@ -63,12 +63,19 @@ struct BookOpeningCheckTests {
         })
         #expect(answer?.map { BookOpenFailure($0) } == [.timedOut, nil])
 
-        // ブックマークのある本は、その許可を待たない(時計を進めなくても答える)。
-        let waiting = FileSystem.$stalling.withValue(stall) { FolderAccessStore(defaults: suite.defaults) }
-        #expect(waiting.isResolving(covering: covered))
-        let marked = await StoredBookLocator.check([mixed[2]], grants: waiting)[0].status
+        // ブックマークのある本は、その許可を待たない(時計を進めなくても答える)。上で見切った場所は裏の解決が読み直さずに終わる
+        // (`FileSystem.each`)ので、まだ見切っていない別の場所を止める。
+        let other = try temporary.directory("other")
+        let otherBook = other.appendingPathComponent("book.cbz")
+        let otherSuite = PreferencesSuite(label: "opening-check-other")
+        #expect(await FolderAccessStore(defaults: otherSuite.defaults).add(url: other))
+        let otherStall = StallTesting(holding: other)
+        defer { otherStall.release() }
+        let waiting = FileSystem.$stalling.withValue(otherStall) { FolderAccessStore(defaults: otherSuite.defaults) }
+        #expect(await eventuallyHere { otherStall.waitingCount == 1 })
+        let marked = await StoredBookLocator.check([.init(bookID: otherBook.path, bookmarks: [bookmark])], grants: waiting)[0].status
         #expect(marked.usableURL?.lastPathComponent == "present.cbz")
-        #expect(waiting.isResolving(covering: covered))
+        #expect(waiting.isResolving(covering: otherBook))
     }
 
     // MARK: - 理由

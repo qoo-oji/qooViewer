@@ -63,7 +63,7 @@ struct FileMenuCommands: MenuBarCommands {
             Button("New Tab") {
                 // File ›「新規タブ」⌘T(2026-09-27)。手前の本のウインドウに、ホームから始まる空のタブを足す。
                 //
-                // タブバーの「＋」(SwiftUI が"main"の WindowGroup で作り、ContentView.applyWindowLifecycle が見分ける)とは
+                // タブバーの「＋」(SwiftUI が"main"の WindowGroup で作る)とは
                 // 別の経路で、こちらは自分で開いて自分でタブへ入れるので、見分けの推測を通らない。
                 // 本のウインドウが手前に無い(ウインドウが 1 枚も無い・補助ウインドウや環境設定が手前)ときは、Safari と同じく新しいウインドウを
                 // 開く。性質は環境設定「シークレットモードで起動」に従う(⌘N と違って性質を名前で選ぶ項目ではないので、起動時のウインドウと同じ)。
@@ -280,7 +280,6 @@ struct FileMenuCommands: MenuBarCommands {
                                         following: preferences.historyOpenBehavior, hasOpenBook: $0.currentBook != nil) == nil
                                 } ?? false
                             ) { [weak target] url, intent in
-                                FileSystem.beginAccess(url).handOff()
                                 // 「最近使った項目を開く」から選んだ本を、環境設定「本を開く」の「履歴から」に従って開く(2026-09-28。
                                 // 分岐は `BookWindowOpener.openFollowing`)。内容ウインドウが 1 枚も無ければ、主ウインドウの代わりの新しいウインドウで開く。
                                 //

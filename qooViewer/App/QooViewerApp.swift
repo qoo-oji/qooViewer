@@ -460,10 +460,9 @@ struct QooViewerApp: App {
     /// - Parameter isPrivateWindow: nilなら環境設定「シークレットモードで起動」に従う
     ///   ("main"だけがnilを渡す。ContentView.initのコメント参照)。
     private func contentWindow(
-        initialRequest: WindowContentRequest? = nil, isPrivateWindow: Bool? = nil,
-        windowValue: Binding<WindowContentRequest?>? = nil
+        initialRequest: WindowContentRequest? = nil, isPrivateWindow: Bool? = nil
     ) -> some View {
-        ContentView(initialRequest: initialRequest, isPrivateWindow: isPrivateWindow, windowValue: windowValue)
+        ContentView(initialRequest: initialRequest, isPrivateWindow: isPrivateWindow)
             // 表示言語は、Scene側の`.environment(\.locale, ...)`(メニューバーのcommands用)とは
             // 別に、ウインドウの中身にも直接付ける。Sceneに付けただけでは中身の`Text`には届かず、
             // 環境設定ウインドウ(SettingsView自身に付けている)だけが言語を切り替えられて、本の
@@ -501,8 +500,8 @@ struct QooViewerApp: App {
     /// (閉じたはずのウインドウのonAppearが再び発火する)、LaunchCoordinator.openAppState(forBookAt:)がそれを「まだ開いている」と
     /// 取り違え、外部から本を開いても新しいウインドウが出なかった(ユーザー報告、実機で確認)。
     private func bookWindowGroup(id: String, isPrivate: Bool, locale: Locale) -> some Scene {
-        WindowGroup(id: id, for: WindowContentRequest.self) { requestBinding in
-            contentWindow(initialRequest: requestBinding.wrappedValue, isPrivateWindow: isPrivate, windowValue: requestBinding)
+        WindowGroup(id: id, for: WindowContentRequest.self) { request in
+            contentWindow(initialRequest: request.wrappedValue, isPrivateWindow: isPrivate)
         }
         .windowResizability(.automatic)
         .defaultSize(width: 900, height: 640)
@@ -531,12 +530,13 @@ struct QooViewerApp: App {
                     // Finderから別の本を開こうとしたとき(環境設定「本を開く」の「Finderから」が
                     // 「新しいタブ/ウインドウで開く」の場合)に、AppDelegate自身は持たない
                     // openWindow環境値を使ってウインドウ/タブを作るための橋渡し。
-                    appDelegate.openInNewWindowOrTab = { request, destination, source, actsAsPrimaryWindow in
+                    appDelegate.openInNewWindowOrTab = { request, destination, source, actsAsPrimaryWindow, onOpened in
                         BookWindowOpener.open(
                             request, to: destination,
                             // 派生元が分からなければ手前の本のウインドウ。主ウインドウの代わりに開くときは派生元を持たない。
                             from: actsAsPrimaryWindow ? nil : source ?? BookWindowOpener.frontmostBookAppState(launchCoordinator),
-                            launchCoordinator: launchCoordinator, openWindow: openWindow, actsAsPrimaryWindow: actsAsPrimaryWindow)
+                            launchCoordinator: launchCoordinator, openWindow: openWindow, actsAsPrimaryWindow: actsAsPrimaryWindow,
+                            onOpened: onOpened)
                     }
                     // Dockアイコンの右クリックメニュー(ユーザー要望)からの新規ウインドウ。
                     // 同じ理由(AppDelegateはopenWindow環境値を持てない)での橋渡し。
@@ -857,8 +857,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// ウインドウ/タブを開くためのクロージャ(`BookWindowOpener.open` への橋渡し。AppDelegate自身はSwiftUIのopenWindow環境値を
     /// 持てないため)。第1引数は開く対象(URL1つとは限らない。BookOpenRequest参照)、第2引数は新しいタブかウインドウか、第3引数は
     /// 派生元のウインドウ(タブの追加先・大きさの基準。nilなら手前の本のウインドウ)、第4引数はこのウインドウが主ウインドウの役割を
-    /// 引き継ぐか(`BookWindowOpener.open` の `actsAsPrimaryWindow`)。
-    var openInNewWindowOrTab: ((BookOpenRequest, BookOpenDestination, AppState?, Bool) -> Void)?
+    /// 引き継ぐか(`BookWindowOpener.open` の `actsAsPrimaryWindow`)、第5引数は開いたウインドウを受け取る手(同 `onOpened`)。
+    var openInNewWindowOrTab: ((BookOpenRequest, BookOpenDestination, AppState?, Bool, @escaping (AppState) -> Void) -> Void)?
 
     /// Dockアイコンの右クリックメニュー(ユーザー要望)から、新しいウインドウを開くための
     /// 橋渡し。引数はシークレットかどうか。AppDelegate自身はSwiftUIのopenWindow環境値を
@@ -931,7 +931,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 出て、約 0.35 秒後に同じ位置へ本のウインドウが重なり、さらに約 1.2 秒後に後ろのホームがフェードして消える**のが毎回見えていた
         // (Finder のダブルクリック・Dock へのドロップでの起動。CGWindowList で実測)。主ウインドウは後始末(runExternalOpen の
         // 末尾)で閉じるので、それまで見せなければよい。本が 1 冊も無かったとき(主ウインドウをホームとして使う)と、ふつうの起動と
-        // 分かったときは戻す。どこかで戻し損ねても、3 秒後に戻す。
+        // 分かったときは戻す。渡された本の場所が応答せず下調べが終わらない間も、アプリが何も出さないままにはしない(3 秒の見張りで戻す)。
         //
         // 透明にするのは、画面に出るとキーウインドウの知らせが同期で届くその場(BookWindowOpener.expectNewWindow と同じ)。
         // 本のウインドウを開き始めたら(isLaunchingToOpenDocuments が下りたら)、後から来たウインドウは透明にしない。
@@ -1122,7 +1122,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // この起動の間にウインドウを動かしていると、その古い位置に出てから ContentView の復元で今の保存値へ飛んでいた
         // (2026-09-27、表示の切り替えの監査の 16)。新しいウインドウと同じく、画面に出たその場で今の保存値を当てる
         // (BookWindowOpener.expectNewWindow。キーウインドウの知らせの場で当てる)。
-        BookWindowOpener.expectNewWindow(frame: BookWindowOpener.savedMainWindowFrame, hidesUntilTabbed: false)
+        BookWindowOpener.expectNewWindow(frame: BookWindowOpener.savedMainWindowFrame)
         return true
     }
 
@@ -1130,23 +1130,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func openHandedOver(_ url: URL) {
         let now = Date()
         if let burst = stackNestHandoffBurst, now.timeIntervalSince(burst.lastAt) < Self.externalOpenMergeWindow {
-            stackNestHandoffBurst = (url, now)
-            // 2 冊目以降の参照ファイルを、直前の本のタブの右に新しいタブで開く。直前の本の窓は、その本が読み込まれるまで分からない(新しい窓・
-            // タブで開いたときは SwiftUI が後から作る)ので、少し待って探す(application(_:open:) の `openedInNewWindowBookURL` と同じ)。見つからなければ
-            // 手前の窓の隣、それも無ければ新しい窓。
-            let previousURL = burst.previousURL
+            // 2 冊目以降の参照ファイルを、直前の本のタブの右に新しいタブで開く。直前の本の窓は SwiftUI が後から作ることがあるので、
+            // 出来るのを待つ。閉じられていれば手前の窓の隣、それも無ければ新しい窓。
+            let opened = OpenedWindow()
+            stackNestHandoffBurst = (opened, now)
             let request = BookOpenRequest(url)
             let isPrivate = AppPreferences.isPrivateModeDefault
             Task { @MainActor [weak self] in
-                let found = await self?.waitForWindow(showing: previousURL, isPrivate: isPrivate)
-                let parent = found ?? self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
+                let previous = await burst.opened.value()
+                let parent = previous?.isPrivateWindow == isPrivate
+                    ? previous : self?.launchCoordinator?.frontmostContentAppState(matchingPrivacy: isPrivate)
                 MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") { [weak self] in
-                    self?.openInNewWindowOrTab?(request, .newTab, parent, false)
+                    self?.openInNewWindowOrTab?(request, .newTab, parent, false, opened.settle)
                 }
             }
         } else {
-            stackNestHandoffBurst = (url, now)
-            runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil)
+            stackNestHandoffBurst = (runExternalOpen(BookOpenRequest(url), notice: nil, intent: nil), now)
         }
     }
 
@@ -1180,7 +1179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         case .opensPrivately:
                             // シークレットウインドウで開く頼みが、待つのをやめた後に届いた。
                             MenuBarMenuGate.shared.run("AppDelegate.open-\(UUID().uuidString)") {
-                                self.openInNewWindowOrTab?(BookOpenRequest(url), .newPrivateWindow, nil, false)
+                                self.openInNewWindowOrTab?(BookOpenRequest(url), .newPrivateWindow, nil, false) { _ in }
                             }
                         case .opensAsUsual, nil: openHandedOver(url)
                         }
@@ -1247,16 +1246,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 request = secretSplit.other
                 takesFreshIntent = true
             }
-            // 先の回をもう開いたウインドウがあれば、そこで開き直す(上のコメント)。
-            var target = self.externalOpenGroup?.openedIn
-            if target?.hostWindow == nil { target = nil }
-            // 先の回が新しいタブ・ウインドウで開いた(環境設定「Finder から開いたとき」)なら、そのウインドウは開いた時点では
-            // 手元に無い(SwiftUI が後から作る)。その本を読み込んだウインドウを少し待って探し、そこで開き直す(2026-09-27 の監査。
+            // 先の回をもう開いたウインドウがあれば、そこで開き直す(上のコメント)。新しいタブ・ウインドウで開いた(環境設定「Finder から
+            // 開いたとき」)なら SwiftUI が後から作るので、出来るのを待つ(2026-09-27 の監査。
             // 以前はもう 1 枚タブ・ウインドウを開いて先の本が 2 つになるか、先の本と同じ本なら後の回の本が並びから落ちていた)。
-            if target == nil, let firstBookURL = self.externalOpenGroup?.openedInNewWindowBookURL {
-                target = await self.waitForWindow(showing: firstBookURL, isPrivate: AppPreferences.isPrivateModeDefault)
-                guard !Task.isCancelled else { return }
-            }
+            let target = await self.externalOpenGroup?.opened?.value()
+            guard !Task.isCancelled else { return }
             if let target {
                 if takesFreshIntent {
                     // 残りを開く。シークレットの本を回したときは、回した側の「開く」が今ある窓の意図を進める(BookOpening.open の
@@ -1276,10 +1270,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// その本を読み込んだウインドウ。SwiftUI が後から作るので、長くて 3 秒待って探す(取り消されたら・出てこなければ nil)。
-    private func waitForWindow(showing book: URL, isPrivate: Bool) async -> AppState? {
-        await Task.poll(every: .milliseconds(100), limit: 30) {
-            launchCoordinator?.openAppState(forBookAt: book, isPrivate: isPrivate).flatMap { $0.hostWindow == nil ? nil : $0 }
+    /// 外部からの「開く」を開いたウインドウ。新しいタブ・ウインドウは SwiftUI が後から作るので、出来るのを待てる形で控える。
+    private final class OpenedWindow {
+        private weak var appState: AppState?
+        private var isSettled = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func settle(_ appState: AppState) {
+            self.appState = appState
+            isSettled = true
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+
+        /// 出来るのを待つ。その後で閉じられていれば nil。
+        func value() async -> AppState? {
+            if !isSettled { await withCheckedContinuation { waiting.append($0) } }
+            return appState?.hostWindow == nil ? nil : appState
         }
     }
 
@@ -1291,14 +1298,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var urls: [URL] = []
         let startedAt: Date
         /// 先の回を開いたウインドウ(まとめ直したものはここで開き直す)。
-        weak var openedIn: AppState?
-        /// 先の回を新しいタブ・ウインドウで開いたときの、その本(`openedIn` は取れない。まとめ直したものは、この本を読み込んだ
-        /// ウインドウを探して開き直す)。
-        var openedInNewWindowBookURL: URL?
-        /// 先の回でシークレットウインドウへ回した本のパス(2026-10-04 の監査 O-9)。回した回は `openedIn` /
-        /// `openedInNewWindowBookURL` を控えない ―― 以前は回した元の窓(本を出していない)を「先の回を開いたウインドウ」として
-        /// 控え、まとめ直した並びをそこで開き直してまた回していた。新しい窓の回はノーマルの窓で探すので、回した先を見つけられずに
-        /// 3 秒待っていた。まとめ直しはこれらを除いた残りを、ふつうの「開く」として開く。
+        var opened: OpenedWindow?
+        /// 先の回でシークレットウインドウへ回した本のパス(2026-10-04 の監査 O-9)。回した回は `opened` を控えない ―― 以前は
+        /// 回した元の窓(本を出していない)を「先の回を開いたウインドウ」として控え、まとめ直した並びをそこで開き直してまた回していた。
+        /// まとめ直しはこれらを除いた残りを、ふつうの「開く」として開く。
         var routedPrivatelyPaths: Set<String> = []
         /// 本の無かった先の回が、ホームとして見せた起動時の主ウインドウ。続きの回の本は、そこには開かない(isLaunchingToOpenDocuments の
         /// コメント)。
@@ -1307,8 +1310,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var externalOpenGroup: ExternalOpenGroup?
     private var externalOpenTask: Task<Void, Never>?
 
-    /// StackNest が続けて渡している参照ファイルのうち直前に届いた本と、その時刻(application(_:open:))。
-    private var stackNestHandoffBurst: (previousURL: URL, lastAt: Date)?
+    /// StackNest が続けて渡している参照ファイルのうち直前に届いた本を開いたウインドウと、その時刻(application(_:open:))。
+    private var stackNestHandoffBurst: (opened: OpenedWindow, lastAt: Date)?
     /// 中身を読んでから開く参照ファイルの列(application(_:open:))。
     private let handoffReads = SerialWork(counting: nil)
 
@@ -1351,7 +1354,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `application(_:open:)` の続き(下調べを終えてから)。
     /// - Parameter intent: 頼まれた時点の開く意図。nil なら、番人を通って走る時点で取る(シークレットの本を先に回した残り。
     ///   `application(_:open:)` の openRest のコメント)。
-    private func runExternalOpen(_ request: BookOpenRequest, notice: String?, intent: BookOpening.Intent?) {
+    /// - Returns: 開いたウインドウ。
+    @discardableResult
+    private func runExternalOpen(_ request: BookOpenRequest, notice: String?, intent: BookOpening.Intent?) -> OpenedWindow {
+        let opened = OpenedWindow()
         // メニューバーのメニューが開いている間に外部(AppleScript・openコマンド等)から本を
         // 渡された場合は、メニューが閉じるまで保留する。ウインドウの再利用でも新規作成でも、
         // ウインドウタイトルの変更・ウインドウの生成・FocusedValueの変化を伴い、開いている
@@ -1398,7 +1404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if reusesWindows, let primaryAppState = launchCoordinator?.primaryAppState,
                primaryAppState.hostWindow != nil,
                primaryAppState.isPrivateWindow == opensPrivately {
-                target = openInPrimaryWindow(request, primaryAppState: primaryAppState, intent: intent)
+                target = openInPrimaryWindow(request, primaryAppState: primaryAppState, intent: intent, opened: opened)
             } else if reusesWindows, let found = launchCoordinator?.frontmostContentAppState(matchingPrivacy: opensPrivately) {
                 // バグ修正(ユーザー報告): primaryAppStateが上の条件を満たさない場合でも、実際に
                 // 本を表示している別のコンテンツウインドウがどこかに開いていれば、それを再利用する。
@@ -1409,7 +1415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // 開いてしまう不具合があった。)
                 // 性質が一致するウインドウだけを候補にする(すぐ上の主ウインドウの判定と同じ基準。
                 // LaunchCoordinator.frontmostContentAppState(matchingPrivacy:)参照)。
-                target = openInPrimaryWindow(request, primaryAppState: found, intent: intent)
+                target = openInPrimaryWindow(request, primaryAppState: found, intent: intent, opened: opened)
             } else {
                 // 再利用できる既存のmainウインドウが無い状態。「新しいウインドウ/タブで開く」と同じ経路
                 // (openInNewWindowOrTab、実体はBookWindowOpener.open)で、自前で新しい「book」ウインドウを
@@ -1447,7 +1453,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         self?.hiddenLaunchWindow = nil
                     }
                 }
-                openInNewWindowOrTab?(request, .newWindow, nil, true)
+                openInNewWindowOrTab?(request, .newWindow, nil, true, opened.settle)
                 target = nil
             }
             if routedPrivately {
@@ -1456,17 +1462,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.externalOpenGroup?.routedPrivatelyPaths.formUnion(ExternalOpenPreparation.routedPaths(of: request))
             } else {
                 // まとめ直しの回が同じウインドウで開き直せるように控える。
-                self.externalOpenGroup?.openedIn = target
-                if target == nil, request.urls.count == 1 { self.externalOpenGroup?.openedInNewWindowBookURL = request.urls[0] }
+                self.externalOpenGroup?.opened = opened
             }
             if let notice { target?.postViewerNotice(notice) }
         }
+        return opened
     }
 
     /// application(_:open:)から、実際に存在が確認できているprimaryAppStateへURLを開く処理。
     /// - Returns: 本を開いたウインドウ(新しいタブ・ウインドウを作ったときは nil)。
     private func openInPrimaryWindow(
-        _ request: BookOpenRequest, primaryAppState: AppState, intent: BookOpening.Intent
+        _ request: BookOpenRequest, primaryAppState: AppState, intent: BookOpening.Intent, opened: OpenedWindow
     ) -> AppState? {
         // ウインドウがDockに最小化された状態のままFinderから本を開くと、以前はウインドウの
         // 中身(表示中の本)だけが差し替わり、ウインドウ自体はDockに最小化されたまま
@@ -1485,8 +1491,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let openedHere = BookWindowOpener.openFollowing(
             preferences?.finderOpenBehavior ?? .replaceCurrentBook, request, in: primaryAppState, intent: intent
         ) { destination in
-            openInNewWindowOrTab?(request, destination, primaryAppState, false)
+            openInNewWindowOrTab?(request, destination, primaryAppState, false, opened.settle)
         }
+        if openedHere { opened.settle(primaryAppState) }
         return openedHere ? primaryAppState : nil
     }
 

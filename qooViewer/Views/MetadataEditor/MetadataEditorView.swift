@@ -911,10 +911,13 @@ struct MetadataBookTableView: View {
             })
             return items
         }
+        // 計算し直しの行が届いたら、この画面を描き直して表へ知らせる(表が持つ閉包の中の読みでは描き直されない)。
+        let _ = workspace.awaitsCalculation
         MetadataBookTable(books: workspace.books, positions: workspace.visiblePositions, selection: $workspace.selection,
                           sortOrder: $workspace.sortOrder, revealRequest: workspace.revealRequest,
                           lineSelection: $workspace.lineSelection, isEditingCell: $workspace.isEditingCell,
                           canEdit: canEdit, isEdited: isEdited, help: help, commit: commit, insert: insert,
+                          awaitsCalculation: { [workspace] in workspace.awaitsCalculation },
                           contextMenu: contextMenu,
                           toggleLock: { [workspace] id in workspace.setLocked([id], !workspace.isLocked(id)) },
                           coverView: { [preferences] id in

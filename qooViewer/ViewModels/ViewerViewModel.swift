@@ -967,8 +967,8 @@ final class ViewerViewModel: ObservableObject {
         // では誤差だが、ネットワークボリューム上の本では 1 ページごとに往復が要り、最初の見開きがその後ろで待たされた
         // (.claude/plans/network-volume-study.md §2.1)。先読みまで待つのは、開いた直後の数ページのページ送りを先に速くするため
         // (利用者の指摘 2026-09-25)。近傍の即時判定は loadCurrentSpread が最初の見開きと一緒に済ませるので、遅らせても
-        // 高速スクロールの保険としての役目は変わらない。先読みはページを送るたびに始め直されるので、待つのは上限
-        // (`warmUpPrefetchPollLimit`)まで。
+        // 高速スクロールの保険としての役目は変わらない。先読みはページを送るたびに始め直されるので、待つのは最初の見開きの後に
+        // 走っているものだけ(`PageLoader.finishCurrentPrefetch`)。
         if Self.scansWholeBook(book) {
             let total = book.pages.count
             if total > 0 {
@@ -993,8 +993,8 @@ final class ViewerViewModel: ObservableObject {
                 let pageLoader = self.pageLoader
                 startupTasks.append(Task(priority: .utility) { [weak self] in
                     await firstSpread.value
-                    // 最初の見開きの周りの先読み(loadCurrentSpread の終わりで始まる)が終わるまで待つ。上限あり。
-                    await Task.poll(every: .milliseconds(50), limit: Self.warmUpPrefetchPollLimit) { await !pageLoader.isPrefetching }
+                    // 最初の見開きの周りの先読み(loadCurrentSpread の終わりで始まる)が終わるまで待つ。
+                    await pageLoader.finishCurrentPrefetch()
                     guard !Task.isCancelled else { return }
                     await pageLoader.loadPersistedPageSizes()
                     await pageLoader.beginWholeBookScan()
@@ -3074,9 +3074,6 @@ final class ViewerViewModel: ObservableObject {
     static func registersMetadata(for book: MangaBook, skipsPersistence: Bool) -> Bool {
         !skipsPersistence && PlaceKey.pointsToFile(book.id)
     }
-
-    /// 本全体の下調べが、最初の先読みの終わりを待つ上限(50 ミリ秒おきに見る回数。約 10 秒)。
-    private static let warmUpPrefetchPollLimit = 200
 
     /// targetIndexのページを、次のページ(targetIndex + 1)と組にして見開き表示すべきかどうかを
     /// 判定する。loadCurrentSpread(実際に止まったページの表示)とloadTransitFrame(通過中の

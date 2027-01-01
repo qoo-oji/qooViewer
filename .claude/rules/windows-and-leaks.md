@@ -22,7 +22,7 @@ paths:
 
 **Windows**
 - Open book windows only with `BookWindowOpener.presentNewWindow`; never `.defaultWindowPlacement`. Tabs merge by privacy (`tabbingIdentifier`).
-- Keep each window's `WindowGroup` value equal to the shown book (`ContentView.windowValue`). A launch-by-open never uses the main window SwiftUI made.
+- Every window request carries its own id (`WindowContentRequest`); the window announces itself with it (`BookWindowOpener.windowDidArrive`). Never look for a new window by polling or with a time limit. A launch-by-open never uses the main window SwiftUI made.
 - Show a book only through `AppState.currentBook`; never construct a `ViewerView` elsewhere.
 - Edge bars and panels go through `EdgeReveal`: views only register a rule.
 - New local monitors for clicks in book windows skip `WindowActivationClickFilter.shared.isActivationClick(event)`.

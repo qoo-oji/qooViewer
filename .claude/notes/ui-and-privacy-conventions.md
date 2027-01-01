@@ -32,8 +32,7 @@
   after the wait; `openIntentWithoutClaiming()` for opens nobody asked for — side-panel pass-through, launch reopen, slideshow/export next book), checks
   `isStillWanted(_:)` after the wait and passes it to `open(…intent:)`: **the later request wins**, dropped results stay silent
   (2026-10-04 review R6-1 — the old `openRequestToken` let whichever wait finished first win). A book window's own first request takes
-  the serial noted when the window was asked for (`BookOpening.noteWindowCreatingRequest`, called right before `openWindow` by
-  `BookWindowOpener.presentNewWindow`, the one window-creating site since 2026-12-20; RC-2), and opens into new tabs/windows are never cancelled by other opens (`PendingBookOpens`, RC-3). Other windows keep working during the sheet, so whatever runs after it re-checks feature flags, read-only mode and the open book.
+  the serial noted when the window was asked for (`BookWindowOpener.ExpectedWindow.intent`; RC-2), and opens into new tabs/windows are never cancelled by other opens (`PendingBookOpens`, RC-3). Other windows keep working during the sheet, so whatever runs after it re-checks feature flags, read-only mode and the open book.
   `close()` on a window with a sheet never calls the sheet's completion handler (measured), so `WindowSheet` ends its sheet with Cancel from
   `willClose` of every window under it (`CloseWatch`) — several close paths (single-tab red button, Close Window over background tabs, the
   slideshow's Close Tab) call `close()` without checking for sheets.
@@ -105,9 +104,9 @@ matcher before entering (video thumbnail warmer, scanner registration, `makePend
   one (tab / replace / new window): window-creating paths (`BookWindowOpener.open`) route
 ## before
   **before** creating a window (`BookWindowOpener.openSecretBookPrivatelyIfNeeded`), in-window opens post
-  `BookOpening.privateRedirect` for `ContentView` — new entry points that open books must go through these. Each book window's
-  WindowGroup value is kept equal to the shown book (`ContentView.windowValue`): `openWindow(id:value:)` fronts any window with
-  an equal value instead of creating one. docs/06「シークレットフォルダ」, .claude/plans/secret-folder-plan.md.
+  `BookOpening.privateRedirect` for `ContentView` — new entry points that open books must go through these. Until 2027-01-01 each book
+  window's WindowGroup value was kept equal to the shown book because `openWindow(id:value:)` fronts any window with an equal value; now every
+  request has its own id, so a request always makes a window, and `BookWindowOpener.open` alone prevents opening a book twice (loading ones included). docs/06「シークレットフォルダ」, .claude/plans/secret-folder-plan.md.
 ## Tooltips use .toolTip(_:) (Views/ToolTip.swift), never .help
 - **Tooltips use `.toolTip(_:)` (`Views/ToolTip.swift`), never `.help`** (2026-12-23; check-api-bans COD-266): `.help` can stop appearing
   for the whole window (AppKit bug). Literals and `String.LocalizationValue` are translated, `String` values are shown as is; pass

@@ -43,20 +43,6 @@ struct ContentView: View {
     /// さらにWindowContentRequestで包んであるのは、フォルダを新しいタブ/ウインドウの
     /// ファイルブラウザで開くため(改善要望7 段階3。WindowContentRequestのコメント参照)。
     var initialRequest: WindowContentRequest?
-    /// このウインドウの WindowGroup の値(book / private / normal。"main" は nil)。**表示中の本に合わせて書き換える**
-    /// (`applyShownBookObservers`)。`openWindow(id:value:)` は同じ値のウインドウがあれば新しく作らずにそれを前へ出すので、値が作ったときの
-    /// 本のままだと、別の本へ移ったウインドウが「その本の窓」として前に出るだけで、本は開かない(2026-10-03、実機で判明:
-    /// シークレットフォルダの本を「入れ替え」で開いた後に、入れ替えられた本を新しいシークレットウインドウで開けなかった。
-    /// 次の本・前の本で移った窓でも同じことが起きていた)。
-    var windowValue: Binding<WindowContentRequest?>?
-    /// 本を開くために作った窓か(作ったときの値。`initialRequest` は windowValue を揃えるたびに変わるので、こちらで覚える)。
-    @State private var wasCreatedForBook: Bool
-
-    /// WindowGroup の値を揃えるための、いまの状態(applyShownBookObservers)。
-    private var windowValueState: WindowValueState {
-        if appState.currentBook != nil, let request = appState.lastOpenedBook?.request { return .shown(request) }
-        return appState.opening.loadingProgress != nil ? .loading : .home
-    }
     /// このウインドウがシークレットウインドウかどうか(何を記録しないかの定義は
     /// `AppState.isPrivateWindow`のコメント参照)。
     ///
@@ -70,15 +56,6 @@ struct ContentView: View {
     /// 中途半端な状態になる(シークレットで開いたはずのウインドウが、設定を戻した途端に
     /// 読書位置を書き始める)。
     private var isPrivateWindow: Bool { appState.isPrivateWindow }
-
-    /// このウインドウ/タブが「正当なもの」と確認できた(onAppearの通常セットアップ、または
-    /// applyWindowLifecycleでのタブグループ判定を通過した)かどうか。
-    /// falseの間はLastActiveBookStoreへの記録・クリアを行わない。これがないと、Finderからの
-    /// ファイルオープン時にAppKit/SwiftUIが原因不明のまま追加してしまう不正な空ウインドウ
-    /// (applyWindowLifecycle参照)が閉じられるまでの一瞬キーウインドウになった際、
-    /// 「本を開いていない状態」として誤って記録を消してしまう(せっかく正しい本を開いている
-    /// 元のウインドウの記録が消えてしまう)ことがあったため。
-    @State private var isConfirmedLegitimateWindow = false
 
     /// 本を開くために作ったウインドウ/タブ(`initialRequest`が本)で、その本の読み込みがまだ終わっていないか。
     ///
@@ -169,16 +146,11 @@ struct ContentView: View {
     ///   `@StateObject`のwrappedValueはウインドウにつき一度しか評価されないため、
     ///   `AppState.isPrivateWindow`はウインドウが閉じるまで変わらない。
     /// - Parameter defaults: ホームの 3 つの画面の状態の保存先。変えるのはテストだけ(窓を丸ごと組み立てる `WindowHarness`)。
-    init(initialRequest: WindowContentRequest? = nil, isPrivateWindow: Bool? = nil,
-         windowValue: Binding<WindowContentRequest?>? = nil, defaults: SavedSettings = .app) {
+    init(initialRequest: WindowContentRequest? = nil, isPrivateWindow: Bool? = nil, defaults: SavedSettings = .app) {
         let isTestHostWindow = RuntimeEnvironment.isRunningTests && defaults == .app
         self.isTestHostWindow = isTestHostWindow
         self.initialRequest = initialRequest
-        self.windowValue = windowValue
         _awaitsInitialBook = State(initialValue: initialRequest?.bookRequest != nil)
-        _wasCreatedForBook = State(initialValue: initialRequest?.bookRequest != nil)
-        // 値を渡してこないのは"main" WindowGroupだけ(isMainWindowGroupのコメント参照)。
-        self.isMainWindowGroup = (isPrivateWindow == nil)
         let resolvedIsPrivate = isPrivateWindow ?? AppPreferences.isPrivateModeDefault
         // ファイルブラウザにもここで渡す(FileBrowserState.isPrivateのコメント ―― つなぐより先に動き始めることがある)。
         _welcomeLibrary = StateObject(wrappedValue: WelcomeLibraryState(defaults: defaults, restoresMode: !isTestHostWindow))
@@ -199,15 +171,6 @@ struct ContentView: View {
         )
     }
 
-    /// このウインドウが、起動時にSwiftUIが自動的に作る"main" WindowGroupのものかどうか。
-    ///
-    /// 「アプリのコードが明示的に開いたウインドウかどうか」を表す唯一の手掛かりでもある。
-    /// "book"/"normal"/"private"はいずれも`openWindow(id:)`で明示的に開いたものなので、
-    /// 素性が確かで、下のonAppearの「正当なウインドウか」の判定を通す必要が無い。
-    /// 一方"main"は、ユーザーがタブバーの「+」で足した正当なものと、AppKit/SwiftUIが
-    /// 原因不明のまま勝手に作ってしまう空ウインドウ(applyWindowLifecycle参照)の
-    /// 区別が付かない ―― その判定が要るのはこのグループだけである。
-    private let isMainWindowGroup: Bool
     /// テストのために起動したアプリ自身のウインドウか(利用者の設定とホームに触らないよう、本棚だけを出す)。
     private let isTestHostWindow: Bool
 
@@ -918,10 +881,9 @@ struct ContentView: View {
             // **記録が残るかどうか**で振り直す(ContentView の WindowAccessor)。シークレットとそうでないウインドウを分けておくのは意図
             // (同じタブバーに並ぶと、いま読んでいる本が記録されるのか見分けられない。BookOpenDestination.newTab のコメント)。
             window?.tabbingIdentifier = isPrivateWindow ? "qooViewer.bookWindow.private" : "qooViewer.bookWindow"
-            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側が控えた位置・大きさを当て直す(画面に出たその場でも
-            // 当てている。BookWindowOpener.expectNewWindow。以前は既定の大きさで一瞬出てから飛んでいた)。
+            // 「新規ウインドウ/タブ」で開いたウインドウなら、開く側へ名乗る(下の onAppear が先のことも後のこともある)。
             if let window {
-                BookWindowOpener.applyPendingPlacement(to: window)
+                BookWindowOpener.windowDidArrive(appState, id: initialRequest?.id)
                 // 赤い閉じるボタン・Cmd+W の閉じ方を、本を開く前から揃える(BookClosingWindowDelegate.install のコメント。
                 // 以前は本を一度も開いていないタブだけ、赤いボタンが確認なしにタブ 1 枚を閉じていた)。
                 BookClosingWindowDelegate.install(on: window, appState: appState, preferences: preferences)
@@ -1048,56 +1010,6 @@ struct ContentView: View {
             DispatchQueue.main.async { appState.markWindowFrameSettled() }
         }
         .onAppear {
-            // すでに主ウインドウ(primaryAppState)が存在するのに、URLの指定なしで
-            // 「main」ウインドウグループの新しいインスタンス(=このContentView)が
-            // 生成されるケースには、実は2通りある。
-            // (a) タブバーの「+」ボタンでユーザーが明示的に新しいタブを追加した(正当。
-            //     ウェルカム画面のタブが増えることが期待される動作)
-            // (b) Finderの登録ファイルをDockアイコンへドラッグ&ドロップして開いたときなどに、
-            //     AppKit/SwiftUI側がapplication(_:open:)の呼び出しとは別に、原因不明のまま
-            //     この「空のmainウインドウ」をもう1つ自動的に開いてしまう(不正。
-            //     applicationShouldOpenUntitledFile/applicationShouldHandleReopenをどちらも
-            //     falseにしても防げなかった)
-            // この時点(初期化直後)ではどちらも見分けが付かないため、少し待って判定する
-            // (applyWindowLifecycle参照)。
-            // "main"以外のWindowGroup(book/normal/private)は常に正当なウインドウ。
-            // 主ウインドウの有無とは無関係に、こちらのコードが明示的に開いたものだから
-            // (isMainWindowGroupのコメント参照)。
-            //
-            // バグ修正(実機で確認): ここは以前`isPrivateWindow`を見ていた。当時は
-            // シークレットウインドウが"private" WindowGroupからしか生まれず、
-            // 「シークレット = 明示的に開かれた」が成り立っていたためである。
-            // 環境設定「シークレットモードで起動」(ユーザー要望)を足したことで、
-            // **"main"ウインドウもシークレットになりうる**ようになり、この前提が崩れた。
-            // その結果、AppKitが勝手に作った空の"main"ウインドウまで「常に正当」と見なされ、
-            // Finderから本を開くたびに空のウインドウが1枚残るようになっていた
-            // (統合ログで、2つ目のonAppearがこの分岐を素通りしていることを確認済み)。
-            guard launchCoordinator.primaryAppState == nil || launchCoordinator.primaryAppState === appState || initialRequest != nil || !isMainWindowGroup else {
-                Task { @MainActor in
-                    // appState.hostWindowはWindowAccessor経由で設定されるため、間に合っていない
-                    // ごく短い間だけ待つ。
-                    guard let window = await Task.poll(every: .milliseconds(25), limit: 20, { self.appState.hostWindow }) else { return }
-                    // ここでorderOut(隠す)をしてしまうと、タブグループへの参加自体が解除されて
-                    // しまうらしく、下のtabbedWindows判定が常に「単独」と誤判定されてしまうことが
-                    // 分かった。そのため、判定が終わるまで何もせずそのまま(表示された状態)で待つ
-                    // (不正なケースでは、閉じるまでのごく短い間だけ画面に映ってしまうが許容する)。
-
-                    // タブグループへの追加が完了するまで、少し待ちながら繰り返し確認する。
-                    if await Task.poll(every: .milliseconds(25), limit: 20, until: { (window.tabbedWindows?.count ?? 1) > 1 }) {
-                        // 正当な新しいタブ。主ウインドウとして登録したりapplyWindowLifecycle
-                        // を行ったりはせず、通常のウインドウ/タブと同様に最低限のセットアップだけ
-                        // 行う(すでに表示されているので、あらためて表示し直す必要はない)。
-                        isConfirmedLegitimateWindow = true
-                        connectWindowState()
-                        launchCoordinator.registerOpenAppState(self.appState)
-                        return
-                    }
-                    // 最後までどのタブグループにも加わらなければ、不正な空ウインドウと判断して閉じる。
-                    window.close()
-                }
-                return
-            }
-            isConfirmedLegitimateWindow = true
             connectWindowState()
             // シークレットウインドウは主ウインドウにはならない(主ウインドウは位置・サイズの記憶や
             // 「最後に開いていた本」の記録など、永続化と結びついた役割を持つため)。
@@ -1109,7 +1021,7 @@ struct ContentView: View {
             }
             // 「すでに開いている本を新しいウインドウ/タブで開こうとしたときに、既存の
             // ウインドウ/タブをアクティブにする」機能のために、このウインドウ/タブのAppStateを
-            // 開いている一覧へ登録する(BookWindowOpener.presentNewWindow参照)。
+            // 開いている一覧へ登録する(BookWindowOpener.open参照)。
             launchCoordinator.registerOpenAppState(appState)
             if let folder = initialRequest?.browsedFolder {
                 // フォルダを新しいタブ/ウインドウのファイルブラウザで開いた(改善要望7 段階3)。
@@ -1121,7 +1033,8 @@ struct ContentView: View {
                 // このウインドウはこの本のために作られたので、既に同じ本を開いている
                 // ウインドウがあっても譲らない(譲ると中身の無いウインドウだけが残る。
                 // そもそも作る前にBookWindowOpenerが同じ判定を済ませている)。
-                appState.opening.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true)
+                appState.opening.open(request: initialRequest, reusesExistingWindow: false, isInitialRequest: true,
+                                      intent: self.initialRequest.flatMap { BookWindowOpener.intent(forWindow: $0.id) })
                 // 読み込みを始めずに終えた(選んだ画像が多すぎる等)ときは、待たずにホームとエラーを出す。
                 if appState.opening.loadingProgress == nil, appState.currentBook == nil {
                     awaitsInitialBook = false
@@ -1219,6 +1132,7 @@ struct ContentView: View {
                     }
                 }
             }
+            BookWindowOpener.windowDidArrive(appState, id: initialRequest?.id)
         }
         // 起動時の「見つからなくなった本をコレクションから外しますか」(既定OFFの設定)。
         // 主ウインドウでしか出ない ―― 数えるのも尋ねるのも起動時の1回だけ
@@ -1260,25 +1174,7 @@ struct ContentView: View {
         }
     }
 
-    /// 主ウインドウ以外に現れた、URL指定なしの新しい「main」ウインドウ(上のonAppear参照)を、
-    /// 正当なもの(タブバーの「+」で追加された新しいタブ)か、不正なもの(Finderからの
-    /// ファイルオープン時などにAppKit/SwiftUIが原因不明のまま追加してしまう余分な空
-    /// ウインドウ)かを判別し、正当なら通常どおりセットアップして表示し、不正なら閉じる。
-    ///
-    /// 見分け方: 正当な新しいタブは、AppKitによってすぐに既存のウインドウのタブグループへ
-    /// 自動的に追加される(NSWindow.tabbedWindowsが2つ以上になる)。不正な方はどのタブ
-    /// グループにも属さない単独のウインドウのままなので、少し待っても2つ以上にならない。
-    ///
-    /// 判定が終わるまでウインドウを一瞬隠しておき(orderOut)、正当と分かればすぐに
-    /// 表示し直す(makeKeyAndOrderFront)ことで、不正な場合に「一瞬だけ表示されてすぐ
-    /// 消える空ウインドウ」がユーザーの目にできるだけ見えないようにする。
-    /// ウインドウ/タブの状態へ、アプリで共有するストアと環境設定をつなぐ(正当なウインドウと確かめた時点で 1 回)。
-    ///
-    /// **通常の経路(onAppear)とタブバーの「＋」の経路(applyWindowLifecycle)の両方がここを呼ぶ。** 以前は 2 か所に
-    /// 同じ代入を並べていて、「＋」の側にファイルブラウザの 5 行(環境設定・よく使う項目・シークレットか・`appState.fileBrowser`・
-    /// `appState.welcomeLibrary`)が足されていなかった(2026-09-23 の監査)。「シークレットモードで起動」が ON だと「＋」の
-    /// タブもシークレットなのに、最後に表示したフォルダ・一括リネームの入力・アイコン表示の絵のディスクキャッシュを書き、
-    /// 環境設定が届かないのでファイル操作もすべて断られ、「ホーム」メニューの依頼も届かなかった。
+    /// ウインドウ/タブの状態へ、アプリで共有するストアと環境設定をつなぐ(onAppear で 1 回)。
     private func connectWindowState() {
         appState.preferences = preferences
         appState.recentFiles = recentFiles
@@ -1396,18 +1292,19 @@ struct ContentView: View {
         )
     }
 
-    /// 出ている本・開く頼みの変化を、ほかの窓・メニュー・ウインドウの値へ伝える(bookOrHome の式を短くするため分けてある)。
+    /// 出ている本・開く頼みの変化を、ほかの窓・メニューへ伝える(bookOrHome の式を短くするため分けてある)。
     private func applyShownBookObservers<Content: View>(to content: Content) -> some View {
         content
         // シークレットフォルダの本をシークレットウインドウへ回す頼み(BookOpening.privateRedirect)。
-        .onChange(of: appState.opening.privateRedirect) { [weak appState, launchCoordinator, openWindow, wasCreatedForBook] _, redirect in
+        .onChange(of: appState.opening.privateRedirect) { [weak appState, launchCoordinator, openWindow, wasCreatedForBook = initialRequest?.bookRequest != nil] _, redirect in
             guard let redirect else { return }
+            appState?.opening.privateRedirect = nil
             // 通り抜けの移動(サイドパネルのフォルダブラウザ。履歴に残さない要求)は、焦点を移さず同じタブで入れ替える
             // (2026-10-04 の監査 O-4・決定 4。BookWindowOpener.openSecretBookPrivatelyQuietly)。
             BookWindowOpener.openSecretBookPrivately(
                 redirect.request, source: appState, launchCoordinator: launchCoordinator, openWindow: openWindow,
                 initialEdge: redirect.initialEdge, startsSlideshow: redirect.startsSlideshow,
-                quietly: !redirect.request.recordsInHistory)
+                quietly: !redirect.request.recordsInHistory, access: redirect.access)
             // この本を開くためだけに作られた窓で、まだ一度も本を出していないなら閉じる。ノーマルの窓を作る所は作る前に回すので、
             // ここへ来るのは棚を読み替えた先がシークレットフォルダの本だったときぐらい(BookOpening.open)。判定は AppState の
             // いまの値で見る(読み込みをやめた知らせ・awaitsInitialBook の書き換えとの順序に頼らない。コードレビューの指摘)。
@@ -1417,19 +1314,6 @@ struct ContentView: View {
                   appState.lastOpenedBook == nil, let window = appState.hostWindow else { return }
             window.alphaValue = 0
             window.close()
-        }
-        // ウインドウの WindowGroup の値を、表示中の本の要求に揃える(`windowValue` のコメント)。本を閉じてホームに戻ったら・最初の本の
-        // 読み込みが本を出さずに終わったら(開けなかった・やめた)nil。揃えるのは変わったときだけ(最初の値は、そのウインドウを作った
-        // 要求そのもの)。読み込み中は触らない。
-        .onChange(of: windowValueState) { _, state in
-            guard let windowValue else { return }
-            let value: WindowContentRequest?
-            switch state {
-            case .loading: return
-            case .shown(let request): value = .book(request)
-            case .home: value = nil
-            }
-            if windowValue.wrappedValue != value { windowValue.wrappedValue = value }
         }
         // シークレットフォルダの本・StackNest の本がビューアに出たら知らせる(ノーマルの窓で、シークレットの見た目へ切り替わったとき。
         // SecretFolderStore・MangaBook.leavesNoRecord)。そうでない本から替わったとき(理由が替わったときも)だけで、シークレットフォルダの
@@ -1453,15 +1337,14 @@ struct ContentView: View {
     /// 誤って記録しないようにするための判定)。本を開いていなければ記録をクリアする
     /// (終了時にウェルカム画面を見ていたなら、次回もウェルカム画面から始まるのが正しいため)。
     ///
-    /// isConfirmedLegitimateWindowがtrueになるまでは何もしない(このウインドウがまだ
-    /// 正当なものと確認できていない間に誤って記録をクリアしてしまうのを防ぐため。
-    /// isConfirmedLegitimateWindowのコメント参照)。
+    /// 共有のストアとつなぐ(`connectWindowState`)までは何もしない ―― まだ前回の本を開き直していない起動時のウインドウが、
+    /// 「本を開いていない状態」として記録を消さないように。
     ///
     /// 「起動時に前回開いていた本を自動的に開く」設定がOFFのときは、この記録自体が
     /// 使われることがないため、無駄な書き込みをしないよう最初に確認する。
     private func updateLastActiveBookRecordIfKeyWindow() {
         guard preferences.launchOpensLastBook else { return }
-        guard isConfirmedLegitimateWindow,
+        guard appState.launchCoordinator != nil,
               let hostWindow = appState.hostWindow, NSApp.keyWindow === hostWindow else { return }
         if let book = appState.currentBook {
             // 開き直せない本(渡された本 ―― 参照ファイルは渡すたびに作り直される。MangaBook.canBeReopened)も記録しない(クリアもしない)。
@@ -1718,10 +1601,4 @@ enum NoRecordReason: Equatable {
     }
 }
 
-/// ウインドウの値を何に揃えるか(ContentView.applyShownBookObservers)。
-private enum WindowValueState: Equatable {
-    case loading
-    case shown(BookOpenRequest)
-    case home
-}
 

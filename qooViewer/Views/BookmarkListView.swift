@@ -160,7 +160,8 @@ private enum EditorBookOpening {
         closeEditor: @escaping () -> Void
     ) {
         func show(in shown: AppState) {
-            if let page { shown.viewer?.jumpToPageIndex(page.index) }
+            // 読み込み中の窓に出ているのは、まだ前の本。
+            if let page, shown.opening.loadingProgress == nil { shown.viewer?.jumpToPageIndex(page.index) }
             shown.hostWindow?.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             closeEditor()
@@ -185,7 +186,6 @@ private enum EditorBookOpening {
                 forBookAt: url,
                 isPrivate: opensPrivately || BookWindowOpener.shouldOpenSecretBookPrivately(request, opensPrivately: opensPrivately)
             ) { return show(in: shown) }
-            FileSystem.beginAccess(url).handOff()
             if let target {
                 target.opening.open(request: request, intent: intent)
                 closeEditor()
@@ -194,7 +194,8 @@ private enum EditorBookOpening {
                 // 窓を作るのは BookWindowOpener を通す(監査 O-3。以前は openWindow を直に呼び、シークレットフォルダの本では
                 // ノーマルの窓が一瞬できてから閉じた ―― docs/06「窓を作る所は作る前に回す」)。
                 BookWindowOpener.open(
-                    request, to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow, onOpened: closeEditor)
+                    request, to: .newWindow, from: nil, launchCoordinator: launchCoordinator, openWindow: openWindow,
+                    onOpened: { _ in closeEditor() })
             }
         }
     }
@@ -669,7 +670,7 @@ struct BookmarkEditorView: View {
                                             launchCoordinator: launchCoordinator,
                                             openWindow: openWindow,
                                             // 本を開いたら、その操作の元になったこの編集ウインドウは閉じる(openBook(bookID:)と同じ)。
-                                            onOpened: { closeEditorWindow() }
+                                            onOpened: { _ in closeEditorWindow() }
                                         )
                                     }
                                 }

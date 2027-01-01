@@ -516,9 +516,11 @@ final class MetadataWorkspace {
         }
     }
 
-    /// DB へ書いた回数と、そのうちメタデータ生成の読みが届いた回数(`setLocked` が、まだ届いていない直しを待つかを決める)。
-    @ObservationIgnored private var committed = 0
-    @ObservationIgnored private var reflected = 0
+    /// DB へ書いた回数と、そのうちメタデータ生成の読みが届いた回数。
+    private var committed = 0
+    private var reflected = 0
+    /// まだ読みの届いていない直しがあるか(`setLocked` と、表の Tab の移動が待つ)。
+    var awaitsCalculation: Bool { committed != reflected }
 
     // MARK: - ほかの画面が DB を変えたとき
 
@@ -983,7 +985,7 @@ final class MetadataWorkspace {
         // 古い行の値でロックして、直した値が消えた)。DB へは値と一緒に書く(ロックした行は直した欄を持たない)。
         // まだ読みの届いていない直しが無ければ、見えている値でその場でロックする(待つと、その間にほかの本を直した影響
         // ―― 錨でシリーズが変わるなど ―― まで入ってしまう)。
-        let values = committed == reflected ? shownValues(targets) : nil
+        let values = awaitsCalculation ? nil : shownValues(targets)
         for id in targets { states[id] = BookMetadataRowState(isLocked: true, ruleSet: states[id]?.ruleSet) }
         forgetUndo(for: targets)
         refreshRegistration(Array(targets))

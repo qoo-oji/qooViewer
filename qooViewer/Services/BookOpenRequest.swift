@@ -10,12 +10,8 @@ import Foundation
 /// ここを`URL`のままにしておくと「複数画像を新しいウインドウで開く」が原理的に作れない。
 ///
 /// ■ 値に含めてよいもの
-/// **UUIDやタイムスタンプのような「毎回変わる値」を絶対に入れないこと。**
-/// SwiftUIの`openWindow(id:value:)`は「同じid + 等値のvalueのウインドウが既にあればそれを前面に
-/// 出す」という重複防止を持っており、これがLaunchCoordinator側の重複判定をすり抜けたとき
-/// (閉じたはずのウインドウのAppStateが生き残る既知の挙動)の最後の砦になっている。
-/// 毎回異なる値を含めるとこの砦が無くなり、同じ本のウインドウが際限なく開きうる。
-/// `urls`を正規化(重複除去＋自然順ソート)しているのも、同じ選択が常に同じ値になるようにするため。
+/// UUIDやタイムスタンプのような「毎回変わる値」は入れない。頼みごとの番号はウインドウへ渡す側(`WindowContentRequest.id`)が持つ。
+/// `urls`を正規化(重複除去＋自然順ソート)しているのは、同じ選択が常に同じ値になるようにするため。
 ///
 /// ■ Codable
 /// `WindowGroup(for:)`の要件を満たすためだけのもので、実際に永続化されることはない
@@ -47,11 +43,9 @@ nonisolated struct BookOpenRequest: Codable, Hashable, Sendable {
     /// **セキュリティスコープを開く箇所は、開く前に必ずこれを見ること。**
     /// 開く箇所は2つあり、以前は`BookOpening.open(request:)`にしか判定が無かった:
     ///   ・`BookOpening.open(request:)` … 開いた本のぶんを、次に本を開くまで握り続ける
-    ///   ・`BookWindowOpener.open` … 新しいウインドウへ渡すあいだだけ握る
-    ///     (`AccessScope.handOff`)
+    ///   ・`BookWindowOpener.open` … 新しいウインドウへ渡す(`BookOpening.keepAccess`)
     /// 後者に判定が無かったため、「新しいウインドウ/タブで開く」やFinderからの複数選択では、
-    /// この後どのみち上限で弾かれる要求のために**URLの数だけ拡張を消費**していた
-    /// (10秒で解放されるので恒久リークではないが、上限を設けた理由そのものに穴が空いていた)。
+    /// この後どのみち上限で弾かれる要求のために**URLの数だけ拡張を消費**していた。
     var exceedsImageSelectionLimit: Bool { urls.count > Self.maxImageSelectionCount }
 
     /// この本を「最近開いたファイル」に残すかどうか。既定はtrue(残す)。

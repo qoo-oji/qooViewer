@@ -286,7 +286,7 @@ FileBrowserOperations(ウインドウごと。1 本ずつ直列・確認の受�
   並ぶ。`SceneBuilder` は条件分岐できないので ON の間も並べない ―― 入り口は「ホーム」メニュー・右クリック・環境設定にある)、OFF にした時点で
   開いていたウインドウは自分で閉じる(`closesWhileOff(_:windowID:dropSheet:)`。2026-12-30 に「コレクションの管理」と
   共通の部品にした)。**シートが付いている間の `dismissWindow` は何も起こさない**(`.sheet` の `onDismiss` から呼んでもまだ早い。どちらも
-  2026-09-21 の実機)ので、先にシートを下ろし、`NSWindow.attachedSheet` が nil になるのを待ってから閉じる。`.commandsRemoved()` は開いている間のメニュー下端のウインドウの一覧からも外してしまうので、ウインドウの側で
+  2026-09-21 の実機)ので、先にシートを下ろし、シートが下りた知らせ(`NSWindow.didEndSheetNotification`)で閉じる。`.commandsRemoved()` は開いている間のメニュー下端のウインドウの一覧からも外してしまうので、ウインドウの側で
   `isExcludedFromWindowsMenu = false` に戻す(載るのは開いている間だけ。2026-09-21 の実機)。最初の版はこの 3 つが抜けていて、OFF の間もウインドウへ届き、そこの「アクセスを許可」や移動の提案の「更新」から
   自動リネームが動き出した(2026-09-21 の監査の F1)。
 - 淡色ではなく消すのは、コレクションの機能と同じ理由 ―― 機能そのものが無く、設定は環境設定ウインドウでしか変わらない(メニューを開いている最中に項目の数は変わらない)。
@@ -571,15 +571,14 @@ Finder で、最初はそれを手本にしていたが、2026-10-01 に実物�
 
 ## 新しいタブ・ウインドウで開く(`WindowContentRequest`)
 
-本のウインドウの提示値を `BookOpenRequest` から `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)に広げた。
+本のウインドウの提示値を `BookOpenRequest` から `WindowContentRequest`(`.home()` / `.book(_:)` / `.browse(_:selecting:)`)に広げた。
 `BookWindowOpener.openFolder(_:selecting:to:from:openWindow:)` が開き、受け取った `ContentView` は `welcomeLibrary.mode = .browser` +
 `fileBrowser.prepare(showing:selecting:)`。`selecting` は「ファイルブラウザで表示」でファイルを示すときだけ入る(段階 8)。
 
-- **`browse` は開くたびに `nonce` を変える。** `openWindow(id:value:)` は等値の値のウインドウを前面に出すだけなので、
-  同じフォルダを 2 枚で見られなくなる(本はそれを二重に開かない砦として使っている)。状態復元は無効なので値は残らない。
+- 値には頼むたびに別の番号が付く(docs/03)ので、同じフォルダを 2 枚で見られる。状態復元は無効なので値は残らない。
 - 通常ウインドウは `"book"` ではなく `"normal"` で開く(`BookWindowGroup.id(forBrowsing:inheritingFrom:)`)。2 つは同じ作りで、
   `"normal"` はホームから始まるウインドウに使う。
-- 重複の判定はしない。セキュリティスコープは本と同じ 10 秒の受け渡し(`AccessScope.handOff`)。
+- 重複の判定はしない。セキュリティスコープは本と同じく、出来たウインドウが受け取って持つ(`BookOpening.keepAccess`)。
 - 右クリックの「新規タブ/ノーマル/シークレットで開く」は、**フォルダなら常にファイルブラウザとして**開く(2026-10-24。それまでは画像フォルダを
   本として開いていた。本として開くのは ⌥ の「本として新規タブで開く」など ―― 上の「移動の規則」)。本と画像はそのタブ・ウインドウのビューアで。
 
@@ -2186,7 +2185,7 @@ qooLibrary の実装(`VideoThumbnailLoading` ほか)を写した。実測の経�
 | `AutoRenameTests` | 自動リネームの名前の決め方(置き換えの大文字小文字・拡張子に掛けない・拡張子の丸ごとの置き換え・テキストの追加と既に付いているとき・順番・変え続ける規則・衝突と避けた名前・使えない名前)、対象の範囲、確認の印、JSON の往復、書き終わりの判定と Finder のコピー中の印 |
 | `AutoRenameServiceTests` | 実行役を一時フォルダと本物の FSEvents で: 確認済みの対象の今ある項目、確認待ちと黙って確認済みにする場合、新しい項目と移ってきたフォルダの中身、フォルダの規則とサブフォルダの範囲、衝突、変え続ける規則を 1 回だけ記録、実行ログからの復元と除外、読み取り専用の間は復元しないこと、読み取り専用モード、よく使う項目の外、開いている本、Finder のコピー中、見つからない対象を OFF にして移動を提案・更新、ゴミ箱、別のボリューム、権限なし、保存 |
 | `FileBrowserAutoRenameMenuTests` | 右クリックの「自動リネーム」の淡色、規則ごとのチェックで対象に入れる・外す、このフォルダの規則を作成、足せないフォルダ |
-| `FileBrowserModelTests` | `GridKeyboardNavigation`、`WindowContentRequest` の往復と `nonce`、`FavoriteLocationStore`、`WelcomeLibraryState.mode` |
+| `FileBrowserModelTests` | `GridKeyboardNavigation`、`WindowContentRequest` の往復と番号、`FavoriteLocationStore`、`WelcomeLibraryState.mode` |
 
 画面そのものは実機で確認する。
 

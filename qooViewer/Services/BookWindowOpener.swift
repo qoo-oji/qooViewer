@@ -9,7 +9,7 @@ import Combine
 /// お気に入り一覧(ウインドウ用とタブ用で2つ)、「お気に入りの編集」ウインドウ(同じく2つ。
 /// お気に入りは 2026-10-24 に機能ごと削除)。どれも
 ///   ①WindowGroupのidを決める → ②セキュリティスコープを渡す → ③開く直前のNSApp.windowsを
-///   控える → ④openWindow → ⑤ポーリングで増えたウインドウを見つける → ⑥位置とサイズを
+///   控える → ④openWindow → ⑤増えたウインドウを見つける → ⑥位置とサイズを
 ///   決める → ⑦タブなら親へ追加する → ⑧前面に出す
 /// という同じ8手順を書いており、実際にコピーごとの食い違いも生じていた
 /// (「すでに同じ本を開いているウインドウがあればそれを前面に出す」重複判定と、カスケード
@@ -31,9 +31,9 @@ enum BookWindowOpener {
     ///   派生元が無い場合(本を1つも開いていない、独立した編集ウインドウからの操作)はnil。
     ///   nilのときは`.newTab`も新しいウインドウとして開く ―― タブを追加すべき相手が
     ///   存在しないため。
+    /// - Parameter access: 開く側が先に開いたスコープ(棚のフォルダなど、本の URL だけでは読めないとき)。受け取ったウインドウが持つ。
     /// - Parameter onOpened: 実際に開き終えた(または既存のウインドウを前面に出し終えた)
-    ///   あとに呼ぶ。「ブックマーク・レイアウトの編集」ウインドウが自分自身を閉じるために使う。
-    ///   開けなかった場合(ウインドウが見つからなかった場合)は呼ばれない。
+    ///   あとに、そのウインドウを渡して呼ぶ。「ブックマーク・レイアウトの編集」ウインドウが自分自身を閉じるためなどに使う。
     /// - Parameter actsAsPrimaryWindow: 新しいウインドウが主ウインドウ(LaunchCoordinator.primaryAppState)の役割を引き継ぐ場合はtrue
     ///   (再利用できる既存のmainウインドウが無いときだけ)。派生元は持たず(`source` は nil)、シークレットかどうかは環境設定
     ///   「シークレットモードで起動」に従う。カスケード配置は行わず、前回終了時のフレームで開く(カスケードで上書きすると復元した位置が
@@ -50,7 +50,8 @@ enum BookWindowOpener {
         openWindow: OpenWindowAction,
         newWindowFrame: NSRect? = nil,
         actsAsPrimaryWindow: Bool = false,
-        onOpened: (() -> Void)? = nil
+        access: AccessScope? = nil,
+        onOpened: ((AppState) -> Void)? = nil
     ) {
         let newWindowFrame = actsAsPrimaryWindow ? savedMainWindowFrame : newWindowFrame
         let windowGroupID = BookWindowGroup.id(for: destination, inheritingFrom: source)
@@ -58,15 +59,14 @@ enum BookWindowOpener {
 
         // シークレットフォルダの本で、環境設定「常にシークレットウインドウで開く」が ON なら、ノーマルの窓は作らずにシークレットウインドウへ
         // 回す(openSecretBookPrivatelyIfNeeded)。回した先はこの関数へシークレットの行き先で戻ってくるので、ここを二度は通らない。
-        // onOpened は回した先が開き終えたときに呼ぶ(開けなければ呼ばない ―― 呼ぶと、編集ウインドウが本も出ないまま閉じる。
-        // コードレビューの指摘)。
+        // onOpened は回した先が開き終えたときに呼ぶ(先に呼ぶと、編集ウインドウが本も出ないまま閉じる。コードレビューの指摘)。
         // 回すなら回して true を返す。**`open` は、窓を作る前に**呼ぶ ―― ノーマルの窓が
         // 一瞬でも出ないように(利用者の要望: 「透明で起動して、透明なまま閉じる」ように、そもそも開いたように見えない)。今の窓で開く所
         // (BookOpening.open)は窓を作らないので、BookOpening.privateRedirect を経て ContentView がここの `openSecretBookPrivately` を呼ぶ。
         let openSecretBookPrivatelyIfNeeded: Bool
         if shouldOpenSecretBookPrivately(request, opensPrivately: opensPrivately) {
             openSecretBookPrivately(request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                                    newWindowFrame: newWindowFrame, onOpened: onOpened)
+                                    newWindowFrame: newWindowFrame, access: access, onOpened: onOpened)
             openSecretBookPrivatelyIfNeeded = true
         } else {
             openSecretBookPrivatelyIfNeeded = false
@@ -78,38 +78,37 @@ enum BookWindowOpener {
         // 新しいウインドウを作る前の 2 手(2026-12-18 に写しをまとめた。
         // .claude/plans/duplicate-implementations-audit-2026-12-18.md の B16)。
         //
-        // 1. すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりにそれをアクティブにして true を返す
+        // 1. すでにこの本を開いているウインドウ/タブがあれば、同じ本をもう1つ開く代わりにそれをアクティブにして終える
         //    (タブなら makeKeyAndOrderFront でそのタブも選ばれる)。探す相手は「これから作ろうとしているウインドウと**同じ性質**のもの」
         //    に限る(記録の残るウインドウで開きたいのにシークレットウインドウが前面に出てきては、開いたつもりの記録がどこにも残らない。
         //    その逆も同じ)。複数の画像を1冊にまとめる要求は対象外(まとめた本は「同じ本」という同一性を持たない。
         //    LaunchCoordinator.openAppState(forBookAt:isPrivate:)参照)。StackNest の参照ファイルを StackNest が書き直していたら
         //    (新しい鍵)、前へ出すだけでなく、そのウインドウで読み込み直す(AppState.reloadIfStackNestReferenceChanged)。
-        // 2. 無ければ、渡しのためのセキュリティスコープを開いて false を返す。上限を超える要求は、この後どのウインドウが受け取っても
-        //    `BookOpening.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない ――
-        //    BookOpenRequest.exceedsImageSelectionLimit)。ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
-        let frontExistingWindowOrHandOff: Bool
-        if !request.bundlesMultipleImages, let url = request.primaryURL,
+        //    探す相手には、その本を読み込んでいる最中のウインドウも入る(LaunchCoordinator.openAppState(forBookAt:isPrivate:))。頼んだばかりで
+        //    まだ出来ていないウインドウがあれば、それを待つ。
+        // 2. 無ければ、受け渡しのためのセキュリティスコープを開く(出来たウインドウが受け取って持つ)。上限を超える要求は、この後どの
+        //    ウインドウが受け取っても`BookOpening.open(request:)`が弾くので開かない(拒否されるだけの要求のためにURLの数だけ拡張を消費しない
+        //    ―― BookOpenRequest.exceedsImageSelectionLimit)。ウインドウ自体は開く ―― 黙って何も起きないより、開いた先でエラーが出るほうがよい。
+        let place = request.bundlesMultipleImages ? nil : request.primaryURL.map { PlaceKey($0) }
+        if place != nil, let url = request.primaryURL,
            let existingAppState = launchCoordinator.openAppState(forBookAt: url, isPrivate: opensPrivately),
            let existingWindow = existingAppState.hostWindow {
             existingAppState.reloadIfStackNestReferenceChanged(request)
             existingWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            frontExistingWindowOrHandOff = true
-        } else {
-            if !request.exceedsImageSelectionLimit {
-                FileSystem.beginAccess(request.urls).handOff()
-            }
-            frontExistingWindowOrHandOff = false
+            onOpened?(existingAppState)
+            return
         }
-        if frontExistingWindowOrHandOff {
-            onOpened?()
+        if let place, let expected = expectedWindows.first(where: { $0.book == place && $0.opensPrivately == opensPrivately }) {
+            expected.whenReady.append { appState, _ in onOpened?(appState) }
             return
         }
 
-        presentNewWindow(
+        let expected = presentNewWindow(
             groupID: windowGroupID, value: .book(request), destination: destination,
-            source: source, openWindow: openWindow, frameOverride: newWindowFrame
-        ) { newWindow in
+            source: source, openWindow: openWindow, frameOverride: newWindowFrame,
+            access: access ?? (request.exceedsImageSelectionLimit ? nil : FileSystem.beginAccess(request.urls))
+        ) { appState, newWindow in
             if actsAsPrimaryWindow {
                 // `open(actsAsPrimaryWindow: true)` で開いたウインドウに、主ウインドウの役割(primaryAppState)と、位置・大きさの記憶を引き継がせる。
                 //
@@ -125,14 +124,14 @@ enum BookWindowOpener {
                 // 毎回新しいウインドウを作ってしまう、という2つの不具合があった
                 // (frontmostContentAppStateによる再利用〈application(_:open:)参照〉は本を
                 // 表示していれば効くが、位置・サイズの記憶にはprimaryAppState自体の更新が必要)。
-                // このウインドウのAppStateを直接見つけ、ここで明示的にprimaryAppStateへ設定する。
-                if let matchedAppState = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === newWindow }) {
-                    launchCoordinator.primaryAppState = matchedAppState
-                    rememberMainWindowFrame(of: newWindow)
-                }
+                // ここで明示的にprimaryAppStateへ設定する。
+                launchCoordinator.primaryAppState = appState
+                rememberMainWindowFrame(of: newWindow)
             }
-            onOpened?()
+            onOpened?(appState)
         }
+        expected.book = place
+        expected.opensPrivately = opensPrivately
     }
 
     /// 選んだ項目を下調べしてから、1 つの要求にまとめて新しいウインドウ/タブで開く(「新規ウインドウで開く…」・ファイルブラウザの
@@ -164,14 +163,14 @@ enum BookWindowOpener {
 
     /// 本を持たない(ホームから始まる)新しいウインドウ/タブを開く(「新規ノーマル/シークレットウインドウ」・「新規タブ」・Dock のメニュー)。
     ///
-    /// WindowGroup は"normal"/"private"(値なし)。どちらもシークレットかどうかを固定で持っているので、行き先の選択がそのままウインドウの
+    /// WindowGroup は"normal"/"private"。どちらもシークレットかどうかを固定で持っているので、行き先の選択がそのままウインドウの
     /// 性質になる。"book"を使わない理由は `BookWindowGroup.id(forBrowsing:inheritingFrom:)`。置き方は本の新しいウインドウと同じ
     /// (以前は`openWindow`を呼ぶだけで、違う大きさ・場所に開いていた。ユーザー報告)。基準にできるウインドウが1つも無ければ、起動時の
     /// 主ウインドウと同じく前回終了時のフレームで開く(シークレットウインドウ自身はこのフレームを書き戻さない ――
     /// ContentView.applyWindowLifecycle参照)。
     static func openHome(to destination: BookOpenDestination, from source: AppState?, openWindow: OpenWindowAction) {
         presentNewWindow(
-            groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source), value: nil, destination: destination,
+            groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source), value: .home(), destination: destination,
             source: source, openWindow: openWindow, frameOverride: source?.hostWindow == nil ? savedMainWindowFrame : nil
         )
     }
@@ -296,10 +295,10 @@ enum BookWindowOpener {
     static func openSecretBookPrivately(
         _ request: BookOpenRequest, source: AppState?, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
         newWindowFrame: NSRect? = nil, initialEdge: InitialPageEdge? = nil, startsSlideshow: Bool = false,
-        quietly: Bool = false, onOpened: (() -> Void)? = nil
+        quietly: Bool = false, access: AccessScope? = nil, onOpened: ((AppState) -> Void)? = nil
     ) {
         if quietly, let source {
-            openSecretBookPrivatelyQuietly(request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow)
+            openSecretBookPrivatelyQuietly(request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow, access: access)
             return
         }
         let placement = AppPreferences.currentSecretFolderPrivatePlacement
@@ -315,10 +314,11 @@ enum BookWindowOpener {
                 host.hostWindow?.makeKeyAndOrderFront(nil)
                 NSApp.activate(ignoringOtherApps: true)
                 host.opening.open(request: request, initialEdge: initialEdge, startsSlideshow: startsSlideshow)
-                onOpened?()
+                host.opening.keepAccess(access)
+                onOpened?(host)
             default:
                 open(request, to: .newTab, from: host, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                     onOpened: onOpened)
+                     access: access, onOpened: onOpened)
             }
         } else {
             // 大きさ・位置の基準は元の窓(シークレットかどうかは行き先が決める)。決まった位置があればそこ。
@@ -333,7 +333,7 @@ enum BookWindowOpener {
                 return isVisible ? frame : nil
             }
             open(request, to: .newPrivateWindow, from: source, launchCoordinator: launchCoordinator, openWindow: openWindow,
-                 newWindowFrame: frame, onOpened: onOpened)
+                 newWindowFrame: frame, access: access, onOpened: onOpened)
         }
     }
 
@@ -345,10 +345,11 @@ enum BookWindowOpener {
     /// - 同じ本をもうシークレットウインドウで出していれば、何もしない(前にも出さない)。
     /// - 前回回した先(`BookOpening.passThroughPrivateTarget`。まだその本を出している・読み込み中のとき)があれば、そこで入れ替える。
     ///   無ければ、前回回した本をいま出しているシークレットウインドウを探す。
-    /// - どちらも無い初回は、環境設定の開き先(タブ・入れ替え・新しい窓)のとおりに開き、開いた後で元の窓へ焦点を戻す。開いた窓が
-    ///   その時点で分かれば、次の回のためにそれを控える。
+    /// - どちらも無い初回は、環境設定の開き先(タブ・入れ替え・新しい窓)のとおりに開き、開いた後で元の窓へ焦点を戻す。開いた窓は
+    ///   次の回のために控える。
     private static func openSecretBookPrivatelyQuietly(
-        _ request: BookOpenRequest, source: AppState, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction
+        _ request: BookOpenRequest, source: AppState, launchCoordinator: LaunchCoordinator, openWindow: OpenWindowAction,
+        access: AccessScope?
     ) {
         guard let url = request.primaryURL else { return }
         if let shown = launchCoordinator.openAppState(forBookAt: url, isPrivate: true) {
@@ -357,48 +358,27 @@ enum BookWindowOpener {
         }
         if let target = source.opening.passThroughPrivateTarget(in: launchCoordinator) {
             target.opening.open(request: request, reusesExistingWindow: false)
+            target.opening.keepAccess(access)
             // 開いた**後**の意図を控える(この要求そのものは数え終えている。R7-5)。
             source.opening.notePassThroughPrivateTarget(target, url: url)
             return
         }
-        // 初回のタブ・窓を作っている最中(まだどの窓か分からない)なら、作り終えてからそこで開く(2026-10-04 のレビューの R7-5。
-        // 以前はこの間の通り抜けごとにタブを足し、焦点も一瞬移った)。窓が分からないまま上限を過ぎたら回し直す(RC-6)。
-        if source.opening.deferPassThroughWhileTargetIsPending(request) {
-            // 初回の窓が分かるのを待つ間に控えた通り抜けを、上限(`BookOpening.passThroughPendingLimit`)を過ぎても窓が分からなければ回し直す
-            // (2026-10-04 のレビューの RC-6)。新しい窓が見つからないと `presentNewWindow` は onOpened を呼ばないので、以前は控えた要求が
-            // 次の通り抜けまで残り、次が来なければ黙って捨てられた。回し直すときも「常にシークレットウインドウで開く」の決まりは守る ――
-            // その間に設定が切れていたら、この窓で開く代わりに鳴らす(移動はもう済んでおり、後から勝手に本を出すと別の頼みに見える)。
-            Task.after(.seconds(BookOpening.passThroughPendingLimit + 0.1)) { [weak source] in
-                guard let source, source.hostWindow != nil,
-                      let pending = source.opening.takeExpiredPassThroughPending() else { return }
-                guard shouldOpenSecretBookPrivately(pending, opensPrivately: source.isPrivateWindow) else {
-                    UserFeedback.beep()
-                    return
-                }
-                Self.openSecretBookPrivatelyQuietly(pending, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow)
-            }
-            return
-        }
+        // 初回のタブ・窓を作っている最中なら、作り終えてからそこで開く(2026-10-04 のレビューの R7-5。
+        // 以前はこの間の通り抜けごとにタブを足し、焦点も一瞬移った)。
+        if source.opening.deferPassThroughWhileTargetIsPending(request, access: access) { return }
         source.opening.notePassThroughPrivateTargetPending(url: url)
-        let sourceWindow = source.hostWindow
         openSecretBookPrivately(
-            request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow,
-            onOpened: { [weak source, weak sourceWindow] in
-                // 開いた窓はこの時点で手前(キー)にある。次の回の入れ替え先として控えてから、焦点を元の窓へ戻す。
-                if let source, let key = NSApp.keyWindow, key !== sourceWindow,
-                   let opened = launchCoordinator.allOpenAppStates.first(where: { $0.hostWindow === key && $0.isPrivateWindow }) {
+            request, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow, access: access,
+            onOpened: { [weak source, weak sourceWindow = source.hostWindow] opened in
+                // 次の回の入れ替え先として控えてから、焦点を元の窓へ戻す。
+                if let source {
                     source.opening.notePassThroughPrivateTarget(opened, url: url)
                     // 作っている間に来た次の通り抜けは、ここで同じ窓に入れ替える。
-                    if let pending = source.opening.takePassThroughPending(), let pendingURL = pending.primaryURL {
-                        opened.opening.open(request: pending, reusesExistingWindow: false)
+                    if let pending = source.opening.takePassThroughPending(), let pendingURL = pending.request.primaryURL {
+                        opened.opening.open(request: pending.request, reusesExistingWindow: false)
+                        opened.opening.keepAccess(pending.access)
                         source.opening.notePassThroughPrivateTarget(opened, url: pendingURL)
                     }
-                } else if let source, let pending = source.opening.takePassThroughPending() {
-                    // 開いた窓を見分けられなかった。作っている間に来た次の通り抜けは捨てずに、同じ静かな経路で回し直す
-                    // (前回回した本を出しているシークレットウインドウがあればそこで入れ替わる。2026-10-04 のレビューの RC-6 ――
-                    // 以前は黙って捨てていた)。
-                    openSecretBookPrivatelyQuietly(
-                        pending, source: source, launchCoordinator: launchCoordinator, openWindow: openWindow)
                 }
                 sourceWindow?.makeKeyAndOrderFront(nil)
             })
@@ -407,8 +387,7 @@ enum BookWindowOpener {
     /// フォルダを`destination`のファイルブラウザで開く(改善要望7 段階3)。
     ///
     /// 本と違って**重複の判定をしない**(同じフォルダを2枚で見るのは普通のこと。
-    /// WindowContentRequestの型コメント)。セキュリティスコープの受け渡しは本と同じ10秒
-    /// (`AccessScope.handOff`)。受け取った側がFolderAccessStoreの許可で読み直すまでの橋渡し。
+    /// WindowContentRequestの型コメント)。セキュリティスコープは本と同じく、出来たウインドウが受け取って持つ。
     ///
     /// - Parameter item: 開いたフォルダの中で選ぶ項目(「ファイルブラウザで開く」でファイルを示すとき。段階 8)。
     static func openFolder(
@@ -418,54 +397,51 @@ enum BookWindowOpener {
         from source: AppState?,
         openWindow: OpenWindowAction
     ) {
-        FileSystem.beginAccess(folder).handOff()
         presentNewWindow(
             groupID: BookWindowGroup.id(forBrowsing: destination, inheritingFrom: source),
             value: .browse(folder, selecting: item), destination: destination, source: source,
-            openWindow: openWindow
+            openWindow: openWindow, access: FileSystem.beginAccess(folder)
         )
     }
 
     /// ③〜⑧(型コメントの手順)。本もフォルダもホームも同じ。
-    /// - Parameter value: WindowGroup の値。nil ならホームから始まるウインドウ。
+    /// - Parameter whenReady: 置き終えて前へ出した後に呼ぶ。
+    @discardableResult
     private static func presentNewWindow(
         groupID windowGroupID: String,
-        value: WindowContentRequest?,
+        value: WindowContentRequest,
         destination: BookOpenDestination,
         source: AppState?,
         openWindow: OpenWindowAction,
         frameOverride: NSRect? = nil,
-        onOpened: ((NSWindow) -> Void)? = nil
-    ) {
+        access: AccessScope? = nil,
+        whenReady: ((AppState, NSWindow) -> Void)? = nil
+    ) -> ExpectedWindow {
         let sourceWindow = source?.hostWindow
+        let sourceIsPrivate = source?.isPrivateWindow
         let opensPrivately = (windowGroupID == "private")
         // タブとして開けるのは、追加先のウインドウが実在する場合だけ。
         let asTab = destination.isTab && sourceWindow != nil
-        // 位置の指定はタブでないときだけ効く(タブは追加先の窓の大きさになる)。
-        let frameOverride = asTab ? nil : frameOverride
-        expectNewWindow(
-            frame: frameOverride ?? sourceWindow.map { placedFrame(basedOn: $0, asTab: asTab) },
-            hidesUntilTabbed: asTab
-        )
-        let existingWindowIDs = Set(NSApp.windows.map(ObjectIdentifier.init))
-        // 窓を作ると頼んだ時点の開く意図の番号を控える(作られた窓が最初の要求を開くときに引き取る。BookOpening.Intent、
-        // 2026-10-04 のレビューの RC-2)。
-        if let request = value?.bookRequest { BookOpening.noteWindowCreatingRequest(request) }
-        if let value {
-            openWindow(id: windowGroupID, value: value)
-        } else {
-            openWindow(id: windowGroupID)
-        }
-
-        Task { @MainActor in
-            // `openWindow(id:)`で開いたばかりのウインドウのNSWindowを取り出す。openWindowが実際に
-            // NSWindowを作り終えるのは次以降のランループになるため、短い間隔で何度か確認し、新しく
-            // 増えたウインドウを見つける。
-            //
-            // - Parameter existingWindowIDs: openWindowを呼ぶ**直前**のNSApp.windowsから作った集合。
-            guard let newWindow = (await Task.poll(every: .milliseconds(25), limit: 20) {
-                NSApp.windows.first { !existingWindowIDs.contains(ObjectIdentifier($0)) && isContentWindowCandidate($0) }
-            }) else { return }
+        // 新しく開いたウインドウ(「新しいウインドウ/タブで開く」および「新規ノーマル/シークレット
+        // ウインドウ」)のサイズ・位置を決める。
+        //
+        // 新しいウインドウのサイズは、元になったウインドウと同じ大きさに
+        // する。元のウインドウが見つからない場合(環境設定ウインドウがアクティブだった場合など)は
+        // SwiftUIの既定サイズのままにする。
+        // 「新しいタブで開く」の場合は、この後addTabbedWindowで元のウインドウのタブグループに
+        // 加わり、位置は自動的にそのウインドウに揃う(位置の指定はタブでないときだけ効く)。
+        // 「新しいウインドウで開く」の場合は、元のウインドウとほぼ重なる位置に開かれてしまい
+        // 2枚あることが分かりにくいという指摘を受け、右下方向へ明確にずらして配置する
+        // (Macの標準的な「カスケード」表示を、より分かりやすい間隔で自前に行っている)。
+        // ずらした結果、画面の表示可能領域からはみ出してしまう場合は、はみ出さない範囲に
+        // 収まるよう位置を調整し直す。これにより、元のウインドウがすでに画面いっぱいに
+        // 広がっている場合は(はみ出す分だけ押し戻された結果)実質的にずれない、上下どちらかだけ
+        // いっぱいの場合はその方向だけずれない、という見た目に自然となる(個別に「いっぱいか
+        // どうか」を判定するよりも、この方法の方が中途半端なサイズのウインドウにも正しく対応できる)。
+        let frame = (asTab ? nil : frameOverride) ?? sourceWindow.map { placedFrame(basedOn: $0, asTab: asTab) }
+        let expected = expectNewWindow(value.id, frame: frame, hidesUntilTabbed: asTab)
+        expected.access = access
+        expected.whenReady = [{ [weak sourceWindow] appState, newWindow in
             // 記録の残るウインドウと残らないウインドウが、同じタブバーに並んでしまうのを防ぐ。
             //
             // macOSは「タブ環境設定」(システム設定 › デスクトップとDock ›「書類を開くときはタブで開く」)が
@@ -485,38 +461,12 @@ enum BookWindowOpener {
             do {
                 // 明示的に「新規タブで開く」を選んだ場合は、そもそも派生元の性質を引き継いでいるので
                 // 食い違いようがない(BookOpenDestination.newTab参照)。
-                if !asTab, let sourceWindow, let sourceIsPrivate = source?.isPrivateWindow,
-                   sourceIsPrivate != opensPrivately,
+                if !asTab, let sourceWindow, let sourceIsPrivate, sourceIsPrivate != opensPrivately,
                    let group = newWindow.tabGroup, group === sourceWindow.tabGroup {
                     group.removeWindow(newWindow)
                 }
             }
-            if let frameOverride {
-                if newWindow.frame != frameOverride { newWindow.setFrame(frameOverride, display: true) }
-            } else {
-                // 新しく開いたウインドウ(「新しいウインドウ/タブで開く」および「新規ノーマル/シークレット
-                // ウインドウ」)のサイズ・位置を決める。
-                //
-                // 新しいウインドウのサイズは、元になったウインドウ(`previousKeyWindow`)と同じ大きさに
-                // する。元のウインドウが見つからない場合(環境設定ウインドウがアクティブだった場合など)は
-                // SwiftUIの既定サイズのままにする。
-                // 「新しいタブで開く」の場合は、この後addTabbedWindowで元のウインドウのタブグループに
-                // 加わり、位置は自動的にそのウインドウに揃うため、位置の調整は不要。
-                // 「新しいウインドウで開く」の場合は、元のウインドウとほぼ重なる位置に開かれてしまい
-                // 2枚あることが分かりにくいという指摘を受け、右下方向へ明確にずらして配置する
-                // (Macの標準的な「カスケード」表示を、より分かりやすい間隔で自前に行っている)。
-                // ずらした結果、画面の表示可能領域からはみ出してしまう場合は、はみ出さない範囲に
-                // 収まるよう位置を調整し直す。これにより、元のウインドウがすでに画面いっぱいに
-                // 広がっている場合は(はみ出す分だけ押し戻された結果)実質的にずれない、上下どちらかだけ
-                // いっぱいの場合はその方向だけずれない、という見た目に自然となる(個別に「いっぱいか
-                // どうか」を判定するよりも、この方法の方が中途半端なサイズのウインドウにも正しく対応できる)。
-                if let previousKeyWindow = sourceWindow {
-                    let frame = placedFrame(basedOn: previousKeyWindow, asTab: asTab)
-                    if newWindow.frame != frame {
-                        newWindow.setFrame(frame, display: true)
-                    }
-                }
-            }
+            if let frame, newWindow.frame != frame { newWindow.setFrame(frame, display: true) }
             // 透明を戻すのはタブへ入れる**前**(revealIfHiddenUntilTabbed のコメント)。
             revealIfHiddenUntilTabbed(newWindow)
             if asTab, let sourceWindow {
@@ -524,20 +474,21 @@ enum BookWindowOpener {
             }
             newWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            onOpened?(newWindow)
-        }
+            whenReady?(appState, newWindow)
+        }]
+        openWindow(id: windowGroupID, value: value)
+        return expected
     }
 
     /// 本・ホームのウインドウ(WindowGroup の窓)になりうるか。新しく出た窓を「いま開いたウインドウ」と見なす所
-    /// (`presentNewWindow`・`expectNewWindow`・AppDelegate の起動の窓を隠す見張り)が、パネル・シート・アラート・
+    /// (`expectNewWindow`・AppDelegate の起動の窓を隠す見張り)が、パネル・シート・アラート・
     /// ツールチップ・文字入力の窓(TUINSWindow)を取り違えないように(2026-10-25 のハング・クラッシュの監査 A4-3)。取り違えると、
     /// そのアラートに枠を当てて透明にしたうえタブへ入れ、本物の新しい窓は置き場所も決まらないまま残った。
     static func isContentWindowCandidate(_ window: NSWindow) -> Bool {
         !(window is NSPanel) && window.sheetParent == nil && window.styleMask.contains(.titled) && window.canBecomeMain
     }
 
-    /// `place(_:basedOn:asTab:)`が決める位置・大きさ。新しいウインドウ自身の値は使わないので、開く前にも求められる
-    /// (`expectNewWindow`)。
+    /// 新しいウインドウの位置・大きさ(`presentNewWindow`)。新しいウインドウ自身の値は使わないので、開く前に求められる。
     static func placedFrame(basedOn previousKeyWindow: NSWindow, asTab: Bool) -> NSRect {
         var frame = NSRect.zero
         frame.size = previousKeyWindow.frame.size
@@ -558,17 +509,65 @@ enum BookWindowOpener {
         return frame
     }
 
+    // MARK: - 頼んだウインドウを待つ
+
+    /// 頼んで、まだ出来ていないウインドウ。出来たウインドウ(ContentView)が`id`で名乗るまで控える(`windowDidArrive`)。
+    @MainActor final class ExpectedWindow {
+        /// ウインドウへ渡す値の番号(`WindowContentRequest.id`)。Dock から開き直す主ウインドウ("main"。値が無い)だけ nil。
+        fileprivate let id: UUID?
+        fileprivate let frame: NSRect?
+        fileprivate let hidesUntilTabbed: Bool
+        /// 頼んだ時点の開く意図。出来たウインドウが最初の本を開くときに引き取る(BookOpening.Intent の決まり、2026-10-04 のレビューの RC-2)。
+        fileprivate let intent = BookOpening.beginOpenIntentForAnyWindow()
+        /// 開く本と行き先の性質(同じ本を続けて頼まれたとき、2 枚目を作らない)。
+        fileprivate var book: PlaceKey?
+        fileprivate var opensPrivately = false
+        /// 出来たウインドウへ渡す許可。
+        fileprivate var access: AccessScope?
+        fileprivate var whenReady: [(AppState, NSWindow) -> Void] = []
+        /// 画面に出る前の知らせで、これだと見なしたウインドウ(名乗りが来れば、そちらに替わる)。
+        fileprivate weak var window: NSWindow?
+        fileprivate let tokens = NotificationObserverTokens()
+
+        fileprivate init(id: UUID?, frame: NSRect?, hidesUntilTabbed: Bool) {
+            (self.id, self.frame, self.hidesUntilTabbed) = (id, frame, hidesUntilTabbed)
+        }
+    }
+
+    /// 頼んだ順。
+    private static var expectedWindows: [ExpectedWindow] = []
+
+    /// `id` のウインドウを作ると頼んだ時点の開く意図(`windowDidArrive` が済むまで)。
+    static func intent(forWindow id: UUID) -> BookOpening.Intent? {
+        expectedWindows.first { $0.id == id }?.intent
+    }
+
+    /// ウインドウが名乗る(ContentView が、`NSWindow` が決まった時点と、最初の用意を済ませた時点の両方で呼ぶ。順番は決まっていない)。
+    /// 控えた位置・大きさを当て、両方が済んでいれば、許可を渡して続き(`presentNewWindow`)へ進む。頼んでいないウインドウ(起動時・
+    /// タブバーの「＋」)には何もしない。
+    static func windowDidArrive(_ appState: AppState, id: UUID?) {
+        guard let window = appState.hostWindow, let index = expectedWindows.firstIndex(where: { $0.id == id }) else { return }
+        let expected = expectedWindows[index]
+        expected.window = window
+        applyPlacement(frame: expected.frame, hides: expected.hidesUntilTabbed, to: window)
+        guard appState.launchCoordinator != nil else { return }
+        expectedWindows.remove(at: index)
+        expected.tokens.removeAll()
+        appState.opening.keepAccess(expected.access)
+        // 呼ばれるのは SwiftUI の更新の途中のことがあるので、タブへ入れる・前へ出すのは次の回で。
+        Task.after(.zero) { expected.whenReady.forEach { $0(appState, window) } }
+    }
+
     // MARK: - 開く前に決めた位置・大きさを、画面に出る前に当てる
 
-    /// これから`openWindow`で開くウインドウの位置・大きさ(2026-09-27、利用者の指摘)。
+    /// これから開くウインドウを控え、その位置・大きさを、画面に出る前に当てる(2026-09-27、利用者の指摘)。
     ///
     /// ■ なぜ要るか
-    /// 位置・大きさは`presentNewWindow`で新しいウインドウを見つけてから`place`で決めていたが、見つかるのは画面に出た後で、
+    /// 位置・大きさを、新しいウインドウが画面に出た後で決めていた間は、
     /// それまでの約 70ms は WindowGroup の既定の大きさ(900×640)で画面の中ほどに出て、開くアニメーションのあと元のウインドウの
     /// 大きさへ飛んでいた(CGWindowList を 4ms おきに読んで実測)。タブで開くときは、タブへ入る前の 1 枚のウインドウとしても見えていた。
-    /// そこで開く前に行き先を控え、画面に出たその場(`expectNewWindow`)で当てる。ContentView の WindowAccessor
-    /// (画面に出てから約 20ms 後)は`applyPendingPlacement`で同じ値を当て直し、`place`も後からもう一度同じ値を当てる
-    /// (どこかで当て損ねても、以前と同じ結果に落ちる)。
+    /// そこで開く前に行き先を控え、画面に出たその場で当てる。この時点ではどの頼みのウインドウかを見分けられないので、頼んだ順に当てる。
+    /// 画面に出てから約 20ms 後の名乗り(`windowDidArrive`)で、番号の合うウインドウに同じ値を当て直す。
     ///
     /// ■ `.defaultWindowPlacement`は使わない(2026-12-20)
     /// 行き先を SwiftUI にも渡していた間、そのウインドウはフルスクリーンから戻るたびに高さがタイトルバーのぶん(32pt)伸びた ――
@@ -576,23 +575,23 @@ enum BookWindowOpener {
     /// (`AppKitWindowController.hostingViewDidChange…LayoutComputer`)がフレームの高さを中身の高さとして当て直す
     /// (`.fullSizeContentView`を外しているためと見られる)。外しても、画面に出るときの枠の動きは同じ(CGWindowList を 2ms おきに実測)。
     ///
-    /// - Parameter frame: nil なら位置・大きさは SwiftUI に任せる(隠すだけ)。
+    /// - Parameter id: 開くウインドウへ渡す値の番号(`ExpectedWindow.id`)。
+    /// - Parameter frame: nil なら位置・大きさは SwiftUI に任せる。
     /// - Parameter hidesUntilTabbed: タブで開くとき。タブへ入れるまで透明にしておく(`revealIfHiddenUntilTabbed`で戻す)。
-    static func expectNewWindow(frame: NSRect?, hidesUntilTabbed: Bool) {
-        guard frame != nil || hidesUntilTabbed else {
-            pendingPlacement = nil
-            return
+    @discardableResult
+    static func expectNewWindow(_ id: UUID? = nil, frame: NSRect?, hidesUntilTabbed: Bool = false) -> ExpectedWindow {
+        // 番号の無い主ウインドウは見分けられないので、控えるのは最後の 1 つだけ。
+        if id == nil {
+            expectedWindows.filter { $0.id == nil }.forEach { $0.tokens.removeAll() }
+            expectedWindows.removeAll { $0.id == nil }
         }
-        pendingPlacement = PendingPlacement(
-            frame: frame,
-            hidesUntilTabbed: hidesUntilTabbed,
-            deadline: Date().addingTimeInterval(1)
-        )
+        let expected = ExpectedWindow(id: id, frame: frame, hidesUntilTabbed: hidesUntilTabbed)
+        expectedWindows.append(expected)
         // 新しいウインドウに、画面に出たその場で行き先を当てる(タブで開くときは透明にもする)。
         //
         // WindowAccessor が呼ばれるのは画面に出てから約 20ms 後で、その間、タブへ入る前の 1 枚のウインドウ(ホーム)が元のウインドウに
         // 少しずらして重なって見えていた(CGWindowList で実測)。SwiftUI がウインドウを前へ出すとキーウインドウの知らせが同期で届くので、
-        // その場で当てれば最初の描画に間に合う。相手は「控えた時点で無かったウインドウ」だけ。1 秒で見張りをやめる。
+        // その場で当てれば最初の描画に間に合う。相手は「控えた時点で無かったウインドウ」だけで、名乗りが来たら見張りをやめる。
         //
         // アプリが裏にいるとき(Dock の右クリックからの「新規ウインドウ」など)は、キーウインドウの知らせが画面に出てから約 190ms 後に
         // 届くので間に合わない。SwiftUI が既定の位置へ置いた知らせ(`didMove`)はどちらでも画面に出る前に届くので、そこでも当てる
@@ -605,65 +604,48 @@ enum BookWindowOpener {
         // 付いていて、中身の領域として渡した矩形がフレームとして使われたと見られる(値の有無で扱いが違う理由は分からない)。
         // SwiftUI の解釈に頼らず、ここで`.fullSizeContentView`を外して(WindowAccessor が後でするのと同じ)フレームを当てる。
         let existing = Set(NSApp.windows.map(ObjectIdentifier.init))
-        let tokens = NotificationObserverTokens()
+        // 先に頼まれたものが取ったウインドウは、後から頼まれたものには当てない。
+        let claims: (NSWindow) -> Bool = { [weak expected] window in
+            guard let expected else { return false }
+            if expected.window == nil, !expectedWindows.contains(where: { $0.window === window }) { expected.window = window }
+            return expected.window === window
+        }
         // 出る前の窓は canBecomeMain が false なので、`isContentWindowCandidate`では選べない。
-        tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification) { notification in
+        expected.tokens.add(NotificationCenter.default.onMain(NSWindow.didMoveNotification) { notification in
             guard let window = notification.object as? NSWindow, !window.isVisible,
-                  !existing.contains(ObjectIdentifier(window)), !(window is NSPanel), window.styleMask.contains(.titled) else { return }
+                  !existing.contains(ObjectIdentifier(window)), !(window is NSPanel), window.styleMask.contains(.titled),
+                  claims(window) else { return }
             applyPlacement(frame: frame, hides: hidesUntilTabbed, to: window)
         })
-        onNextContentWindowShown(besides: existing, tokens) { applyPlacement(frame: frame, hides: hidesUntilTabbed, to: $0) }
-        Task.after(.seconds(1)) { tokens.removeAll() }
+        onNextContentWindowShown(besides: existing, where: claims, expected.tokens) {
+            applyPlacement(frame: frame, hides: hidesUntilTabbed, to: $0)
+        }
+        return expected
     }
 
     /// `existing` のほかの本・ホームのウインドウが次に画面に出たその場で、1 回だけ呼ぶ(キー・メインウインドウの知らせは同期で届く)。
     static func onNextContentWindowShown(
-        besides existing: Set<ObjectIdentifier> = [], _ tokens: NotificationObserverTokens, _ action: @escaping (NSWindow) -> Void
+        besides existing: Set<ObjectIdentifier> = [], where isWanted: @escaping (NSWindow) -> Bool = { _ in true }, _ tokens: NotificationObserverTokens, _ action: @escaping (NSWindow) -> Void
     ) {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
             tokens.add(NotificationCenter.default.onMain(name) { notification in
                 guard let window = notification.object as? NSWindow,
-                      !existing.contains(ObjectIdentifier(window)), isContentWindowCandidate(window) else { return }
+                      !existing.contains(ObjectIdentifier(window)), isContentWindowCandidate(window), isWanted(window) else { return }
                 tokens.removeAll()
                 action(window)
             })
         }
     }
 
-    struct PendingPlacement {
-        let frame: NSRect?
-        let hidesUntilTabbed: Bool
-        /// `presentNewWindow`が探すのをやめるまで(約 0.5 秒)より少し長く。過ぎたら、あとから現れた別のウインドウに当てない。
-        let deadline: Date
-    }
-
-    private static var pendingPlacement: PendingPlacement?
-
-    /// 新しく決まったウインドウに、控えてある行き先を当てる(ContentView の WindowAccessor から、ウインドウが決まった最初の 1 回)。
-    static func applyPendingPlacement(to window: NSWindow) {
-        // 控えてある行き先を 1 回だけ渡す(期限を過ぎていれば nil)。
-        let takePendingPlacement: PendingPlacement?
-        do {
-            defer { pendingPlacement = nil }
-            if let pendingPlacement, pendingPlacement.deadline > Date() {
-                takePendingPlacement = pendingPlacement
-            } else {
-                takePendingPlacement = nil
-            }
-        }
-        guard let placement = takePendingPlacement else { return }
-        applyPlacement(frame: placement.frame, hides: placement.hidesUntilTabbed, to: window)
-    }
-
     /// 新しいウインドウに控えた行き先を当て、タブで開くなら透明にする(画面に出たその場の`expectNewWindow`と、
-    /// WindowAccessor の`applyPendingPlacement`の 2 か所から。どちらが先に来ても同じ結果になる)。
+    /// 名乗りを受けた`windowDidArrive`の 2 か所から。どちらが先に来ても同じ結果になる)。
     ///
     /// ■ もうタブに入っているウインドウには何もしない(2026-10-25、利用者の報告)
     /// SMB のボリュームをファイルブラウザの左ペインから「新規タブで開く」としたとき、ウインドウ全体が消え、1〜2 秒後に新しいタブ付きで
-    /// 出直した(1 回だけ。再現せず)。タブへ入れる側(`presentNewWindow`)は「`NSApp.windows`に現れた」ことしか見ないので、SwiftUI が
-    /// まだ画面に出していない・キーにしていないウインドウを見つけて、透明を戻し(まだ透明でないので何もしない)タブへ入れることがある。
+    /// 出直した(1 回だけ。再現せず)。当時のタブへ入れる側は「`NSApp.windows`に現れた」ことしか見ないので、SwiftUI が
+    /// まだ画面に出していない・キーにしていないウインドウを見つけて、透明を戻し(まだ透明でないので何もしない)タブへ入れることがあった。
     /// その後に届く SwiftUI の表示やタブへ入れた側の`makeKeyAndOrderFront`のキーウインドウの知らせ、または遅れて来た WindowAccessor が
-    /// ここで透明にすると、`addTabbedWindow`で元のタブはもう画面から外れているので、ウインドウがどこにも無くなり、下の 1.5 秒の保険で
+    /// ここで透明にすると、`addTabbedWindow`で元のタブはもう画面から外れているので、ウインドウがどこにも無くなり、当時あった 1.5 秒の保険で
     /// 戻るまで消えていた。報告の 1 回は自然には再現しなかったが、WindowAccessor を 150ms 遅らせ画面に出た知らせでは透明にしない細工で
     /// この順番を起こすと、修正前は ⌘T・「新規タブで開く」とも毎回約 1.55 秒消え、修正後は 0ms だった(CGWindowList で実測)。タブに入った後は
     /// 元のウインドウのタブとして見えるのが正しい姿で、位置・大きさもタブのまとまりに従うので、どちらも当てない。
@@ -675,12 +657,7 @@ enum BookWindowOpener {
                 window.setFrame(frame, display: false)
             }
         }
-        guard hides else { return }
-        window.alphaValue = 0
-        // タブへ入れる側が見つけ損ねた(presentNewWindow が nil を返した)ときに、透明のまま残さない。
-        Task.after(.milliseconds(1500)) { [weak window] in
-            if let window { revealIfHiddenUntilTabbed(window) }
-        }
+        if hides { window.alphaValue = 0 }
     }
 
     /// ほかのウインドウと同じタブのまとまりに入っているか(見えていないウインドウでも`addTabbedWindow`の直後から真。2026-10-25 に実測)。
@@ -688,7 +665,7 @@ enum BookWindowOpener {
         (window.tabbedWindows?.count ?? 0) > 1
     }
 
-    /// `applyPendingPlacement`で透明にしたウインドウを見えるように戻す。
+    /// `applyPlacement`で透明にしたウインドウを見えるように戻す。
     ///
     /// **タブへ入れる前に呼ぶ**(2026-09-27、表示の切り替えの監査)。`addTabbedWindow`は元のタブをその場で画面から外すが、透明を戻した
     /// 新しいタブが画面に出るのは次の描画で、タブへ入れた後に戻していた間は約 10〜27ms、このアプリのウインドウがどこにも無いフレームが

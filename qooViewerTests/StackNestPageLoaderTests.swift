@@ -102,7 +102,7 @@ struct StackNestPageLoaderTests {
         await loader.releaseOccupiedDecodeSlotsForTesting(occupied)
         #expect(await display.value == 1)
         // 先読みも片付けてから(フィクスチャを閉じた後で通信が走らないよう)終える。
-        #expect(await Self.waitUntil { await !loader.isPrefetching })
+        #expect(await Self.waitUntil { await loader.prefetchTasks.isEmpty })
         await loader.releaseAllResources()
     }
 
@@ -336,7 +336,7 @@ struct StackNestPageLoaderTests {
         gates.forEach { $0.open() }
         for task in thumbnails { _ = await task.value }
         #expect(await display.value == 9)
-        #expect(await Self.waitUntil { await !loader.isPrefetching })
+        #expect(await Self.waitUntil { await loader.prefetchTasks.isEmpty })
         await loader.releaseAllResources()
     }
 

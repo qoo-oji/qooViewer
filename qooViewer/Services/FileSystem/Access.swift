@@ -4,7 +4,7 @@ import Synchronization
 // MARK: - 許可(ブックマークとセキュリティスコープ)
 //
 // ファイルシステムの窓口の「許可」の口(計画 .claude/plans/fs-commonization-plan-2026-12-17.md の段 3)。以前の `BookmarkResolution`
-// (ブックマークの解決の唯一の入口、2026-09-24)と `SecurityScopedHandoff`(別の窓へ渡す間だけスコープを開く)を吸収し、
+// (ブックマークの解決の唯一の入口、2026-09-24)を吸収し、
 // ブックマークの作成・`ItemStatus` が持っていた「失敗の理由の見分け」・スコープの開閉もここへ集めた。
 //
 // ■ 解決が繋ぎに行かないこと(2026-09-24、利用者の報告。以前の `BookmarkResolution` の型コメント)
@@ -195,30 +195,6 @@ nonisolated final class AccessScope: Sendable {
         }
         urls.forEach { $0.stopAccessingSecurityScopedResource() }
     }
-
-    /// 別のウインドウ/タブへ渡してから、そちらが自分でスコープを開くまでの間だけ開いておく(以前の `SecurityScopedHandoff`)。
-    ///
-    /// 履歴・コレクション・ブックマーク一覧から本を開く経路では、`openWindow(id:value:)` で新しいウインドウ/タブに渡すと、
-    /// そのウインドウの `BookOpening.open(url:)`(自前でスコープを開く)が走るのは**次以降のランループ**になる。その間開いておく。
-    /// 受け取り側が実際に開いた瞬間を知る手立てがない(SwiftUI がウインドウを作り、その中の ContentView/AppState が動き出すまでに
-    /// 何段階か挟まる)ので、渡し終わった合図ではなく**十分に長い一定時間**で閉じる。参照カウント式なので、受け取り側が開いた後に
-    /// こちらが閉じてもアクセスは途切れず、受け取り側が現れなかった場合(ウインドウの生成に失敗した等)も含めて必ず収支が合う。
-    /// 複数の URL は 1 本の Task で閉じる(URL ごとに Task を作ると、数百枚の選択で数百本が猶予の間生き残る)。
-    ///
-    /// - Parameter delay: 猶予。テストは `.zero` を渡して返る Task を待つ(時間で待たない ―― docs/13 の段階 2)。
-    /// - Returns: 閉じる Task。開けた URL が 1 つも無ければ nil(Task を作らない)。アプリ側は使わない。
-    @discardableResult
-    func handOff(releaseAfter delay: Duration = AccessScope.handOffDelay) -> Task<Void, Never>? {
-        guard isOpen else { return nil }
-        return Task {
-            try? await Task.sleep(for: delay)
-            self.end()
-        }
-    }
-
-    /// 受け取り側が自分のアクセスを開くまでの猶予。ウインドウの出現を待つ各所のポーリング(25ms × 20 回 = 0.5 秒)より
-    /// ずっと長く取る。
-    static let handOffDelay: Duration = .seconds(10)
 }
 
 // MARK: - Finder のエイリアス(中身はブックマーク。解くのはこの窓口だけ ―― COD-111)

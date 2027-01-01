@@ -110,14 +110,13 @@ final class LaunchCoordinator: ObservableObject {
     }
 
     /// このウインドウ/タブのAppStateを、開いているウインドウの一覧に登録する。
-    /// ContentView.onAppearで、このウインドウ/タブが正当なものと確認できた時点
-    /// (isConfirmedLegitimateWindow参照)で呼ぶ。
+    /// ContentView.onAppearで呼ぶ。
     func registerOpenAppState(_ appState: AppState) {
         guard !allOpenAppStates.contains(where: { $0 === appState }) else { return }
         openAppStates.append(WeakAppStateBox(appState: appState))
     }
 
-    /// 指定したURLの本をすでに開いているウインドウ/タブがあれば、そのAppStateを返す。
+    /// 指定したURLの本をすでに開いているウインドウ/タブがあれば、そのAppStateを返す(無ければ、いま読み込んでいるもの)。
     /// 「同じ本」かどうかは場所の鍵(`PlaceKey`)で比べる(2026-12-27。以前はパスの文字列一致で、濁点の持ち方や
     /// `/private` の有無だけが違うパスで開くと同じ本が2つのウインドウで開いた)。
     ///
@@ -137,7 +136,9 @@ final class LaunchCoordinator: ObservableObject {
         // 本そのものではないため、後から同じ画像1枚をFinderで開くと、複数枚を表示している
         // ウインドウが「同じ本」として前面に出てきてしまう(MangaBook.isIdentifiedBySourceURL参照)。
         // 画像1枚の本はsourceURLが本そのものなので、他の形式と同じく重複を防いでよい。
-        return openAppState(showing: PlaceKey(url), as: { PlaceKey($0.sourceURL) }, where: { $0.isPrivateWindow == isPrivate })
+        let place = PlaceKey(url)
+        return openAppState(showing: place, as: { PlaceKey($0.sourceURL) }, where: { $0.isPrivateWindow == isPrivate })
+            ?? allOpenAppStates.first { $0.isPrivateWindow == isPrivate && $0.opening.loadingBook == place }
     }
 
     /// 指定したbookID(MangaBook.id、フォルダ/アーカイブファイルのパスと同じ文字列)の本を

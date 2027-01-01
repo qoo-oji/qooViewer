@@ -5,11 +5,8 @@ import Testing
 
 /// ファイルシステムの窓口の「許可」の口(Services/FileSystem/Access.swift。段 3、2026-12-17)。
 ///
-/// スコープの収支の確かめは以前の `SecurityScopedHandoffTests`(別のウインドウ/タブへ渡すあいだだけスコープを開けておく橋渡し)を
-/// 移したもの。要は**収支** ―― 開けたものは必ず閉じ、開けなかったものには手を出さない。開きっぱなしは「カーネルリソースを漏らし、
+/// 要は**収支** ―― 開けたものは必ず閉じ、開けなかったものには手を出さない。開きっぱなしは「カーネルリソースを漏らし、
 /// 使い果たすとサンドボックスへ場所を追加する能力そのものを失う」と Apple が明記している。
-///
-/// 猶予(既定 10 秒)は引数で差し替え、解放の Task を `await` する。**時間で待たない**(docs/13 の段階 2)。
 @MainActor
 struct AccessTests {
     /// 作業フォルダと、その中の「スコープを開ける URL」。
@@ -68,49 +65,31 @@ struct AccessTests {
         }
     }
 
-    @Test("渡す URL が無ければ、解放の Task も作らない")
-    func anEmptyHandoffDoesNothing() {
-        #expect(FileSystem.beginAccess([]).handOff(releaseAfter: .zero) == nil)
-    }
-
-    @Test("スコープを開けない URL しか無ければ、解放の Task は作らない")
-    func plainURLsNeverStartATask() throws {
-        let environment = try Environment(scopedCount: 0, plainCount: 3)
-        // 素の file URL でもスコープが開ける環境(サンドボックスの外。CI がそう)では
-        // 前提そのものが無いので何も見ない。
-        guard environment.plain.allSatisfy({ !Environment.opensScope($0) }) else { return }
-
-        #expect(FileSystem.beginAccess(environment.plain).handOff(releaseAfter: .zero) == nil)
-    }
-
-    @Test("開けた URL は、猶予のあとに 1 本の Task がまとめて閉じる")
-    func everyOpenedURLIsReleasedByASingleTask() async throws {
+    @Test("開けた URL だけを持ち、まとめて閉じる")
+    func onlyOpenedURLsAreHeldAndReleasedTogether() throws {
         let environment = try Environment(scopedCount: 3, plainCount: 2)
         guard !environment.scoped.isEmpty else { return }
-        let handedOver = environment.scoped + environment.plain
-        // 閉じられるはずのものは「この環境で開ける URL」―― サンドボックスの中なら
-        // スコープ付きの 3 つだけ、外なら素の 2 つも含めた 5 つ。
-        let expected = handedOver.filter { Environment.opensScope($0) }
+        let urls = environment.scoped + environment.plain
+        // サンドボックスの中ならスコープ付きの 3 つだけ、外なら素の 2 つも含めた 5 つ。
+        let expected = urls.filter { Environment.opensScope($0) }
 
-        // ここで見るのは「1 本の Task が、開けたものを全部閉じる」こと。
-        let scope = FileSystem.beginAccess(handedOver)
+        let scope = FileSystem.beginAccess(urls)
         #expect(scope.urls.map(\.path) == expected.map(\.path))
-        let task = try #require(scope.handOff(releaseAfter: .zero))
-        await task.value
-
+        scope.end()
         #expect(!scope.isOpen)
         #expect(scope.urls.isEmpty)
     }
 
-    @Test("URL 1 つの形も、同じ解放の経路を通る")
-    func theSingleURLFormTakesTheSamePath() async throws {
+    @Test("ウインドウが受け取った許可は、次の本を開くか閉じるまで持つ")
+    func aWindowKeepsTheAccessItWasHanded() throws {
         let environment = try Environment(scopedCount: 1, plainCount: 0)
         guard let url = environment.scoped.first else { return }
 
+        let window = AppState(isPrivateWindow: true, usesPageListCache: false)
         let scope = FileSystem.beginAccess(url)
-        #expect(scope.urls.map(\.path) == [url.path])
-        let task = try #require(scope.handOff(releaseAfter: .zero))
-        await task.value
+        window.opening.keepAccess(scope)
+        #expect(scope.isOpen)
+        window.opening.closeBook()
         #expect(!scope.isOpen)
     }
 
@@ -153,13 +132,6 @@ struct AccessTests {
         scope.end()
         scope.end()
         #expect(!scope.isOpen)
-    }
-
-    @Test("既定の猶予は、ウインドウの出現を待つポーリングよりずっと長い")
-    func theDefaultDelayOutlastsTheWindowPolling() {
-        // 受け取り側のウインドウが現れるのを待つ各所のポーリングは 25ms × 20 回 = 0.5 秒。
-        // その間つながっていれば足りるので、猶予はそれより桁で長く取ってある。
-        #expect(AccessScope.handOffDelay >= .seconds(5))
     }
 
     @Test("作ったブックマークを解くと同じ場所を指す。記録したパスは解かずに読める")

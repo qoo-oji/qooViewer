@@ -30,25 +30,12 @@ nonisolated extension Task where Success == Never, Failure == Never {
         return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
-    /// `interval` おきに `probe` を見に行き、値が返ったらそれを返す。`limit` 回見ても・取り消されても無ければ nil。
-    /// 知らせの来ない相手(画面に出たウインドウ・別の仕事の終わり)を待つ所はどこもこれを使う。
-    nonisolated(nonsending) static func poll<Value>(
-        every interval: Duration, limit: Int = .max, _ probe: () async -> Value?
-    ) async -> Value? {
-        for _ in 0..<limit {
-            if let value = await probe() { return value }
+    /// `interval` おきに `condition` を見に行き、真になるか取り消されるまで待つ。終わりの知らせが来ない相手(押したままのボタン・
+    /// 動かし続ける帯)だけに使う。知らせのある相手は、知らせで待つ。
+    nonisolated(nonsending) static func poll(every interval: Duration, until condition: () async -> Bool) async {
+        while !isCancelled, await !condition() {
             try? await sleep(for: interval)
-            if isCancelled { return nil }
         }
-        return nil
-    }
-
-    /// `condition` が真になるまで待つ(上限・取り消しは `poll` と同じ)。真になったか。
-    @discardableResult
-    nonisolated(nonsending) static func poll(
-        every interval: Duration, limit: Int = .max, until condition: () async -> Bool
-    ) async -> Bool {
-        await poll(every: interval, limit: limit) { await condition() ? true : nil } ?? false
     }
 }
 

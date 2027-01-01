@@ -92,9 +92,8 @@ FSEvents は App Sandbox で追加の entitlement 無しに動き、読み取り
 - `BookLayoutEditorViewModel.securityScope` / `CoverOverrideController.pickerScopedURLByBookID`:
   前者はその本を編集している間、後者はページを選ぶ吹き出しを出している間、サムネイルのために開いたままにして、終わったら閉じる
   (`BookExportViewModel` は使う所ごとに開いて、その場で閉じる)。
-- `AccessScope.handOff`(以前の `SecurityScopedHandoff`): 履歴・コレクション・ブックマーク一覧から**別のウインドウ/タブ**へ
-  URL を渡すとき、受け取った側の `BookOpening.open(url:)` が走るのは次以降のランループなので、
-  渡す直前に開き、10 秒以内に受け取り側が引き取る(引き取ったら渡し側が閉じる)。
+- **別のウインドウ/タブ**へ渡すとき(`BookOpening.keepAccess`): 開く側が先に開いた許可を、出来たウインドウが受け取り、次の本を開くか
+  閉じるまで持つ。棚のフォルダのように、本の URL だけでは読めない許可も同じ。
 - 存在確認だけの一時的な open/close(`fileExists(bookmark:)`)は、その場で対にする。
 
 ### 解決は重い ―― 表示のためにメインスレッドで解決しない

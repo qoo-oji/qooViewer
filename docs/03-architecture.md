@@ -143,13 +143,14 @@ publish すると、その1回の発火で **body 全体(全 Scene + `.commands`
 | `WindowGroup` | `main` | 起動時に SwiftUI が自動で作る。環境設定「シークレットモードで起動」に従う。`.handlesExternalEvents(matching:)` は最初のウインドウが現れるまで `"*"`、以後は `[]` |
 | `WindowGroup(for: WindowContentRequest.self)` | `book` | 常に通常ウインドウ。本を指定して開く |
 | `WindowGroup(for: WindowContentRequest.self)` | `private` | 常にシークレットウインドウ |
-| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(値なし、ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ |
+| `WindowGroup(for: WindowContentRequest.self)` | `normal` | File ›「新規ノーマルウインドウ」(ホームから)と、フォルダをファイルブラウザで開く通常ウインドウ |
 | `Settings` | ― | 環境設定 |
 | `Window` | `editBookmarks` / `editMetadata` / `filename-rules` / `series-rules` / `epubExport` / `pdfExport` / `cbzExport` / `libraryExport` / `libraryImport` / `shelfCoverExport` / `shelfCoverImport` / `libraryCleanup` / `historyCleanup` / `autoRenameSettings` / `collectionManager` | 単一インスタンスの補助ウインドウ。メニューに出さないもの(自動リネームの設定など)は `.commandsRemoved()` で「ウインドウ」メニューの自動の項目を落としてある(`Window` は宣言するだけでそこに並ぶ。`SceneBuilder` は `if #available` 以外の条件分岐を受け付けないので、フラグでシーンごと囲むことはできない) |
 
-本のウインドウの提示値は `WindowContentRequest`(`.book(BookOpenRequest)` / `.browse(folder:selecting:nonce:)`)。2026-09-13 までは
+本のウインドウの提示値は `WindowContentRequest`(`.home()` / `.book(_:)` / `.browse(_:selecting:)`)。2026-09-13 までは
 `BookOpenRequest` で、フォルダを新しいタブ/ウインドウのファイルブラウザで開けなかった(改善要望7 段階 3)。
-`browse` だけが開くたびに変わる `nonce` を持つ(同じフォルダを 2 枚で見るため。→ [15](15-file-browser.md))。
+頼むたびに別の番号(`id`)が付くので、1 回の頼みで必ず 1 枚のウインドウができる(`openWindow(id:value:)` は等値の値のウインドウが
+あれば前へ出すだけ)。できたウインドウはこの番号で名乗り、開く側はそれを合図に続きをする(→ [09](09-ui-and-windows.md))。
 
 本のウインドウも補助ウインドウも `.restorationBehavior(.disabled)` です。macOS の標準の状態復元が、
 ウインドウ0枚からの再アクティブ化で古い `NSWindow` を再利用し、「Finder から開くと一瞬出て消える/

@@ -183,6 +183,7 @@ NSTableView の `hitTest` が `validateProposedFirstResponder` を尋ねずに�
 
 ## シートを出したまま NSWindow.close() を呼ぶと、NSOpenPanel.beginSheetModal / NSAlert.beginSheetModal の完了ハンドラは呼ばれない
 - **シートを出したまま `NSWindow.close()` を呼ぶと、`NSOpenPanel.beginSheetModal` / `NSAlert.beginSheetModal` の完了ハンドラは呼ばれない**(2 秒待っても来ない)。`withCheckedContinuation` で待つ `WindowSheet.run` はそのまま止まる。閉じる経路では先に `endSheet(_:returnCode:)` するか断ること。
+- `NSWindow.didEndSheetNotification` が届いた時点で `attachedSheet` はもう nil で、次のメインの番で `close()` できる。`beginSheet` の完了ハンドラの時点ではまだ付いている(2027-01-01、単体の AppKit プログラムで 1 回測った)。
 ## QLPreviewPanel は currentController(引き受けたビュー)を保持する
 - **`QLPreviewPanel` は `currentController`(引き受けたビュー)を保持する**。表示中にビューを外して手放しても解放されず、パネルを閉じたときに `endPreviewPanelControl` が来てから解放される。`dataSource`/`delegate` は `assign` だが、持ち主がビューなら宙に浮かない。ただし外れたビューへパネルのキー転送が届き続ける。
 - 参考: `Data` を `read(...) + tail` で前へ足し続けると、254MB で最大フットプリント約 15GB(CentralDirectoryZipReader の EOCD 探索で実測)。
